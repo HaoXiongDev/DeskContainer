@@ -1,0 +1,10 @@
+{
+  "version": 2,
+  "dgSpecHash": "L97HY06S1Ok=",
+  "success": true,
+  "projectFilePath": "D:\\Workspace\\Projects\\Github\\DeskContainer\\src\\DeskContainer.Core\\DeskContainer.Core.csproj",
+  "expectedPackageFiles": [
+    "D:\\ProgramData\\NugetPackage\\microsoft.net.illink.tasks\\11.0.0\\microsoft.net.illink.tasks.11.0.0.nupkg.sha512"
+  ],
+  "logs": []
+}

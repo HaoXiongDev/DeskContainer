@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net11.0-windows</TargetFramework>
+    <AssemblyName>DeskContainer</AssemblyName>
+    <PublishAot>true</PublishAot>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\DeskContainer.Core\DeskContainer.Core.csproj" />
+    <ProjectReference Include="..\DeskContainer.Windows\DeskContainer.Windows.csproj" />
+  </ItemGroup>
+</Project>
