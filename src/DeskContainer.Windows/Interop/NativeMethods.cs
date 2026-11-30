@@ -48,6 +48,9 @@ internal static partial class NativeMethods
     public static readonly Guid IID_IFolderView = new("CDE725B0-CCC9-4519-917E-325D72FAB4CE");
     public static readonly Guid IID_IEnumIDList = new("000214F2-0000-0000-C000-000000000046");
     public static readonly Guid IID_IShellFolder = new("000214E6-0000-0000-C000-000000000046");
+    public static readonly Guid CLSID_FileOperation = new("3AD05575-8857-4850-9277-11B85BDB8E09");
+    public static readonly Guid IID_IFileOperation = new("947AAB5F-0A5C-4C13-B4D6-4BF7836FC9F8");
+    public static readonly Guid IID_IShellItem = new("43826D1E-E718-42EE-BC55-A1E261C37BFE");
 
     [LibraryImport("ole32.dll")]
     public static partial int CoInitializeEx(IntPtr pvReserved, uint dwCoInit);
@@ -83,6 +86,9 @@ internal static partial class NativeMethods
 
     [LibraryImport("shell32.dll")]
     public static partial uint ILGetSize(IntPtr pidl);
+
+    [LibraryImport("shell32.dll", StringMarshalling = StringMarshalling.Utf16)]
+    public static partial int SHCreateItemFromParsingName(string pszPath, IntPtr pbc, in Guid riid, out IntPtr ppv);
 }
 
 /// <summary>

@@ -36,4 +36,7 @@ internal static class ComInterfaceConverter
 
     public static unsafe IEnumIDList ToEnumIdList(IntPtr pointer) =>
         UniqueComInterfaceMarshaller<IEnumIDList>.ConvertToManaged((void*)pointer)!;
+
+    public static unsafe IFileOperation ToFileOperation(IntPtr pointer) =>
+        UniqueComInterfaceMarshaller<IFileOperation>.ConvertToManaged((void*)pointer)!;
 }

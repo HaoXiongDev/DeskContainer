@@ -13,6 +13,7 @@ internal sealed class LayoutStore
     private readonly string _path;
     public bool ReadOnly { get; private set; }
     public string? Notice { get; private set; }
+    public string DataDirectory => Path.GetDirectoryName(_path)!;
     public LayoutStore(string? directory = null) => _path = Path.Combine(directory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DeskContainer"), "layout.json");
 
     public DesktopLayout Load()
@@ -46,12 +47,18 @@ internal sealed class LayoutStore
             throw new InvalidDataException("布局版本或分组数量无效。");
         var ids = new HashSet<Guid>();
         var members = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var movedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var group in layout.Groups)
         {
-            if (group is null || !ids.Add(group.Id) || string.IsNullOrWhiteSpace(group.Title) || group.MonitorId is null ||
+            if (group is null || !ids.Add(group.Id) || string.IsNullOrWhiteSpace(group.Title) ||
+                group.MonitorId is null || group.FolderPath is null ||
                 !double.IsFinite(group.X) || !double.IsFinite(group.Y) || !double.IsFinite(group.Width) || !double.IsFinite(group.Height) ||
-                Math.Abs(group.X) > 100000 || Math.Abs(group.Y) > 100000 || group.Width < 140 || group.Height < 100 || group.Width > 10000 || group.Height > 10000 || group.Members is null ||
-                group.Members.Any(member => string.IsNullOrWhiteSpace(member) || !members.Add(member)))
+                Math.Abs(group.X) > 100000 || Math.Abs(group.Y) > 100000 || group.Width < 140 || group.Height < 100 || group.Width > 10000 || group.Height > 10000 ||
+                group.Members is null || group.MovedItems is null ||
+                group.Members.Any(member => string.IsNullOrWhiteSpace(member) || !members.Add(member)) ||
+                group.MovedItems.Any(moved => moved is null || string.IsNullOrWhiteSpace(moved.CurrentPath) ||
+                    string.IsNullOrWhiteSpace(moved.OriginalPath) || !movedPaths.Add(moved.CurrentPath) ||
+                    !group.Members.Contains(moved.CurrentPath, StringComparer.OrdinalIgnoreCase)))
                 throw new InvalidDataException("分组数据无效。");
         }
         return layout;

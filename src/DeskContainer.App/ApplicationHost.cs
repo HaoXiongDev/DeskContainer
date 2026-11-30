@@ -10,6 +10,8 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
     private readonly ShellDispatcher _shell = new();
     private readonly GroupItemCatalog _catalog;
     private readonly LayoutStore _store;
+    private readonly MoveJournalStore _journalStore;
+    private readonly GroupShortcutMover _mover;
     private readonly OleApartment _ole = new();
     private DesktopChangeSubscription _changes;
     private readonly List<(string OldName, string NewName)> _renames = [];
@@ -25,10 +27,13 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
     public bool Busy => _operationRunning || _groups.Any(group => group.IsManipulating);
     public bool ReadOnly => _store.ReadOnly;
     public bool CanEdit => !Busy && !ReadOnly && !_closing;
+    public bool CanMoveShortcuts => CanEdit && !_mover.JournalReadOnly;
 
     public ApplicationHost(LayoutStore? store = null)
     {
         _store = store ?? new LayoutStore();
+        _journalStore = new MoveJournalStore(_store.DataDirectory);
+        _mover = new GroupShortcutMover(_store, _journalStore);
         _catalog = new GroupItemCatalog(_shell);
         _window = new NativeWindow("DeskContainer", 0, 0x80, new(0, 0, 0, 0), 0, Procedure);
         _context = new WindowSynchronizationContext(Handle);
@@ -39,6 +44,8 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
     public void Run()
     {
         _layout = _store.Load();
+        var recovery = _mover.RecoverOnStartup(_layout);
+        _layout = recovery.Layout;
         _monitors = DesktopCoordinates.GetMonitors();
         RebuildGroups();
         SetTray(0);
@@ -47,7 +54,10 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         {
             await RefreshItems();
             await ConnectShell();
-            SetStatus(_store.Notice ?? (_groups.Count == 0 ? "右键托盘图标创建分组。" : "分组已加载。"));
+            if (recovery.SummaryMessage is not null)
+                SetStatus(recovery.SummaryMessage, notify: recovery.NeedsAttention);
+            else
+                SetStatus(_store.Notice ?? (_groups.Count == 0 ? "右键托盘图标创建分组。" : "分组已加载。"));
         }, allowReadOnly: true);
         int result;
         while ((result = Win32.GetMessage(out var message, 0, 0, 0)) > 0)
@@ -75,6 +85,8 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                 return 0;
             case 0x8004:
                 if (DesktopChangeSubscription.ReadRename(wp, lp) is { } rename &&
+                    !IsInternalGroupStoragePath(rename.OldName) &&
+                    !IsInternalGroupStoragePath(rename.NewName) &&
                     (_layout.Groups.Any(group => group.Members.Contains(rename.OldName, StringComparer.OrdinalIgnoreCase)) ||
                      _renames.Any(pending => string.Equals(pending.NewName, rename.OldName, StringComparison.OrdinalIgnoreCase))))
                     _renames.Add(rename);
@@ -211,51 +223,110 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         try
         {
             // Capture Explorer selection before activating the popup owner.
+            string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             string[] selected = [];
             if (item is null && !Busy && !ReadOnly)
             {
                 try { selected = await _shell.Invoke(session => session.ReadSnapshot(DesktopItemScope.Selected).Items.Select(item => item.ParsingName).ToArray()); }
                 catch (Exception exception) { SetStatus(exception.Message, notify: true, exception: exception); _resetShell = true; }
             }
+            string[] eligibleSelected = GroupStoragePaths.FilterOutSystemDesktopIcons(selected, userProfile, out int blockedSystemCount);
+            bool onlySystemSelected = selected.Length > 0 && eligibleSelected.Length == 0;
             menu = Win32.CreatePopupMenu();
             if (menu == 0) throw new InvalidOperationException("无法创建托盘菜单。");
             var actions = new Dictionary<uint, Action>();
             uint command = 1;
-            void Item(string label, Action action, bool enabled = true)
+            void Item(string label, Action action, bool enabled = true, bool checkedItem = false)
             {
                 uint id = command++;
-                Win32.AppendMenu(menu, enabled ? 0u : 1u, id, label);
+                uint flags = (enabled ? 0u : 1u) | (checkedItem ? 8u : 0u);
+                Win32.AppendMenu(menu, flags, id, label);
                 actions.Add(id, action);
             }
             bool editable = !Busy && !ReadOnly;
+            bool canMove = editable && !_mover.JournalReadOnly;
             if (item is not null && target is not null)
             {
                 Item("打开", () => OpenItem(item), !Busy);
                 Item("属性", () => OpenItem(item, properties: true), !Busy);
                 Win32.AppendMenu(menu, 0x800, 0, null);
-                Item("从分组移出", () => RemoveSelected(target, [item]), editable);
-                foreach (var other in _groups.Where(group => group != target))
-                    Item($"移到“{other.Group.Title}”", () => RunOperation(() => AddMembers(other.Group.Id, [item])), editable);
+                if (target.Group.IsMovedItem(item))
+                {
+                    Item("移回桌面", () => RestoreGroupItems(target, [item]), canMove);
+                    foreach (var other in _groups.Where(group => group != target))
+                        Item($"移到“{other.Group.Title}”", () => TransferMovedItem(target, other, item), canMove);
+                }
+                else
+                {
+                    Item("从分组移出", () => RemoveSelected(target, [item]), editable);
+                    if (!GroupStoragePaths.IsSystemDesktopIcon(item, userProfile))
+                    {
+                        foreach (var other in _groups.Where(group => group != target))
+                            Item($"移到“{other.Group.Title}”", () => RunOperation(() => AddMembers(other.Group.Id, [item])), editable);
+                    }
+                }
             }
             else if (target is null)
             {
                 Win32.AppendMenu(menu, 1, 0, Busy ? "正在处理桌面操作…" : _status);
                 Win32.AppendMenu(menu, 0x800, 0, null);
+                if (_mover.AttentionEntries.Count > 0)
+                {
+                    Item($"查看待处理恢复项（{_mover.AttentionEntries.Count}）", ShowAttentionItems, !Busy);
+                    Item("重新核对恢复记录", RetryRecovery, !Busy);
+                    Win32.AppendMenu(menu, 0x800, 0, null);
+                }
                 Item("创建分组", CreateGroup, editable);
-                foreach (var group in _groups.ToArray())
-                    Item($"将选中的 {selected.Length} 项加入“{group.Group.Title}”", () => AddSelected(group, selected), editable && selected.Length > 0);
+                if (onlySystemSelected)
+                {
+                    Win32.AppendMenu(menu, 1, 0, "已选系统图标，不支持移入分组");
+                }
+                else
+                {
+                    foreach (var group in _groups.ToArray())
+                    {
+                        string verb = group.Group.MoveShortcutsOnDrop ? "移入" : "加入";
+                        string suffix = blockedSystemCount > 0 ? $"（已忽略 {blockedSystemCount} 个系统图标）" : "";
+                        bool canAddToGroup = (group.Group.MoveShortcutsOnDrop ? canMove : editable) && eligibleSelected.Length > 0;
+                        Item($"将选中的 {eligibleSelected.Length} 项{verb}“{group.Group.Title}”{suffix}",
+                            () => AddSelected(group, eligibleSelected), canAddToGroup);
+                    }
+                }
+                Item("撤销最近一次移入", () => UndoLastMoveIn(), canMove && _mover.HasUndoableMoveIn(_layout));
+                Item("打开存储总目录", OpenStorageRoot, !Busy);
                 Item("恢复布局", () => RunOperation(RestoreLayout, allowReadOnly: true), !Busy && _groups.Count > 0);
             }
             else
             {
-                Item($"加入选中的 {selected.Length} 项", () => AddSelected(target, selected), editable && selected.Length > 0);
+                if (onlySystemSelected)
+                {
+                    Win32.AppendMenu(menu, 1, 0, "系统图标不支持移入分组");
+                }
+                else
+                {
+                    string verb = target.Group.MoveShortcutsOnDrop ? "移入" : "加入";
+                    string suffix = blockedSystemCount > 0 ? $"（已忽略 {blockedSystemCount} 个系统图标）" : "";
+                    bool canAddToGroup = (target.Group.MoveShortcutsOnDrop ? canMove : editable) && eligibleSelected.Length > 0;
+                    Item($"{verb}选中的 {eligibleSelected.Length} 项{suffix}",
+                        () => AddSelected(target, eligibleSelected), canAddToGroup);
+                }
                 var selectedMembers = target.Group.Members.Where(name =>
                     selected.Contains(name, StringComparer.OrdinalIgnoreCase) ||
                     string.Equals(name, target.SelectedItem, StringComparison.OrdinalIgnoreCase)).ToArray();
-                Item("从分组移出选中项", () => RemoveSelected(target, selectedMembers), editable && selectedMembers.Length > 0);
+                bool onlyMovedSelected = selectedMembers.Length > 0 && selectedMembers.All(target.Group.IsMovedItem);
+                bool hasMovedSelected = selectedMembers.Any(target.Group.IsMovedItem);
+                Item(onlyMovedSelected ? "将选中项移回桌面" : "从分组移出选中项",
+                    () => RemoveOrRestoreSelected(target, selectedMembers),
+                    (hasMovedSelected ? canMove : editable) && selectedMembers.Length > 0);
+                Win32.AppendMenu(menu, 0x800, 0, null);
+                Item("拖放时移入文件/文件夹", () => ToggleMoveShortcutsOnDrop(target), editable, checkedItem: target.Group.MoveShortcutsOnDrop);
+                Item("打开分组文件夹", () => OpenGroupFolder(target), !Busy);
+                Item("撤销最近一次移入", () => UndoLastMoveIn(target.Group.Id), canMove && _mover.HasUndoableMoveIn(_layout, target.Group.Id));
+                Win32.AppendMenu(menu, 0x800, 0, null);
                 Item("紧凑包裹图标", () => RunOperation(() => CompactGroup(target)), editable && target.Group.Members.Count > 0);
                 Item("按名称排序", () => RunOperation(() => SortGroup(target)), editable && target.Group.Members.Count > 1);
-                Item("移除分组", () => RemoveGroup(target), editable);
+                Item("移除分组", () => RemoveGroup(target),
+                    (target.Group.MovedItems.Count > 0 || !string.IsNullOrWhiteSpace(target.Group.FolderPath)) ? canMove : editable);
             }
             if (item is null)
             {
@@ -279,19 +350,54 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         Win32.GetCursorPos(out var cursor);
         var monitor = _monitors.FirstOrDefault(item => cursor.X >= item.WorkArea.Left && cursor.X < item.WorkArea.Right && cursor.Y >= item.WorkArea.Top && cursor.Y < item.WorkArea.Bottom) ?? _monitors[0];
         var next = LayoutStore.Copy(_layout);
-        next.Groups.Add(new DesktopGroup { Title = $"分组 {next.Groups.Count + 1}", MonitorId = monitor.Id, X = 40 + next.Groups.Count % 5 * 28, Y = 40 + next.Groups.Count % 5 * 28 });
+        var group = new DesktopGroup
+        {
+            Title = $"分组 {next.Groups.Count + 1}",
+            MonitorId = monitor.Id,
+            X = 40 + next.Groups.Count % 5 * 28,
+            Y = 40 + next.Groups.Count % 5 * 28,
+            MoveShortcutsOnDrop = true,
+        };
+        _mover.EnsureGroupFolder(group, next);
+        next.Groups.Add(group);
         Commit(next);
-        SetStatus("分组已创建。右键分组标题可加入选中的桌面图标。");
+        SetStatus("分组已创建（默认开启拖放移入）。将桌面文件或文件夹拖入即可整理。");
         return Task.CompletedTask;
     });
 
-    private void AddSelected(GroupWindow target, string[] selected) => RunOperation(() => AddMembers(target.Group.Id, selected));
+    private void AddSelected(GroupWindow target, string[] selected)
+    {
+        string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        string[] allowed = GroupStoragePaths.FilterOutSystemDesktopIcons(selected, userProfile, out int blockedSystemCount);
+        if (allowed.Length == 0)
+        {
+            SetStatus("系统图标不支持移入分组，已留在原位。", notify: true);
+            return;
+        }
+
+        if (target.Group.MoveShortcutsOnDrop)
+        {
+            AddDroppedFiles(target.Group.Id, selected);
+            return;
+        }
+
+        RunOperation(async () =>
+        {
+            await AddMembers(target.Group.Id, allowed);
+            if (blockedSystemCount > 0)
+                SetStatus($"已加入 {allowed.Length} 项（已拦截 {blockedSystemCount} 个系统图标）。", notify: true);
+        });
+    }
 
     private async Task AddMembers(Guid targetId, string[] selected)
     {
+        string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        string[] allowed = GroupStoragePaths.FilterOutSystemDesktopIcons(selected, userProfile, out _);
+        if (allowed.Length == 0) throw new InvalidOperationException("系统图标不支持加入分组。");
+
         var next = LayoutStore.Copy(_layout);
         var group = next.Groups.Single(group => group.Id == targetId);
-        foreach (string member in selected)
+        foreach (string member in allowed)
         {
             foreach (var other in next.Groups.Where(other => other.Id != group.Id)) other.Members.RemoveAll(existing => string.Equals(existing, member, StringComparison.OrdinalIgnoreCase));
             if (!group.Members.Contains(member, StringComparer.OrdinalIgnoreCase)) group.Members.Add(member);
@@ -313,6 +419,11 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
     private void Commit(DesktopLayout next)
     {
         _store.Save(next);
+        ApplyCommittedLayout(next);
+    }
+
+    private void ApplyCommittedLayout(DesktopLayout next)
+    {
         _layout = next;
         if (_groups.Count == next.Groups.Count && _groups.All(window => next.Groups.Any(group => group.Id == window.Group.Id)))
         {
@@ -326,6 +437,10 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         }
         else RebuildGroups();
     }
+
+    private bool IsInternalGroupStoragePath(string path) =>
+        GroupStoragePaths.IsUnderDirectory(path, _mover.StorageRoot) ||
+        GroupStoragePaths.IsUnderDirectory(path, GroupStoragePaths.GetGroupsRoot(_store.DataDirectory));
 
     private void SetStatus(string message, bool notify = false, Exception? exception = null)
     {

@@ -37,7 +37,7 @@ internal sealed class GroupWindow : IDisposable
         Win32.DwmSetWindowAttribute(Handle, 2, in disabledRendering, sizeof(uint));
         try
         {
-            _dropTarget = new FileDropTarget(Handle, () => _actions.CanEdit,
+            _dropTarget = new FileDropTarget(Handle, () => _actions.CanEdit, () => Group.MoveShortcutsOnDrop,
                 files => _actions.AddDroppedFiles(Group.Id, files), HighlightDrop);
         }
         catch { _window.Dispose(); throw; }
@@ -161,8 +161,14 @@ internal sealed class GroupWindow : IDisposable
             int border = Scale(2);
             Fill(dc, new(border, border, rect.Width - border * 2, rect.Height - border * 2), 0x34312E);
             Fill(dc, new(border, border, rect.Width - border * 2, header - border), _dropHighlight ? 0x4C3D2Cu : 0x292725u);
-            string text = _dropHighlight ? "松开以加入分组" : Group.Title;
-            DrawLabel(dc, text, new(Scale(12), 0, rect.Width - Scale(78), header), 14, 600, 0xF7F5F3);
+            string text = _dropHighlight
+                ? (Group.MoveShortcutsOnDrop ? "松开以移入分组" : "松开以加入分组")
+                : Group.Title;
+            bool showMoveBadge = !_dropHighlight && Group.MoveShortcutsOnDrop;
+            int titleRightMargin = showMoveBadge ? 114 : 78;
+            DrawLabel(dc, text, new(Scale(12), 0, rect.Width - Scale(titleRightMargin), header), 14, 600, 0xF7F5F3);
+            if (showMoveBadge)
+                DrawLabel(dc, "移入", new(rect.Width - Scale(104), 0, Scale(34), header), 11, 600, 0xFFCD60u);
             DrawLabel(dc, Group.Members.Count.ToString(), new(rect.Width - Scale(64), 0, Scale(24), header), 12, 400, 0xBCB7B2);
             DrawLabel(dc, "···", new(rect.Width - Scale(35), 0, Scale(27), header), 18, 600, 0xE6E3DF);
             _grid.Paint(dc, rect, Group.Members, Scale);

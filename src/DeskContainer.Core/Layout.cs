@@ -15,7 +15,46 @@ public sealed class DesktopGroup
     public double Y { get; set; }
     public double Width { get; set; } = 420;
     public double Height { get; set; } = 340;
+    public bool MoveShortcutsOnDrop { get; set; }
+    public string FolderPath { get; set; } = "";
     public List<string> Members { get; set; } = [];
+    public List<MovedGroupItem> MovedItems { get; set; } = [];
+
+    public MovedGroupItem? FindMovedItem(string path) =>
+        MovedItems.FirstOrDefault(item => string.Equals(item.CurrentPath, path, StringComparison.OrdinalIgnoreCase));
+
+    public bool IsMovedItem(string path) => FindMovedItem(path) is not null;
+}
+
+public sealed class MovedGroupItem
+{
+    public string CurrentPath { get; set; } = "";
+    public string OriginalPath { get; set; } = "";
+    public Guid BatchId { get; set; }
+    public DateTimeOffset MovedAtUtc { get; set; }
+    public FileIdentity? Identity { get; set; }
+}
+
+public sealed class FileIdentity
+{
+    public bool IsDirectory { get; set; }
+    public long Length { get; set; }
+    public int FileCount { get; set; }
+    public int DirectoryCount { get; set; }
+    public long LastWriteTimeUtcTicks { get; set; }
+    public string Sha256 { get; set; } = "";
+    public uint VolumeSerialNumber { get; set; }
+    public ulong FileIndex { get; set; }
+
+    /// <summary>Verifies size, entry counts (for folders), and content digest across copies.</summary>
+    public bool Matches(FileIdentity? other)
+    {
+        if (other is null) return false;
+        if (IsDirectory != other.IsDirectory || Length != other.Length) return false;
+        if (IsDirectory && (FileCount != other.FileCount || DirectoryCount != other.DirectoryCount)) return false;
+        return !string.IsNullOrEmpty(Sha256) &&
+               string.Equals(Sha256, other.Sha256, StringComparison.OrdinalIgnoreCase);
+    }
 }
 
 public readonly record struct GridPoint(int X, int Y);
