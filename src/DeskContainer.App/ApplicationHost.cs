@@ -3,12 +3,14 @@ using DeskContainer.Windows;
 
 namespace DeskContainer.App;
 
-internal sealed class ApplicationHost : IDisposable
+internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
 {
     private readonly NativeWindow _window;
     private readonly WindowSynchronizationContext _context;
     private readonly ShellDispatcher _shell = new();
+    private readonly GroupItemCatalog _catalog;
     private readonly LayoutStore _store;
+    private readonly OleApartment _ole = new();
     private DesktopChangeSubscription _changes;
     private readonly List<(string OldName, string NewName)> _renames = [];
     private readonly List<GroupWindow> _groups = [];
@@ -17,15 +19,17 @@ internal sealed class ApplicationHost : IDisposable
     private readonly uint _taskbarCreated = Win32.RegisterWindowMessage("TaskbarCreated");
     private nint _desktopRoot;
     private bool _resetShell, _refreshDisplays, _menuOpen, _closing;
-    private bool _trayInstalled;
+    private bool _trayInstalled, _operationRunning;
     private string _status = "就绪";
     public nint Handle => _window.Handle;
-    public bool Busy { get; private set; }
+    public bool Busy => _operationRunning || _groups.Any(group => group.IsManipulating);
     public bool ReadOnly => _store.ReadOnly;
+    public bool CanEdit => !Busy && !ReadOnly && !_closing;
 
     public ApplicationHost(LayoutStore? store = null)
     {
         _store = store ?? new LayoutStore();
+        _catalog = new GroupItemCatalog(_shell);
         _window = new NativeWindow("DeskContainer", 0, 0x80, new(0, 0, 0, 0), 0, Procedure);
         _context = new WindowSynchronizationContext(Handle);
         SynchronizationContext.SetSynchronizationContext(_context);
@@ -41,9 +45,10 @@ internal sealed class ApplicationHost : IDisposable
         Win32.SetTimer(Handle, 1, 1000, 0);
         RunOperation(async () =>
         {
+            await RefreshItems();
             await ConnectShell();
-            SetStatus(_store.Notice ?? (_groups.Count == 0 ? "右键托盘图标创建分组。" : "分组已加载。通过托盘“恢复布局”应用图标位置。"));
-        });
+            SetStatus(_store.Notice ?? (_groups.Count == 0 ? "右键托盘图标创建分组。" : "分组已加载。"));
+        }, allowReadOnly: true);
         int result;
         while ((result = Win32.GetMessage(out var message, 0, 0, 0)) > 0)
         {
@@ -81,9 +86,10 @@ internal sealed class ApplicationHost : IDisposable
                 if (_resetShell && !Busy)
                 {
                     _resetShell = false;
-                    RunOperation(async () => { await _shell.Reset(); await ConnectShell(); }, notifyErrors: false);
+                    RunOperation(async () => { await _shell.Reset(); await ConnectShell(); await RefreshItems(reload: true); },
+                        notifyErrors: false, allowReadOnly: true);
                 }
-                if (!_menuOpen) foreach (var group in _groups) group.PlaceAboveDesktop(_desktopRoot);
+                if (!_menuOpen && !Busy) foreach (var group in _groups) group.PlaceAboveDesktop(_desktopRoot);
                 return 0;
             case 0x007E:
             case 0x001A: _refreshDisplays = true; return 0;
@@ -100,11 +106,7 @@ internal sealed class ApplicationHost : IDisposable
 
     private async Task ConnectShell()
     {
-        _desktopRoot = await _shell.Invoke(session =>
-        {
-            session.ReadSnapshot();
-            return Win32.GetAncestor(session.ViewWindowHandle, 2);
-        });
+        _desktopRoot = await _shell.Invoke(session => Win32.GetAncestor(session.ViewWindowHandle, 2));
         var changes = new DesktopChangeSubscription(Handle, 0x8004);
         _changes.Dispose();
         _changes = changes;
@@ -117,7 +119,7 @@ internal sealed class ApplicationHost : IDisposable
         catch (Exception exception) { SetStatus(exception.Message, exception: exception); }
     }
 
-    private void ApplyRenames() => RunOperation(() =>
+    private void ApplyRenames() => RunOperation(async () =>
     {
         var next = LayoutStore.Copy(_layout);
         foreach (var rename in _renames)
@@ -131,8 +133,8 @@ internal sealed class ApplicationHost : IDisposable
         foreach (var group in next.Groups) group.Members.RemoveAll(member => !identities.Add(member));
         Commit(next);
         _renames.Clear();
+        await RefreshItems();
         AppLog.Write("INFO", "分组成员重命名已同步。");
-        return Task.CompletedTask;
     }, notifyErrors: false);
 
     private DesktopMonitor MonitorFor(DesktopGroup group) =>
@@ -143,7 +145,8 @@ internal sealed class ApplicationHost : IDisposable
         var monitor = MonitorFor(group);
         double scale = monitor.Dpi / 96d;
         int width = Math.Min(monitor.WorkArea.Width, (int)Math.Round(group.Width * scale));
-        int height = Math.Min(monitor.WorkArea.Height, (int)Math.Round(group.Height * scale));
+        int minimumHeight = GroupItemGrid.MinimumHeight(group.Members.Count, value => (int)Math.Round(value * scale));
+        int height = Math.Min(monitor.WorkArea.Height, Math.Max(minimumHeight, (int)Math.Round(group.Height * scale)));
         int x = monitor.WorkArea.Left + (int)Math.Round(group.X * scale);
         int y = monitor.WorkArea.Top + (int)Math.Round(group.Y * scale);
         return new(Math.Clamp(x, monitor.WorkArea.Left, monitor.WorkArea.Right - width),
@@ -159,8 +162,8 @@ internal sealed class ApplicationHost : IDisposable
         group.MonitorId = monitor.Id;
         group.X = (bounds.Left - monitor.WorkArea.Left) / scale;
         group.Y = (bounds.Top - monitor.WorkArea.Top) / scale;
-        group.Width = bounds.Width / scale;
-        group.Height = bounds.Height / scale;
+        group.Width = Math.Max(140, bounds.Width / scale);
+        group.Height = Math.Max(100, bounds.Height / scale);
     }
 
     private void RebuildGroups()
@@ -169,36 +172,38 @@ internal sealed class ApplicationHost : IDisposable
         _groups.Clear();
         foreach (var group in _layout.Groups)
         {
-            var window = new GroupWindow(this, group, BoundsFor(group));
+            var window = new GroupWindow(this, Handle, group, BoundsFor(group));
             _groups.Add(window);
             window.PlaceAboveDesktop(_desktopRoot);
         }
     }
 
-    private async void RunOperation(Func<Task> operation, bool notifyErrors = true)
+    private async void RunOperation(Func<Task> operation, bool notifyErrors = true, bool allowReadOnly = false)
     {
         if (Busy || _closing) return;
-        Busy = true;
-        foreach (var group in _groups) group.Invalidate();
+        _operationRunning = true;
         try
         {
-            if (ReadOnly) throw new InvalidOperationException(_store.Notice);
+            if (ReadOnly && !allowReadOnly) throw new InvalidOperationException(_store.Notice);
             await operation();
         }
         catch (Exception exception)
         {
             SetStatus(exception.Message, notifyErrors, exception);
-            _resetShell = exception is DesktopShellException;
-            RebuildGroups();
+            _resetShell |= exception is DesktopShellException;
         }
         finally
         {
-            Busy = false;
+            _operationRunning = false;
             foreach (var group in _groups) group.Invalidate();
         }
     }
 
-    public async void ShowMenu(GroupWindow? target)
+    public void ShowGroupMenu(GroupWindow target) => ShowMenu(target);
+
+    public void ShowItemMenu(GroupWindow target, string item, Win32.Point cursor) => ShowMenu(target, item, cursor);
+
+    public async void ShowMenu(GroupWindow? target, string? item = null, Win32.Point? location = null)
     {
         if (_menuOpen || _closing) return;
         _menuOpen = true;
@@ -207,7 +212,7 @@ internal sealed class ApplicationHost : IDisposable
         {
             // Capture Explorer selection before activating the popup owner.
             string[] selected = [];
-            if (!Busy && !ReadOnly)
+            if (item is null && !Busy && !ReadOnly)
             {
                 try { selected = await _shell.Invoke(session => session.ReadSnapshot(DesktopItemScope.Selected).Items.Select(item => item.ParsingName).ToArray()); }
                 catch (Exception exception) { SetStatus(exception.Message, notify: true, exception: exception); _resetShell = true; }
@@ -223,25 +228,42 @@ internal sealed class ApplicationHost : IDisposable
                 actions.Add(id, action);
             }
             bool editable = !Busy && !ReadOnly;
-            Win32.AppendMenu(menu, 1, 0, Busy ? "正在处理桌面操作…" : _status);
-            Win32.AppendMenu(menu, 0x800, 0, null);
-            if (target is null)
+            if (item is not null && target is not null)
             {
+                Item("打开", () => OpenItem(item), !Busy);
+                Item("属性", () => OpenItem(item, properties: true), !Busy);
+                Win32.AppendMenu(menu, 0x800, 0, null);
+                Item("从分组移出", () => RemoveSelected(target, [item]), editable);
+                foreach (var other in _groups.Where(group => group != target))
+                    Item($"移到“{other.Group.Title}”", () => RunOperation(() => AddMembers(other.Group.Id, [item])), editable);
+            }
+            else if (target is null)
+            {
+                Win32.AppendMenu(menu, 1, 0, Busy ? "正在处理桌面操作…" : _status);
+                Win32.AppendMenu(menu, 0x800, 0, null);
                 Item("创建分组", CreateGroup, editable);
                 foreach (var group in _groups.ToArray())
                     Item($"将选中的 {selected.Length} 项加入“{group.Group.Title}”", () => AddSelected(group, selected), editable && selected.Length > 0);
-                Item("恢复布局", () => RunOperation(() => Apply(LayoutStore.Copy(_layout), _layout.Groups.Select(group => group.Id).ToArray(), true)), editable && _groups.Count > 0);
+                Item("恢复布局", () => RunOperation(RestoreLayout, allowReadOnly: true), !Busy && _groups.Count > 0);
             }
             else
             {
                 Item($"加入选中的 {selected.Length} 项", () => AddSelected(target, selected), editable && selected.Length > 0);
-                Item("从分组移出选中项", () => RemoveSelected(target, selected), editable && selected.Length > 0);
-                Item("重新排列此分组", () => RunOperation(() => Apply(LayoutStore.Copy(_layout), [target.Group.Id], true)), editable);
+                var selectedMembers = target.Group.Members.Where(name =>
+                    selected.Contains(name, StringComparer.OrdinalIgnoreCase) ||
+                    string.Equals(name, target.SelectedItem, StringComparison.OrdinalIgnoreCase)).ToArray();
+                Item("从分组移出选中项", () => RemoveSelected(target, selectedMembers), editable && selectedMembers.Length > 0);
+                Item("紧凑包裹图标", () => RunOperation(() => CompactGroup(target)), editable && target.Group.Members.Count > 0);
+                Item("按名称排序", () => RunOperation(() => SortGroup(target)), editable && target.Group.Members.Count > 1);
                 Item("移除分组", () => RemoveGroup(target), editable);
             }
-            Win32.AppendMenu(menu, 0x800, 0, null);
-            Item("退出", () => Win32.PostMessage(Handle, 0x10, 0, 0), !Busy);
+            if (item is null)
+            {
+                Win32.AppendMenu(menu, 0x800, 0, null);
+                Item("退出", () => Win32.PostMessage(Handle, 0x10, 0, 0), !Busy);
+            }
             Win32.GetCursorPos(out var cursor);
+            cursor = location ?? cursor;
             Win32.SetForegroundWindow(Handle);
             uint chosen = Win32.TrackPopupMenu(menu, 0x102, cursor.X, cursor.Y, 0, Handle, 0);
             Win32.PostMessage(Handle, 0, 0, 0);
@@ -263,125 +285,46 @@ internal sealed class ApplicationHost : IDisposable
         return Task.CompletedTask;
     });
 
-    private void AddSelected(GroupWindow target, string[] selected) => RunOperation(async () =>
+    private void AddSelected(GroupWindow target, string[] selected) => RunOperation(() => AddMembers(target.Group.Id, selected));
+
+    private async Task AddMembers(Guid targetId, string[] selected)
     {
         var next = LayoutStore.Copy(_layout);
-        var group = next.Groups.Single(group => group.Id == target.Group.Id);
+        var group = next.Groups.Single(group => group.Id == targetId);
         foreach (string member in selected)
         {
             foreach (var other in next.Groups.Where(other => other.Id != group.Id)) other.Members.RemoveAll(existing => string.Equals(existing, member, StringComparison.OrdinalIgnoreCase));
             if (!group.Members.Contains(member, StringComparer.OrdinalIgnoreCase)) group.Members.Add(member);
         }
-        await Apply(next, [group.Id], false);
-    });
+        Commit(next);
+        await RefreshItems();
+        SetStatus("已加入分组。");
+    }
 
-    private void RemoveSelected(GroupWindow target, string[] selected) => RunOperation(() =>
+    private void RemoveSelected(GroupWindow target, string[] selected) => RunOperation(async () =>
     {
         var next = LayoutStore.Copy(_layout);
         next.Groups.Single(group => group.Id == target.Group.Id).Members.RemoveAll(member => selected.Contains(member, StringComparer.OrdinalIgnoreCase));
         Commit(next);
+        await RefreshItems();
         SetStatus("已解除选中项的分组关系。");
-        return Task.CompletedTask;
     });
-
-    private void RemoveGroup(GroupWindow target) => RunOperation(() =>
-    {
-        var next = LayoutStore.Copy(_layout);
-        next.Groups.RemoveAll(group => group.Id == target.Group.Id);
-        Commit(next);
-        SetStatus("分组已移除，桌面项已保留。");
-        return Task.CompletedTask;
-    });
-
-    public void MoveGroup(GroupWindow target, Win32.Rect original)
-    {
-        if (Busy || ReadOnly) { target.SetBounds(original); return; }
-        RunOperation(async () =>
-        {
-            var next = LayoutStore.Copy(_layout);
-            StoreBounds(next.Groups.Single(group => group.Id == target.Group.Id), target.Bounds);
-            await Apply(next, [target.Group.Id], false);
-        });
-    }
 
     private void Commit(DesktopLayout next)
     {
         _store.Save(next);
         _layout = next;
-        RebuildGroups();
-    }
-
-    private async Task Apply(DesktopLayout next, Guid[] groupIds, bool allowMissing)
-    {
-        var content = _groups.Where(window => groupIds.Contains(window.Group.Id)).ToDictionary(window => window.Group.Id, window => window.Content);
-        // Every request, including recovery requests, is resolved in the same Shell session.
-        var result = await _shell.Invoke(session =>
+        if (_groups.Count == next.Groups.Count && _groups.All(window => next.Groups.Any(group => group.Id == window.Group.Id)))
         {
-            var snapshot = session.ReadSnapshot();
-            if (snapshot.AutoArrangeEnabled) throw new InvalidOperationException("请先在桌面“查看”菜单关闭“自动排列图标”。");
-            var requests = new List<DesktopMoveRequest>();
-            foreach (var group in next.Groups.Where(group => groupIds.Contains(group.Id) && group.Members.Count > 0))
+            foreach (var window in _groups)
             {
-                var bounds = content[group.Id];
-                var start = DesktopCoordinates.ScreenToView(session.ViewWindowHandle, new(bounds.Left, bounds.Top));
-                var end = DesktopCoordinates.ScreenToView(session.ViewWindowHandle, new(bounds.Right, bounds.Bottom));
-                var positions = GroupLayout.Arrange(group.Members.Count,
-                    start.X + snapshot.View.SpacingX / 2, start.Y + snapshot.View.SpacingY / 2,
-                    end.X - start.X, end.Y - start.Y, snapshot.View.SpacingX, snapshot.View.SpacingY);
-                for (int index = 0; index < group.Members.Count; index++)
-                    requests.Add(new(group.Members[index], positions[index].X, positions[index].Y));
+                bool wasEmpty = window.Group.Members.Count == 0;
+                window.UpdateGroup(next.Groups.Single(group => group.Id == window.Group.Id));
+                if (wasEmpty && window.Group.Members.Count > 0 && window.Bounds.Height < window.MinimumHeight)
+                    window.SetBounds(BoundsFor(window.Group));
             }
-            if (requests.Count == 0) return (Move: (DesktopMoveResult?)null, Undo: Array.Empty<DesktopMoveRequest>());
-            var identities = requests.Select(item => item.ParsingName).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var undo = snapshot.Items.Where(item => identities.Contains(item.ParsingName) && item.HasPosition)
-                .Select(item => new DesktopMoveRequest(item.ParsingName, item.X!.Value, item.Y!.Value)).ToArray();
-            try
-            {
-                var move = session.MoveItems(requests);
-                undo = move.Items.Where(item => item.OriginalX.HasValue && item.OriginalY.HasValue)
-                    .Select(item => new DesktopMoveRequest(item.ParsingName, item.OriginalX!.Value, item.OriginalY!.Value)).ToArray();
-                bool failed = move.BlockReason != DesktopMoveBlockReason.None || move.SubmitHResult < 0 || move.Items.Any(item =>
-                    item.Status is DesktopMoveItemStatus.ReadBackFailed or DesktopMoveItemStatus.OriginalPositionUnavailable or DesktopMoveItemStatus.AutoArrangeBlocked ||
-                    (!allowMissing && item.Status == DesktopMoveItemStatus.Missing));
-                if (failed) throw new InvalidOperationException("部分图标移动失败，已尝试恢复原位置。");
-                foreach (var group in next.Groups.Where(group => groupIds.Contains(group.Id)))
-                {
-                    var bounds = content[group.Id];
-                    foreach (var item in move.Items.Where(item => group.Members.Contains(item.ParsingName, StringComparer.OrdinalIgnoreCase) && item.ActualX.HasValue))
-                    {
-                        var screen = DesktopCoordinates.ViewToScreen(session.ViewWindowHandle, new(item.ActualX!.Value, item.ActualY!.Value));
-                        if (screen.X < bounds.Left || screen.X >= bounds.Right || screen.Y < bounds.Top || screen.Y >= bounds.Bottom)
-                            throw new InvalidOperationException("网格对齐将图标移出了分组，请扩大分组或调整分组位置。");
-                    }
-                }
-                return (Move: (DesktopMoveResult?)move, Undo: undo);
-            }
-            catch (Exception exception)
-            {
-                string recovery = RestorePositions(session, undo);
-                throw new InvalidOperationException(exception.Message + recovery, exception);
-            }
-        });
-        try { Commit(next); }
-        catch (Exception exception)
-        {
-            string recovery = await _shell.Invoke(session => RestorePositions(session, result.Undo));
-            throw new InvalidOperationException("布局保存失败。" + exception.Message + recovery, exception);
         }
-        int missing = result.Move?.Items.Count(item => item.Status == DesktopMoveItemStatus.Missing) ?? 0;
-        int adjusted = result.Move?.Items.Count(item => item.Status is DesktopMoveItemStatus.MovedToDifferentPosition or DesktopMoveItemStatus.NotMoved) ?? 0;
-        SetStatus($"布局已保存。缺失 {missing} 项，网格调整或保持原位 {adjusted} 项。", notify: missing > 0);
-    }
-
-    private static string RestorePositions(DesktopShellSession session, DesktopMoveRequest[] undo)
-    {
-        if (undo.Length == 0) return "";
-        try
-        {
-            var restored = session.MoveItems(undo);
-            return restored.Items.All(item => item.ReachedRequestedPosition) ? "原位置已恢复。" : "部分原位置未能恢复，请检查桌面。";
-        }
-        catch (Exception exception) { return "恢复失败。" + exception.Message; }
+        else RebuildGroups();
     }
 
     private void SetStatus(string message, bool notify = false, Exception? exception = null)
@@ -425,8 +368,10 @@ internal sealed class ApplicationHost : IDisposable
         _changes.Dispose();
         SetTray(2);
         foreach (var group in _groups) group.Dispose();
+        _catalog.Dispose();
         _shell.Dispose();
         SynchronizationContext.SetSynchronizationContext(null);
         _window.Dispose();
+        _ole.Dispose();
     }
 }

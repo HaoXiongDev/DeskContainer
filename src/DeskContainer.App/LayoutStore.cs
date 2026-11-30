@@ -50,7 +50,7 @@ internal sealed class LayoutStore
         {
             if (group is null || !ids.Add(group.Id) || string.IsNullOrWhiteSpace(group.Title) || group.MonitorId is null ||
                 !double.IsFinite(group.X) || !double.IsFinite(group.Y) || !double.IsFinite(group.Width) || !double.IsFinite(group.Height) ||
-                Math.Abs(group.X) > 100000 || Math.Abs(group.Y) > 100000 || group.Width < 180 || group.Height < 140 || group.Width > 10000 || group.Height > 10000 || group.Members is null ||
+                Math.Abs(group.X) > 100000 || Math.Abs(group.Y) > 100000 || group.Width < 140 || group.Height < 100 || group.Width > 10000 || group.Height > 10000 || group.Members is null ||
                 group.Members.Any(member => string.IsNullOrWhiteSpace(member) || !members.Add(member)))
                 throw new InvalidDataException("分组数据无效。");
         }

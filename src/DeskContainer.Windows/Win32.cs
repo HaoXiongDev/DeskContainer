@@ -63,6 +63,9 @@ public static unsafe partial class Win32
     [LibraryImport("user32.dll", EntryPoint = "PostThreadMessageW", SetLastError = true)] public static partial int PostThreadMessage(uint thread, uint msg, nuint wp, nint lp);
     [LibraryImport("user32.dll")] public static partial void PostQuitMessage(int code);
     [LibraryImport("user32.dll")] public static partial int DestroyWindow(nint hwnd);
+    [LibraryImport("user32.dll")] public static partial int DestroyIcon(nint icon);
+    [LibraryImport("user32.dll")] public static partial int DrawIconEx(nint dc, int x, int y, nint icon, int width, int height, uint frame, nint brush, uint flags);
+    [LibraryImport("user32.dll")] public static partial int SetLayeredWindowAttributes(nint window, uint color, byte alpha, uint flags);
     [LibraryImport("user32.dll")] public static partial int ShowWindow(nint hwnd, int command);
     [LibraryImport("user32.dll")] public static partial int SetWindowPos(nint hwnd, nint after, int x, int y, int width, int height, uint flags);
     [LibraryImport("user32.dll")] public static partial int GetWindowRect(nint hwnd, out Rect rect);
@@ -77,6 +80,11 @@ public static unsafe partial class Win32
     [LibraryImport("user32.dll", EntryPoint = "FindWindowExW", StringMarshalling = StringMarshalling.Utf16)] public static partial nint FindWindowEx(nint parent, nint after, string? cls, string? name);
     [LibraryImport("user32.dll", EntryPoint = "SendMessageW")] public static partial nint SendMessage(nint hwnd, uint msg, nuint wp, nint lp);
     [LibraryImport("user32.dll")] public static partial int ReleaseCapture();
+    [LibraryImport("user32.dll")] public static partial nint SetCapture(nint hwnd);
+    [LibraryImport("user32.dll")] public static partial nint GetCapture();
+    [LibraryImport("user32.dll")] public static partial short GetAsyncKeyState(int key);
+    [LibraryImport("user32.dll")] public static partial nint WindowFromPoint(Point point);
+    [LibraryImport("user32.dll")] public static partial nint SetCursor(nint cursor);
     [LibraryImport("user32.dll")] public static partial uint GetDpiForWindow(nint hwnd);
     [LibraryImport("user32.dll")] public static partial nint SetThreadDpiAwarenessContext(nint context);
     [LibraryImport("user32.dll")] public static partial nint GetWindowDpiAwarenessContext(nint hwnd);
@@ -111,6 +119,8 @@ public static unsafe partial class Win32
     [LibraryImport("gdi32.dll")] public static partial uint SetTextColor(nint dc, uint color);
     [LibraryImport("gdi32.dll", EntryPoint = "CreateFontW", StringMarshalling = StringMarshalling.Utf16)] public static partial nint CreateFont(int height, int width, int escapement, int orientation, int weight, uint italic, uint underline, uint strikeout, uint charset, uint outPrecision, uint clipPrecision, uint quality, uint pitch, string face);
     [LibraryImport("gdi32.dll")] public static partial nint CreateRectRgn(int left, int top, int right, int bottom);
+    [LibraryImport("gdi32.dll")] public static partial nint CreateRoundRectRgn(int left, int top, int right, int bottom, int ellipseWidth, int ellipseHeight);
+    [LibraryImport("dwmapi.dll")] public static partial int DwmSetWindowAttribute(nint hwnd, uint attribute, in uint value, uint size);
     [LibraryImport("gdi32.dll")] public static partial int CombineRgn(nint target, nint one, nint two, int mode);
     [LibraryImport("user32.dll")] public static partial int SetWindowRgn(nint hwnd, nint region, int redraw);
 }

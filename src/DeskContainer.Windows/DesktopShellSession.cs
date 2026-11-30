@@ -284,7 +284,10 @@ public sealed class DesktopShellSession : IDisposable
     /// bounded interval so Explorer's asynchronous grid/clamp adjustment is reflected in
     /// <see cref="DesktopMoveItemResult.ActualX"/> and <see cref="DesktopMoveItemResult.ActualY"/>.
     /// </summary>
-    public unsafe DesktopMoveResult MoveItems(IReadOnlyList<DesktopMoveRequest> requests)
+    /// <param name="requests">Desktop identities and target Shell view coordinates.</param>
+    /// <param name="waitForSettledPositions">False for live previews. The caller retains the original
+    /// positions and performs a final settled move or restores them when the interaction ends.</param>
+    public unsafe DesktopMoveResult MoveItems(IReadOnlyList<DesktopMoveRequest> requests, bool waitForSettledPositions = true)
     {
         EnsureUsable();
         ArgumentNullException.ThrowIfNull(requests);
@@ -390,14 +393,14 @@ public sealed class DesktopShellSession : IDisposable
                 (uint)submittable.Length,
                 (IntPtr)pidls,
                 (IntPtr)points,
-                NativeMethods.SVSI_POSITIONITEM);
+                NativeMethods.SVSI_POSITIONITEM | NativeMethods.SVSI_NOTAKEFOCUS | NativeMethods.SVSI_NOSTATECHANGE);
         }
 
         // Explorer applies grid/clamp adjustments asynchronously after SelectAndPositionItems
         // returns. Poll until the positions stop changing (bounded) so "actual" is the settled
         // position rather than the transient requested one.
         SampleReadBack(submittable);
-        SettleReadBack(submittable);
+        if (waitForSettledPositions) SettleReadBack(submittable);
 
         var results = new DesktopMoveItemResult[resolved.Length];
         for (int i = 0; i < resolved.Length; i++)
@@ -506,6 +509,12 @@ public sealed class DesktopShellSession : IDisposable
             int hr = _folderView.Items(svgioFlags, in NativeMethods.IID_IEnumIDList, out enumPointer);
             if (hr < 0)
             {
+                // Explorer reports ERROR_NOT_FOUND for an empty selection on some versions.
+                if (svgioFlags == NativeMethods.SVGIO_SELECTION && hr == unchecked((int)0x80070490))
+                {
+                    int countResult = _folderView.ItemCount(svgioFlags, out int count);
+                    if (countResult >= 0 && count == 0) return enumeration;
+                }
                 throw new DesktopShellException("IFolderView::Items", hr);
             }
 

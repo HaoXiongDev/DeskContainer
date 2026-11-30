@@ -60,7 +60,8 @@ public sealed class DesktopMoveItemResult
     /// <summary>
     /// Settled position read back after the batch. MoveItems polls briefly because Explorer's
     /// grid/clamp adjustment can happen after SelectAndPositionItems returns. Null when readback
-    /// failed or was skipped.
+    /// failed or was skipped. A live preview with waitForSettledPositions=false returns the
+    /// immediate sample and requires a final settled move before persisting the layout.
     /// </summary>
     public int? ActualX { get; init; }
 

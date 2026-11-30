@@ -5,115 +5,264 @@ namespace DeskContainer.App;
 
 internal sealed class GroupWindow : IDisposable
 {
-    private readonly ApplicationHost _host;
+    private readonly IGroupWindowActions _actions;
     private readonly NativeWindow _window;
+    private readonly FileDropTarget _dropTarget;
+    private readonly GroupItemGrid _grid;
     private Win32.Rect _beforeDrag;
-    public DesktopGroup Group { get; }
+    private Win32.Point _pointerOrigin;
+    private int _dragHit;
+    private bool _captured;
+    private bool _dropHighlight;
+    private int _wheelDelta;
+    private uint _dpi = 96;
+    private uint _startDpi;
+    public DesktopGroup Group { get; private set; }
     public nint Handle => _window.Handle;
+    public bool IsManipulating => _captured;
     public Win32.Rect Bounds { get { Win32.GetWindowRect(Handle, out var rectangle); return rectangle; } }
-    private int Scale(double value) => (int)Math.Round(value * Math.Max(96, Win32.GetDpiForWindow(Handle)) / 96);
+    private int Scale(int value) => (int)Math.Round(value * _dpi / 96d);
+    private Win32.Rect Client { get { Win32.GetClientRect(Handle, out var rectangle); return rectangle; } }
+    public string? SelectedItem => _grid.Selected;
+    public int MinimumHeight => GroupItemGrid.MinimumHeight(Group.Members.Count, Scale);
 
-    public GroupWindow(ApplicationHost host, DesktopGroup group, Win32.Rect bounds)
+    public GroupWindow(IGroupWindowActions actions, nint owner, DesktopGroup group, Win32.Rect bounds)
     {
-        _host = host;
+        _actions = actions;
         Group = group;
-        _window = new NativeWindow(group.Title, 0x80040000, 0x08000080, bounds, host.Handle, Procedure);
-        Win32.SetWindowPos(Handle, 0, 0, 0, 0, 0, 0x37);
-        UpdateRegion();
+        _grid = new GroupItemGrid(actions.FindVisual);
+        _window = new NativeWindow(group.Title, 0x80000000, 0x08000080, bounds, owner, Procedure);
+        _dpi = Math.Max(96u, Win32.GetDpiForWindow(Handle));
+        uint disabledRendering = 1;
+        Win32.DwmSetWindowAttribute(Handle, 2, in disabledRendering, sizeof(uint));
+        try
+        {
+            _dropTarget = new FileDropTarget(Handle, () => _actions.CanEdit,
+                files => _actions.AddDroppedFiles(Group.Id, files), HighlightDrop);
+        }
+        catch { _window.Dispose(); throw; }
         Win32.ShowWindow(Handle, 4);
     }
 
     public void SetBounds(Win32.Rect bounds)
     {
         Win32.SetWindowPos(Handle, 0, bounds.Left, bounds.Top, bounds.Width, bounds.Height, 0x14);
-        UpdateRegion();
     }
 
-    public Win32.Rect Content
-    {
-        get
-        {
-            var bounds = Bounds;
-            int inset = Scale(16);
-            return new(bounds.Left + inset, bounds.Top + Scale(48), bounds.Width - inset * 2, bounds.Height - Scale(64));
-        }
-    }
+    public Win32.Point FitGrid(Win32.Rect workArea) => GroupItemGrid.Fit(Group.Members.Count, Client, workArea, Scale);
+
+    public void ResetGrid() { _grid.Reset(); Invalidate(); }
 
     public void PlaceAboveDesktop(nint desktop)
     {
-        if (Win32.IsWindow(desktop) == 0) return;
-        nint previous = Win32.GetWindow(desktop, 3); // GW_HWNDPREV
+        if (_captured || Win32.IsWindow(desktop) == 0) return;
+        nint previous = Win32.GetWindow(desktop, 3);
         if (previous == Handle) return;
         Win32.SetWindowPos(Handle, previous, 0, 0, 0, 0, 0x13);
         Win32.ShowWindow(Handle, 4);
     }
 
-    private unsafe void UpdateRegion()
+    private void HighlightDrop(bool enabled)
     {
-        Win32.GetClientRect(Handle, out var rect);
-        nint outer = Win32.CreateRectRgn(0, 0, rect.Width, rect.Height);
-        nint inner = Win32.CreateRectRgn(Scale(5), Scale(36), rect.Width - Scale(5), rect.Height - Scale(5));
-        if (outer == 0 || inner == 0) throw new InvalidOperationException("无法创建分组窗口区域。");
+        if (_dropHighlight == enabled) return;
+        _dropHighlight = enabled;
+        Invalidate();
+    }
+
+    private int HitTest(Win32.Point screen)
+    {
+        var bounds = Bounds;
+        int x = screen.X - bounds.Left, y = screen.Y - bounds.Top;
+        int edge = Scale(8);
+        if (x < edge) return y < edge ? 13 : y >= bounds.Height - edge ? 16 : 10;
+        if (x >= bounds.Width - edge) return y < edge ? 14 : y >= bounds.Height - edge ? 17 : 11;
+        if (y < edge) return 12;
+        if (y >= bounds.Height - edge) return 15;
+        if (y >= Scale(GroupItemGrid.HeaderHeight)) return 0;
+        if (x >= bounds.Width - Scale(42)) return 1;
+        return 2;
+    }
+
+    private void BeginManipulation(Win32.Point client)
+    {
+        if (_captured) return;
+        _pointerOrigin = ToScreen(client);
+        _dragHit = HitTest(_pointerOrigin);
+        if (_dragHit == 1) { _actions.ShowGroupMenu(this); return; }
+        if (_dragHit == 0)
+        {
+            if (!_grid.TryScrollTo(client, Client, Group.Members.Count, Scale))
+                _grid.Select(ItemAt(client));
+            Invalidate();
+            return;
+        }
+        if (!_actions.CanEdit) return;
+        _beforeDrag = Bounds;
+        _startDpi = _dpi;
+        _captured = true;
+        Win32.SetCapture(Handle);
+        Win32.SetTimer(Handle, 1, 40, 0);
+        Invalidate();
+    }
+
+    private void UpdateManipulation(Win32.Point pointer)
+    {
+        int dx = pointer.X - _pointerOrigin.X, dy = pointer.Y - _pointerOrigin.Y;
+        var bounds = _beforeDrag;
+        if (_dragHit == 2)
+        {
+            double scale = (double)_dpi / _startDpi;
+            int x = pointer.X - (int)Math.Round((_pointerOrigin.X - bounds.Left) * scale);
+            int y = pointer.Y - (int)Math.Round((_pointerOrigin.Y - bounds.Top) * scale);
+            bounds = new(x, y, (int)Math.Round(bounds.Width * scale), (int)Math.Round(bounds.Height * scale));
+        }
+        else
+        {
+            int minimumHeight = MinimumHeight;
+            if (_dragHit is 10 or 13 or 16) bounds.Left = Math.Min(bounds.Left + dx, bounds.Right - Scale(140));
+            if (_dragHit is 11 or 14 or 17) bounds.Right = Math.Max(bounds.Right + dx, bounds.Left + Scale(140));
+            if (_dragHit is 12 or 13 or 14) bounds.Top = Math.Min(bounds.Top + dy, bounds.Bottom - minimumHeight);
+            if (_dragHit is 15 or 16 or 17) bounds.Bottom = Math.Max(bounds.Bottom + dy, bounds.Top + minimumHeight);
+        }
+        SetBounds(bounds);
+    }
+
+    private void EndManipulation(bool cancel)
+    {
+        if (!_captured) return;
+        _captured = false;
+        Win32.KillTimer(Handle, 1);
+        Win32.ReleaseCapture();
+        if (cancel) SetBounds(_beforeDrag);
+        else if (!Bounds.Equals(_beforeDrag)) _actions.SaveGroupBounds(this);
+        Invalidate();
+    }
+
+    private Win32.Point ToScreen(Win32.Point client)
+    {
+        Win32.ClientToScreen(Handle, ref client);
+        return client;
+    }
+
+    private static Win32.Point MousePoint(nint parameter) =>
+        new(unchecked((short)parameter), unchecked((short)(parameter >> 16)));
+
+    private string? ItemAt(Win32.Point client) => HitTest(ToScreen(client)) == 0 ?
+        _grid.Hit(client, Client, Group.Members, Scale) : null;
+
+    private void Paint()
+    {
+        nint dc = Win32.BeginPaint(Handle, out var paint);
         try
         {
-            if (Win32.CombineRgn(outer, outer, inner, 4) == 0 || Win32.SetWindowRgn(Handle, outer, 1) == 0)
-                throw new InvalidOperationException("无法设置分组窗口区域。");
-            outer = 0; // Windows owns the region after SetWindowRgn succeeds.
+            var rect = Client;
+            int header = Scale(GroupItemGrid.HeaderHeight);
+            Fill(dc, rect, _dropHighlight || _captured ? 0xFFCD60u : 0x55504Bu);
+            int border = Scale(2);
+            Fill(dc, new(border, border, rect.Width - border * 2, rect.Height - border * 2), 0x34312E);
+            Fill(dc, new(border, border, rect.Width - border * 2, header - border), _dropHighlight ? 0x4C3D2Cu : 0x292725u);
+            string text = _dropHighlight ? "松开以加入分组" : Group.Title;
+            DrawLabel(dc, text, new(Scale(12), 0, rect.Width - Scale(78), header), 14, 600, 0xF7F5F3);
+            DrawLabel(dc, Group.Members.Count.ToString(), new(rect.Width - Scale(64), 0, Scale(24), header), 12, 400, 0xBCB7B2);
+            DrawLabel(dc, "···", new(rect.Width - Scale(35), 0, Scale(27), header), 18, 600, 0xE6E3DF);
+            _grid.Paint(dc, rect, Group.Members, Scale);
         }
-        finally { Win32.DeleteObject(inner); if (outer != 0) Win32.DeleteObject(outer); }
+        finally { Win32.EndPaint(Handle, in paint); }
+    }
+
+    private static void Fill(nint dc, Win32.Rect rect, uint color)
+    {
+        nint brush = Win32.CreateSolidBrush(color);
+        try { Win32.FillRect(dc, in rect, brush); }
+        finally { Win32.DeleteObject(brush); }
+    }
+
+    private void DrawLabel(nint dc, string text, Win32.Rect bounds, int size, int weight, uint color)
+    {
+        nint font = Win32.CreateFont(-Scale(size), 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5, 0, "Segoe UI Variable Text");
+        nint previous = Win32.SelectObject(dc, font);
+        try
+        {
+            Win32.SetBkMode(dc, 1);
+            Win32.SetTextColor(dc, color);
+            Win32.DrawText(dc, text, -1, ref bounds, 0x8824);
+        }
+        finally { Win32.SelectObject(dc, previous); Win32.DeleteObject(font); }
     }
 
     private unsafe nint? Procedure(uint message, nuint wp, nint lp)
     {
         switch (message)
         {
-            case 0x0083: return 0; // WM_NCCALCSIZE, retain sizing behavior with a custom frame.
-            case 0x000F:
-                nint dc = Win32.BeginPaint(Handle, out var paint);
-                try
+            case 0x000F: Paint(); return 0;
+            case 0x0014: return 1;
+            case 0x0083:
+            case 0x0085: return 0;
+            case 0x0086: return 1;
+            case 0x0084: return 1;
+            case 0x0201: BeginManipulation(MousePoint(lp)); return 0;
+            case 0x0200: if (_captured) UpdateManipulation(ToScreen(MousePoint(lp))); return 0;
+            case 0x0202: if (_captured) { UpdateManipulation(ToScreen(MousePoint(lp))); EndManipulation(false); } return 0;
+            case 0x0203:
+                if (ItemAt(MousePoint(lp)) is { } name) _actions.OpenItem(name);
+                return 0;
+            case 0x020A:
+                _wheelDelta += unchecked((short)(wp >> 16));
+                _grid.Scroll(-(_wheelDelta / 120), Client, Group.Members.Count, Scale);
+                _wheelDelta %= 120;
+                Invalidate();
+                return 0;
+            case 0x0215: if (_captured && Win32.GetCapture() != Handle) EndManipulation(true); return 0;
+            case 0x001F: EndManipulation(true); return 0;
+            case 0x0113:
+                if (Win32.GetAsyncKeyState(0x1B) < 0) EndManipulation(true);
+                return 0;
+            case 0x0020:
+                Win32.GetCursorPos(out var pointer);
+                int hit = HitTest(pointer);
+                int cursor = hit switch { 10 or 11 => 32644, 12 or 15 => 32645, 13 or 17 => 32642, 14 or 16 => 32643, _ => 32512 };
+                Win32.SetCursor(Win32.LoadCursor(0, cursor));
+                return 1;
+            case 0x0005: Invalidate(); return 0;
+            case 0x02E0:
+                _dpi = Math.Max(96u, (uint)(wp & 0xFFFF));
+                if (!_captured) SetBounds(*(Win32.Rect*)lp);
+                else if (_dragHit == 2)
                 {
-                    Win32.GetClientRect(Handle, out var rect);
-                    nint brush = Win32.CreateSolidBrush(0x413527);
-                    Win32.FillRect(dc, in rect, brush);
-                    Win32.DeleteObject(brush);
-                    nint font = Win32.CreateFont(-Scale(14), 0, 0, 0, 500, 0, 0, 0, 1, 0, 0, 5, 0, "Segoe UI");
-                    nint previous = Win32.SelectObject(dc, font);
-                    Win32.SetBkMode(dc, 1);
-                    Win32.SetTextColor(dc, 0xF4F1EA);
-                    var title = new Win32.Rect(Scale(12), 0, rect.Width - Scale(24), Scale(36));
-                    Win32.DrawText(dc, Group.Title + (_host.Busy ? "  ·  处理中" : ""), -1, ref title, 0x8024);
-                    Win32.SelectObject(dc, previous);
-                    Win32.DeleteObject(font);
+                    Win32.GetCursorPos(out var currentPointer);
+                    UpdateManipulation(currentPointer);
                 }
-                finally { Win32.EndPaint(Handle, in paint); }
+                else Invalidate();
                 return 0;
-            case 0x0084: // WM_NCHITTEST, signed screen coordinates
-                if (_host.Busy || _host.ReadOnly) return 1;
-                var bounds = Bounds;
-                int x = unchecked((short)(long)lp) - bounds.Left;
-                int y = unchecked((short)((long)lp >> 16)) - bounds.Top;
-                int edge = Scale(7);
-                if (x < edge) return y < edge ? 13 : y >= bounds.Height - edge ? 16 : 10;
-                if (x >= bounds.Width - edge) return y < edge ? 14 : y >= bounds.Height - edge ? 17 : 11;
-                if (y < edge) return 12;
-                if (y >= bounds.Height - edge) return 15;
-                return 2; // HTCAPTION
-            case 0x0024:
-                var limits = (Win32.MinMaxInfo*)lp;
-                limits->MinTrack = new(Scale(180), Scale(140));
+            case 0x0205:
+                var cursorPoint = MousePoint(lp);
+                if (ItemAt(cursorPoint) is { } item)
+                {
+                    _grid.Select(item);
+                    Invalidate();
+                    _actions.ShowItemMenu(this, item, ToScreen(cursorPoint));
+                }
+                else _actions.ShowGroupMenu(this);
                 return 0;
-            case 0x0231: _beforeDrag = Bounds; return 0;
-            case 0x0232: _host.MoveGroup(this, _beforeDrag); return 0;
-            case 0x0005: UpdateRegion(); return 0;
-            case 0x02E0: SetBounds(*(Win32.Rect*)lp); return 0;
-            case 0x00A4:
-            case 0x007B: _host.ShowMenu(this); return 0;
-            case 0x0021: return 3; // MA_NOACTIVATE
+            case 0x007B: return 0;
+            case 0x0021: return 3;
             case 0x0010: return 0;
         }
         return null;
     }
 
-    public void Invalidate() => Win32.InvalidateRect(Handle, 0, 1);
-    public void Dispose() => _window.Dispose();
+    public void Invalidate() => Win32.InvalidateRect(Handle, 0, 0);
+    public void UpdateGroup(DesktopGroup group)
+    {
+        Group = group;
+        if (_grid.Selected is { } selected && !group.Members.Contains(selected, StringComparer.OrdinalIgnoreCase))
+            _grid.Select(null);
+        Invalidate();
+    }
+    public void Dispose()
+    {
+        Win32.KillTimer(Handle, 1);
+        _dropTarget.Dispose();
+        _window.Dispose();
+    }
 }

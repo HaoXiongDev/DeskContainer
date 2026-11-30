@@ -1,6 +1,6 @@
 # DeskContainer 架构设计
 
-DeskContainer 是面向 Windows 10 和 Windows 11 的桌面图标整理工具。首版采用 **C#、.NET 11 Native AOT、Win32 和 Windows Shell COM**，在当前用户的交互式会话中运行一个托盘进程。Explorer 继续显示和操作真实桌面图标，DeskContainer 管理分组、边框和图标位置。
+DeskContainer 是面向 Windows 10 和 Windows 11 的桌面图标整理工具。首版采用 **C#、.NET 11 Native AOT、Win32 和 Windows Shell COM**，在当前用户的交互式会话中运行一个托盘进程。Explorer 继续管理真实桌面项，DeskContainer 在分组窗口中显示这些项目的引用。窗口位置和组内网格独立于 Explorer。
 
 首个可用版本支持从托盘创建分组、将选中的桌面图标加入分组、拖动分组和保存或恢复布局。设置、归类规则和文件夹门户在桌面原型通过验收后再开发，复杂设置界面采用 WinUI 3。 [WinUI 窗口模型](https://learn.microsoft.com/en-us/windows/apps/develop/ui/windowing-overview) · [Windows App SDK 的 Native AOT 支持](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/release-notes/windows-app-sdk-1-6#native-aot-support)
 
@@ -27,37 +27,20 @@ flowchart LR
 | [`DeskContainer.Core`](../src/DeskContainer.Core/DeskContainer.Core.csproj) | 分组及成员顺序、矩形与网格计算、布局数据模型。计算接收普通数据并返回目标位置，可脱离桌面环境验证。 |
 | [`DeskContainer.Windows`](../src/DeskContainer.Windows/DeskContainer.Windows.csproj) | Win32 原生声明、Shell COM 生命周期、桌面项查询和定位、显示器枚举及坐标转换。COM 指针、PIDL 和窗口句柄的原生生命周期由本模块的对应封装管理。 |
 
-`App` 引用另外两个项目，`Core` 与 `Windows` 各自独立。主 STA 负责窗口消息循环，独立的 Shell STA 负责桌面会话及位置提交，两者均具有消息循环。Shell 对象在 Shell STA 创建、使用和释放，异步结果通过窗口同步上下文返回主 STA。拖动过程中只更新分组预览，鼠标释放后才向 Explorer 提交。位置稳定回读在 Shell STA 执行，界面继续响应。
+`App` 引用另外两个项目，`Core` 与 `Windows` 各自独立。主 STA 负责窗口消息循环，Shell STA 负责桌面枚举、图标提取和系统打开操作。Shell 对象在 Shell STA 创建、使用和释放。界面通过窗口同步上下文接收读取结果。
 
 ## 桌面集成
 
-### 图标与分组窗口
+分组窗体使用组内网格。拖动时只改变窗口坐标，图标按窗口内的坐标绘制。拖动边框时按窗内宽度重新计算列数，多出的行可用滚轮或滚动条查看。`GroupGrid` 计算行、列和索引，`GroupItemGrid` 使用同一网格绘制内容并判断点击位置。`GroupWindow` 通过 `IGroupWindowActions` 调用应用命令。
 
-**Explorer 管理真实桌面项，DeskContainer 管理分组及其摆放。** Explorer 绘制图标并处理选中、双击、右键菜单和桌面拖拽。DeskContainer 绘制分组边框和标题，保存分组成员及顺序，计算目标坐标，再请求 Explorer 移动现有图标。分组边框只是桌面上的窗口，组内成员仍是普通的 Windows 桌面项。
+成员沿用现有布局文件中的 Shell 绝对解析名和顺序。通过托盘选中桌面项，或把桌面文件和快捷方式拖到分组窗口即可加入。双击按系统默认方式打开，右键可打开、查看属性、移出分组或转到其他分组。`GroupItemCatalog` 缓存由 Windows 提取的名称和图标。桌面原图标继续由 Explorer 显示。移出成员只解除分组关系，实际桌面项仍可正常使用。
 
-通过 `IShellWindows` 定位桌面视图，经 `IShellBrowser` 获取 `IFolderView`。使用 `GetItemPosition` 读取位置，用 `SelectAndPositionItems` 批量定位。保存的成员标识使用 Shell 桌面绝对解析名。遇到重命名时，收到可匹配的 Shell 重命名通知就更新标识，其余无法解析的成员保留原记录，供用户重新关联。 [定位桌面 Shell 窗口](https://learn.microsoft.com/en-us/windows/win32/api/exdisp/nf-exdisp-ishellwindows-findwindowsw) · [批量定位图标](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-ifolderview-selectandpositionitems) · [Shell 解析名](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/ne-shobjidl_core-sigdn) · [Shell 变更通知](https://learn.microsoft.com/en-us/windows/win32/api/shlobj_core/nf-shlobj_core-shchangenotifyregister)
-
-每组使用一个非置顶 Win32 窗口。首版用 GDI 绘制标题和边框，使用窗口区域让内部保留给 Explorer 响应点击、右键和框选。窗口和 Shell 接口分别维护，分组窗口只操作自己的 `HWND`。桌面层级是否符合预期，以 `Win+D`、应用最大化和返回桌面时的实测为准。 [窗口区域](https://learn.microsoft.com/en-us/windows/win32/gdi/window-regions) · [窗口层级](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowpos)
-
-### 加入、移出与卸载
-
-- **桌面已有的项。** 把桌面上的 `.lnk`、`.exe`、文件或文件夹加入分组时，使用现有图标，只调整它的屏幕位置并记录分组关系。原图标从旧位置移到组内，文件路径保持原样。
-- **桌面以外的项。** 支持外部导入时，在用户桌面目录创建快捷方式，再将新图标排入分组。源文件留在原目录。外部已有的 `.lnk` 应保留目标、启动参数和工作目录。拖放入口设在分组标题栏，组内空白区继续遵循 Explorer 的原生拖放行为。 [Windows 快捷方式](https://learn.microsoft.com/en-us/windows/win32/shell/links) · [Windows 拖放目标](https://learn.microsoft.com/en-us/windows/win32/api/oleidl/nf-oleidl-idroptarget-drop)
-- **从分组移除。** 解除成员关系，桌面项仍可正常使用。移除分组与删除文件或快捷方式是独立操作。
-- **卸载并清理应用数据。** 分组边框和布局记录随应用移除。用户原有的桌面项、从外部导入时创建在桌面的快捷方式，以及它们指向的源文件均保留。
-
-### 移动和恢复
-
-1. 读取当前分组成员、图标原坐标和 Explorer 排列模式。自动排列开启时暂停图标定位，并提示用户调整桌面设置。网格对齐开启时，按实际图标间距规划并读取回写结果。
-2. `Core` 根据组的位置、尺寸和成员顺序计算目标位。布局尺寸使用 DIP，并相对显示器工作区存储。`Windows` 负责在工作区 DIP、屏幕像素和 Shell 视图坐标之间转换，覆盖负坐标和不同缩放比例的显示器。 [Windows DPI 与设备无关像素](https://learn.microsoft.com/en-us/windows/win32/learnwin32/dpi-and-device-independent-pixels)
-3. `App` 在拖动结束或用户执行恢复命令时提交。`Windows` 批量移动能解析的成员并读回图标实际位置。整组移动部分失败时，尝试按原坐标恢复，并在托盘报告最终状态。批量恢复布局时，缺失成员单独报告，其余成员照常处理。
-4. 提交成功后保存布局。如果保存失败，尝试撤销本次位置操作，保留上一次有效布局。进程异常退出后，启动时重新读取实际位置，由用户决定是否应用已保存的布局。
-
+窗口坐标和尺寸继续按显示器工作区存为 DIP。松手后保存窗口位置和尺寸。启动和“恢复布局”以保存的成员顺序重建组内网格。Windows 层的 Explorer 定位接口由 Shell 探针继续使用。
 ### Explorer 与显示器变化
 
 隐藏的顶层消息窗口接收 `TaskbarCreated` 通知。通知到达时重新注册托盘图标并检查 Shell 会话，确认视图失效后释放旧 COM 对象，等待 Explorer 就绪并重新查询图标。系统也可能因主显示器 DPI 变化发送该通知，处理过程应允许重复执行。 [Win32 任务栏通知](https://learn.microsoft.com/en-us/windows/win32/shell/taskbar#taskbar-creation-notification)
 
-显示器变化时重新读取工作区和 DPI。原显示器缺失时，将分组窗体临时放到主屏可见范围，并保留保存的显示器标识。图标移动由用户确认恢复时执行，避免拔插扩展坞触发整桌重排。
+显示器变化时重新读取工作区和 DPI。原显示器缺失时，将分组窗体临时放到主屏可见范围，并保留保存的显示器标识。分组按当前显示器 DPI 重建窗内网格。
 
 ## 数据与发布
 
@@ -77,11 +60,6 @@ dotnet publish src/DeskContainer.App/DeskContainer.App.csproj -c Release -r win-
 | 阶段 | 完成条件 |
 | --- | --- |
 | 1. Shell 互操作 | 发布 `win-x64` 原型，在 Windows 10 和 Windows 11 的交互式桌面上，用测试快捷方式完成读取、移动、读回、恢复。覆盖自动排列和网格对齐。已在 Windows 11 build 26300 用 Native AOT 产物实测读取、选中、批量定位、读回和恢复；自动排列开启阻止、网格关闭状态和 Windows 10 矩阵仍待验证。详见[阶段 1 验证报告](stage1-shell-interop.md)。 |
-| 2. 可拖动分组 | 从托盘创建分组并加入选中的真实图标。拖动标题栏释放后，整组图标跟随移动。组内双击、右键、拖拽和框选继续可用。验证加入前后图标数量和文件路径一致，以及 `Win+D`、应用最大化、Explorer 重启和混合 DPI。 |
-| 3. 布局恢复 | 重启后加载分组并恢复布局。验证缺失图标、拔插显示器、备份恢复，以及批量操作部分失败后的读回和回退。 |
-
-应用层已实现托盘菜单、分组标题和中空边框、拖动与尺寸调整、选中项加入和移出、显式布局恢复及 Shell 重命名通知。布局使用源生成 JSON，通过同目录临时文件和原子替换保存，并保留有效备份。启动时加载分组窗口，图标位置由用户从托盘执行“恢复布局”后应用。
-
-Windows 11 build 26300 上的应用命令集成验证已覆盖加入、移动、恢复、缺失项回退、保存失败回退、备份加载及成员重命名。Native AOT 验证覆盖 120/144 DPI 显示器和负屏幕坐标的转换往返。菜单点击、窗口遮挡、`Win+D`、Explorer 重启及显示器拔插仍需交互验收。
-
+| 2. 可拖动分组 | 创建分组并加入桌面项，验证鼠标释放后分组位置、组内点击和 Shell 打开，以及原桌面项的位置。 |
+| 3. 布局恢复 | 验证旧版布局加载、窗口位置和成员顺序恢复、显示器切换和备份恢复。 |
 首版的兼容性基线为 Windows 10 21H2（Build 19044），验证矩阵包含 Windows 10 LTSC 2021、Windows 10 22H2 和 Windows 11 25H2。Windows 10 22H2 家庭版和专业版的兼容性以项目对实际 AOT 产物的验收结果为准。 [Windows 版本与内部版本号](https://learn.microsoft.com/en-us/windows/release-health/supported-versions-windows-client) · [.NET 支持的 Windows 版本](https://learn.microsoft.com/en-us/dotnet/core/install/windows#supported-versions)

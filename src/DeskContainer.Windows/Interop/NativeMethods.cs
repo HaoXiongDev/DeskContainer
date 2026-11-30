@@ -33,6 +33,8 @@ internal static partial class NativeMethods
 
     // _SVSIF (ShObjIdl_core.h).
     public const uint SVSI_POSITIONITEM = 0x00000080;
+    public const uint SVSI_NOTAKEFOCUS = 0x40000000;
+    public const uint SVSI_NOSTATECHANGE = 0x80000000;
 
     // _SIGDN (ShObjIdl_core.h).
     public const int SIGDN_DESKTOPABSOLUTEPARSING = unchecked((int)0x80028000);

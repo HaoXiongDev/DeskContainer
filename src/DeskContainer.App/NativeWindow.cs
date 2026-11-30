@@ -22,7 +22,7 @@ internal sealed class NativeWindow : IDisposable
             {
                 var cls = new Win32.WindowClass
                 {
-                    Size = (uint)sizeof(Win32.WindowClass), Procedure = &WindowProcedure,
+                    Size = (uint)sizeof(Win32.WindowClass), Style = 8, Procedure = &WindowProcedure, // CS_DBLCLKS
                     Instance = Win32.GetModuleHandle(null), ClassName = name,
                     Cursor = Win32.LoadCursor(0, 32512),
                 };
