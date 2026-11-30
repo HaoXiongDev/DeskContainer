@@ -1,0 +1,73 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+
+namespace DeskContainer.Windows;
+
+public sealed record DesktopMonitor(string Id, Win32.Rect WorkArea, uint Dpi, bool Primary);
+
+public static unsafe partial class DesktopCoordinates
+{
+    [LibraryImport("shcore.dll")]
+    private static partial int GetDpiForMonitor(nint monitor, int type, out uint x, out uint y);
+
+    public static IReadOnlyList<DesktopMonitor> GetMonitors()
+    {
+        var monitors = new List<DesktopMonitor>();
+        var handle = GCHandle.Alloc(monitors);
+        try
+        {
+            if (Win32.EnumDisplayMonitors(0, 0, &Enumerate, GCHandle.ToIntPtr(handle)) == 0)
+                throw new InvalidOperationException("无法枚举显示器。");
+        }
+        finally { handle.Free(); }
+        if (monitors.Count == 0) throw new InvalidOperationException("当前没有可用显示器。");
+        return monitors;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
+    private static int Enumerate(nint monitor, nint dc, Win32.Rect* rect, nint data)
+    {
+        var info = new Win32.MonitorInfo { Size = (uint)sizeof(Win32.MonitorInfo) };
+        if (Win32.GetMonitorInfo(monitor, ref info) == 0) return 1;
+        string device = new(info.Device);
+        var display = new Win32.DisplayDevice { Size = (uint)sizeof(Win32.DisplayDevice) };
+        string id = device;
+        if (Win32.EnumDisplayDevices(device, 0, &display, 1) != 0 && display.Id[0] != '\0') id = new string(display.Id);
+        if (GetDpiForMonitor(monitor, 0, out uint dpi, out _) < 0) dpi = 96;
+        ((List<DesktopMonitor>)GCHandle.FromIntPtr(data).Target!).Add(new(id, info.Work, dpi, (info.Flags & 1) != 0));
+        return 1;
+    }
+
+    private static nint IconWindow(nint view)
+    {
+        nint icons = Win32.FindWindowEx(view, 0, "SysListView32", null);
+        if (icons == 0) throw new InvalidOperationException("无法定位桌面图标坐标窗口。");
+        return icons;
+    }
+
+    public static Win32.Point ScreenToView(nint view, Win32.Point point)
+    {
+        nint icons = IconWindow(view);
+        nint previous = Win32.SetThreadDpiAwarenessContext(Win32.GetWindowDpiAwarenessContext(icons));
+        try
+        {
+            if (Win32.PhysicalToLogicalPointForPerMonitorDPI(icons, ref point) == 0 || Win32.ScreenToClient(icons, ref point) == 0)
+                throw new InvalidOperationException("无法将屏幕坐标转换到桌面视图。");
+            return point;
+        }
+        finally { Win32.SetThreadDpiAwarenessContext(previous); }
+    }
+
+    public static Win32.Point ViewToScreen(nint view, Win32.Point point)
+    {
+        nint icons = IconWindow(view);
+        nint previous = Win32.SetThreadDpiAwarenessContext(Win32.GetWindowDpiAwarenessContext(icons));
+        try
+        {
+            if (Win32.ClientToScreen(icons, ref point) == 0 || Win32.LogicalToPhysicalPointForPerMonitorDPI(icons, ref point) == 0)
+                throw new InvalidOperationException("无法将桌面视图坐标转换到屏幕。");
+            return point;
+        }
+        finally { Win32.SetThreadDpiAwarenessContext(previous); }
+    }
+}

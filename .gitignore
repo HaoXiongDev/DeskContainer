@@ -1,0 +1,19 @@
+# .NET build, publish, and test output
+[Bb]in/
+[Oo]bj/
+/artifacts/
+[Tt]est[Rr]esults/
+
+# IDE metadata and per-user settings
+.idea/
+.vs/
+.fleet/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+*.rsuser
+
+# Windows file explorer metadata
+Thumbs.db
+Desktop.ini

@@ -1,0 +1,88 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using DeskContainer.Core;
+
+namespace DeskContainer.App;
+
+[JsonSerializable(typeof(DesktopLayout))]
+[JsonSourceGenerationOptions(WriteIndented = true, PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true)]
+internal partial class LayoutJsonContext : JsonSerializerContext;
+
+internal sealed class LayoutStore
+{
+    private readonly string _path;
+    public bool ReadOnly { get; private set; }
+    public string? Notice { get; private set; }
+    public LayoutStore(string? directory = null) => _path = Path.Combine(directory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DeskContainer"), "layout.json");
+
+    public DesktopLayout Load()
+    {
+        if (!File.Exists(_path) && !File.Exists(_path + ".bak")) return new();
+        try { return Read(_path); }
+        catch (Exception exception) when (exception is IOException or JsonException or InvalidDataException or UnauthorizedAccessException)
+        {
+            Notice = $"布局读取失败，已尝试备份。{exception.Message}";
+            try { return Read(_path + ".bak"); }
+            catch (Exception backup) when (backup is IOException or JsonException or InvalidDataException or UnauthorizedAccessException)
+            {
+                ReadOnly = true;
+                Notice = "布局与备份均无法加载。请检查布局文件后重启。";
+                return new();
+            }
+        }
+    }
+
+    private DesktopLayout Read(string path)
+    {
+        var layout = JsonSerializer.Deserialize(File.ReadAllText(path), LayoutJsonContext.Default.DesktopLayout)
+            ?? throw new InvalidDataException("布局为空。");
+        if (layout.SchemaVersion > 1)
+        {
+            ReadOnly = true;
+            Notice = "布局由更新版本创建，请升级应用。";
+            return new();
+        }
+        if (layout.SchemaVersion != 1 || layout.Groups is null || layout.Groups.Count > 100)
+            throw new InvalidDataException("布局版本或分组数量无效。");
+        var ids = new HashSet<Guid>();
+        var members = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var group in layout.Groups)
+        {
+            if (group is null || !ids.Add(group.Id) || string.IsNullOrWhiteSpace(group.Title) || group.MonitorId is null ||
+                !double.IsFinite(group.X) || !double.IsFinite(group.Y) || !double.IsFinite(group.Width) || !double.IsFinite(group.Height) ||
+                Math.Abs(group.X) > 100000 || Math.Abs(group.Y) > 100000 || group.Width < 180 || group.Height < 140 || group.Width > 10000 || group.Height > 10000 || group.Members is null ||
+                group.Members.Any(member => string.IsNullOrWhiteSpace(member) || !members.Add(member)))
+                throw new InvalidDataException("分组数据无效。");
+        }
+        return layout;
+    }
+
+    public void Save(DesktopLayout layout)
+    {
+        if (ReadOnly) throw new InvalidOperationException(Notice);
+        Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+        string temporary = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                JsonSerializer.Serialize(stream, layout, LayoutJsonContext.Default.DesktopLayout);
+                stream.Flush(true);
+            }
+            // Validate before replacing the last valid backup, especially after backup recovery.
+            bool valid = false;
+            if (File.Exists(_path))
+            {
+                try { Read(_path); valid = !ReadOnly; }
+                catch (Exception exception) when (exception is IOException or JsonException or InvalidDataException) { }
+                if (ReadOnly) throw new InvalidOperationException(Notice);
+                File.Replace(temporary, _path, valid ? _path + ".bak" : null);
+            }
+            else File.Move(temporary, _path);
+        }
+        finally { if (File.Exists(temporary)) File.Delete(temporary); }
+    }
+
+    public static DesktopLayout Copy(DesktopLayout layout) => JsonSerializer.Deserialize(
+        JsonSerializer.Serialize(layout, LayoutJsonContext.Default.DesktopLayout), LayoutJsonContext.Default.DesktopLayout)!;
+}
