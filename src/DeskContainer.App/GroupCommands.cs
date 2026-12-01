@@ -103,6 +103,15 @@ internal sealed partial class ApplicationHost
         return Task.CompletedTask;
     });
 
+    private void SetGroupCornerStyle(GroupWindow target, GroupCornerStyle style) => RunOperation(() =>
+    {
+        if (target.Group.CornerStyle == style) return Task.CompletedTask;
+        var next = LayoutStore.Copy(_layout);
+        next.Groups.Single(group => group.Id == target.Group.Id).CornerStyle = style;
+        Commit(next);
+        return Task.CompletedTask;
+    });
+
     private void OpenGroupFolder(GroupWindow target) => RunOperation(async () =>
     {
         string folder;
@@ -143,6 +152,119 @@ internal sealed partial class ApplicationHost
         await RefreshItems();
         SetStatus(result.Summary, notify: result.HasIssues || result.HasRenames);
     });
+
+    public bool CanDragItem(GroupWindow group, string name) =>
+        CanEdit && (!group.Group.IsMovedItem(name) || !_mover.JournalReadOnly);
+
+    public (GroupWindow? Group, bool Desktop) FindItemDropTarget(
+        GroupWindow source, string name, Win32.Point screenPoint)
+    {
+        nint window = Win32.WindowFromPoint(screenPoint);
+        if (window == 0) return default;
+        nint root = Win32.GetAncestor(window, 2);
+        foreach (var group in _groups)
+        {
+            if (group.Handle != root) continue;
+            if (group == source) return default;
+            if (!source.Group.IsMovedItem(name) &&
+                GroupStoragePaths.IsSystemDesktopIcon(name, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)))
+                return default;
+            return (group, false);
+        }
+
+        return (null, root != 0 && root == _desktopRoot);
+    }
+
+    public void DropItem(GroupWindow source, string name, Win32.Point screenPoint)
+    {
+        if (!CanDragItem(source, name) ||
+            !source.Group.Members.Contains(name, StringComparer.OrdinalIgnoreCase)) return;
+
+        var (destination, desktop) = FindItemDropTarget(source, name, screenPoint);
+        if (destination is not null)
+        {
+            if (source.Group.IsMovedItem(name))
+                TransferMovedItem(source, destination, name);
+            else
+                RunOperation(() => AddMembers(destination.Group.Id, [name]));
+        }
+        else if (desktop)
+        {
+            DropItemOnDesktop(source, name, screenPoint);
+        }
+    }
+
+    private void DropItemOnDesktop(GroupWindow target, string name, Win32.Point screenPoint)
+    {
+        RunOperation(async () =>
+        {
+            string desktopPath = name;
+            string summary = "已将图标移出分组。";
+            bool notify = false;
+            if (target.Group.IsMovedItem(name))
+            {
+                var snapshot = LayoutStore.Copy(_layout);
+                var result = await Task.Run(() => _mover.RestoreItems(snapshot, target.Group.Id, [name]));
+                ApplyCommittedLayout(result.Layout);
+                await RefreshItems();
+                var restored = result.Items.FirstOrDefault(item => item.Outcome == MoveItemOutcome.Succeeded);
+                if (restored?.ActualPath is not { } restoredPath)
+                {
+                    SetStatus(result.Summary, notify: true);
+                    return;
+                }
+                desktopPath = restoredPath;
+                summary = result.Summary;
+                notify = result.HasIssues || result.HasRenames;
+            }
+            else
+            {
+                var next = LayoutStore.Copy(_layout);
+                next.Groups.Single(group => group.Id == target.Group.Id).Members
+                    .RemoveAll(member => string.Equals(member, name, StringComparison.OrdinalIgnoreCase));
+                Commit(next);
+                await RefreshItems();
+            }
+
+            try
+            {
+                string? warning = await PositionDroppedDesktopItem(desktopPath, screenPoint);
+                if (warning is not null) { summary += " " + warning; notify = true; }
+            }
+            catch (Exception exception)
+            {
+                AppLog.Write("WARN", "拖出项目已移回桌面，但图标定位失败。", exception);
+                summary += " 文件已回到桌面，图标位置由 Explorer 安排。";
+                notify = true;
+                _resetShell |= exception is DesktopShellException;
+            }
+            SetStatus(summary, notify);
+        });
+    }
+
+    private async Task<string?> PositionDroppedDesktopItem(string path, Win32.Point screenPoint)
+    {
+        // Shell notifications can arrive after the file and layout have been committed.
+        for (int attempt = 0; attempt < 20; attempt++)
+        {
+            var result = await _shell.Invoke<DesktopMoveResult?>(session =>
+            {
+                if (!session.ReadSnapshot().Items.Any(item =>
+                    string.Equals(item.ParsingName, path, StringComparison.OrdinalIgnoreCase))) return null;
+                var point = DesktopCoordinates.ScreenToView(session.ViewWindowHandle, screenPoint);
+                return session.MoveItems([new DesktopMoveRequest(path, point.X, point.Y)]);
+            });
+            if (result is not null)
+            {
+                if (result.AutoArrangeEnabled) return "桌面已开启自动排列，图标位置由 Explorer 安排。";
+                var item = result.Items.Single();
+                return item.ReachedRequestedPosition || item.Status == DesktopMoveItemStatus.MovedToDifferentPosition
+                    ? null : "文件已回到桌面，图标未能定位到松开位置。";
+            }
+            await Task.Delay(50);
+        }
+        return "文件已回到桌面，Explorer 尚未显示该图标。";
+    }
 
     private void UndoLastMoveIn(Guid? groupId = null) => RunOperation(async () =>
     {

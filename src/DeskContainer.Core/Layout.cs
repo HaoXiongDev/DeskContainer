@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace DeskContainer.Core;
 
 public sealed class DesktopLayout
@@ -15,6 +17,8 @@ public sealed class DesktopGroup
     public double Y { get; set; }
     public double Width { get; set; } = 420;
     public double Height { get; set; } = 340;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public GroupCornerStyle CornerStyle { get; set; }
     public bool MoveShortcutsOnDrop { get; set; }
     public string FolderPath { get; set; } = "";
     public List<string> Members { get; set; } = [];
@@ -24,6 +28,13 @@ public sealed class DesktopGroup
         MovedItems.FirstOrDefault(item => string.Equals(item.CurrentPath, path, StringComparison.OrdinalIgnoreCase));
 
     public bool IsMovedItem(string path) => FindMovedItem(path) is not null;
+}
+
+public enum GroupCornerStyle
+{
+    Square = 0,
+    Small = 1,
+    Rounded = 2,
 }
 
 public sealed class MovedGroupItem

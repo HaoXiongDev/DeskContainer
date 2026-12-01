@@ -123,4 +123,38 @@ public static unsafe partial class Win32
     [LibraryImport("dwmapi.dll")] public static partial int DwmSetWindowAttribute(nint hwnd, uint attribute, in uint value, uint size);
     [LibraryImport("gdi32.dll")] public static partial int CombineRgn(nint target, nint one, nint two, int mode);
     [LibraryImport("user32.dll")] public static partial int SetWindowRgn(nint hwnd, nint region, int redraw);
+    [LibraryImport("gdi32.dll")] private static partial int FillRgn(nint dc, nint region, nint brush);
+
+    public static bool SetRoundedWindowRegion(nint window, int width, int height, int radius)
+    {
+        if (radius == 0) return SetWindowRgn(window, 0, 1) != 0;
+        nint region = CreateRoundRectRgn(0, 0, width, height, 2 * radius, 2 * radius);
+        if (region == 0) return false;
+        // User32 owns the region after SetWindowRgn succeeds.
+        if (SetWindowRgn(window, region, 1) != 0) return true;
+        DeleteObject(region);
+        return false;
+    }
+
+    public static void FillRoundedRect(nint dc, Rect bounds, int radius, nint brush, int? bottomClip)
+    {
+        nint region = CreateRoundRectRgn(bounds.Left, bounds.Top, bounds.Right, bounds.Bottom, 2 * radius, 2 * radius);
+        if (region == 0) return;
+        try
+        {
+            if (bottomClip is { } bottom)
+            {
+                nint clip = CreateRectRgn(bounds.Left, bounds.Top, bounds.Right, bottom);
+                if (clip == 0) return;
+                try
+                {
+                    const int intersect = 1; // RGN_AND
+                    if (CombineRgn(region, region, clip, intersect) == 0) return;
+                }
+                finally { DeleteObject(clip); }
+            }
+            FillRgn(dc, region, brush);
+        }
+        finally { DeleteObject(region); }
+    }
 }

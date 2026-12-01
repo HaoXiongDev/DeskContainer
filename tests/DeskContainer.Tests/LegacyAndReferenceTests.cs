@@ -40,12 +40,14 @@ public sealed class LegacyAndReferenceTests
         Assert.Single(loaded.Groups);
         var group = loaded.Groups[0];
         Assert.False(group.MoveShortcutsOnDrop);
+        Assert.Equal(GroupCornerStyle.Square, group.CornerStyle);
         Assert.Equal(string.Empty, group.FolderPath);
         Assert.Empty(group.MovedItems);
         Assert.Equal(2, group.Members.Count);
 
         string lnk = ws.CreateLnk(ws.UserDesktop, "MovedApp.lnk");
         group.MoveShortcutsOnDrop = true;
+        group.CornerStyle = GroupCornerStyle.Rounded;
         ws.LayoutStore.Save(loaded);
 
         var mover = ws.CreateMover();
@@ -55,6 +57,7 @@ public sealed class LegacyAndReferenceTests
         var reloaded = ws.LayoutStore.Load();
         var reloadedGroup = reloaded.Groups[0];
         Assert.True(reloadedGroup.MoveShortcutsOnDrop);
+        Assert.Equal(GroupCornerStyle.Rounded, reloadedGroup.CornerStyle);
         Assert.Equal(Path.Combine(ws.StorageRoot, "常用工具"), reloadedGroup.FolderPath);
         Assert.Equal(3, reloadedGroup.Members.Count);
         Assert.Single(reloadedGroup.MovedItems);

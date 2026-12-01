@@ -9,8 +9,9 @@ internal static class Program
         if (!first) return 0;
         try
         {
-            using var application = new ApplicationHost();
-            application.Run();
+            var settings = AppSettingsStore.LoadOrCreate(AppContext.BaseDirectory, out string? notice);
+            using var application = new ApplicationHost(settings: settings);
+            application.Run(notice);
             return 0;
         }
         catch (Exception exception)

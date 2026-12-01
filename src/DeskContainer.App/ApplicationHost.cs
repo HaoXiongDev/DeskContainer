@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using DeskContainer.Core;
 using DeskContainer.Windows;
 
@@ -5,15 +6,18 @@ namespace DeskContainer.App;
 
 internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
 {
+    private const uint MouseClickMessage = 0x8005;
     private readonly NativeWindow _window;
     private readonly WindowSynchronizationContext _context;
     private readonly ShellDispatcher _shell = new();
     private readonly GroupItemCatalog _catalog;
+    private readonly AppSettings _settings;
     private readonly LayoutStore _store;
     private readonly MoveJournalStore _journalStore;
     private readonly GroupShortcutMover _mover;
     private readonly OleApartment _ole = new();
     private DesktopChangeSubscription _changes;
+    private MouseClickSubscription? _mouseClicks;
     private readonly List<(string OldName, string NewName)> _renames = [];
     private readonly List<GroupWindow> _groups = [];
     private DesktopLayout _layout = new();
@@ -29,8 +33,9 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
     public bool CanEdit => !Busy && !ReadOnly && !_closing;
     public bool CanMoveShortcuts => CanEdit && !_mover.JournalReadOnly;
 
-    public ApplicationHost(LayoutStore? store = null)
+    public ApplicationHost(LayoutStore? store = null, AppSettings? settings = null)
     {
+        _settings = settings ?? new AppSettings();
         _store = store ?? new LayoutStore();
         _journalStore = new MoveJournalStore(_store.DataDirectory);
         _mover = new GroupShortcutMover(_store, _journalStore);
@@ -41,14 +46,17 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         _changes = new DesktopChangeSubscription(Handle, 0x8004);
     }
 
-    public void Run()
+    public void Run(string? settingsNotice = null)
     {
         _layout = _store.Load();
         var recovery = _mover.RecoverOnStartup(_layout);
         _layout = recovery.Layout;
         _monitors = DesktopCoordinates.GetMonitors();
         RebuildGroups();
+        try { _mouseClicks = new MouseClickSubscription(Handle, MouseClickMessage); }
+        catch (Win32Exception exception) { AppLog.Write("WARN", "无法注册分组外点击通知。", exception); }
         SetTray(0);
+        if (settingsNotice is not null) SetStatus(settingsNotice, notify: true);
         Win32.SetTimer(Handle, 1, 1000, 0);
         RunOperation(async () =>
         {
@@ -56,7 +64,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
             await ConnectShell();
             if (recovery.SummaryMessage is not null)
                 SetStatus(recovery.SummaryMessage, notify: recovery.NeedsAttention);
-            else
+            else if (_store.Notice is not null || settingsNotice is null)
                 SetStatus(_store.Notice ?? (_groups.Count == 0 ? "右键托盘图标创建分组。" : "分组已加载。"));
         }, allowReadOnly: true);
         int result;
@@ -79,6 +87,10 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         }
         switch (message)
         {
+            case MouseClickMessage:
+                foreach (var group in _groups)
+                    if (group.Handle != lp) group.ClearSelection();
+                return 0;
             case 0x8002: _context.Dispatch(); return 0;
             case 0x8003:
                 if ((uint)lp is 0x205 or 0x202 or 0x203 or 0x7B) ShowMenu(null);
@@ -151,6 +163,9 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
 
     private DesktopMonitor MonitorFor(DesktopGroup group) =>
         _monitors.FirstOrDefault(monitor => monitor.Id == group.MonitorId) ?? _monitors.FirstOrDefault(monitor => monitor.Primary) ?? _monitors[0];
+
+    public GroupSnap CreateGroupSnap(GroupWindow source) =>
+        new(_groups.Where(group => group != source).Select(group => group.Bounds).ToArray(), _monitors, _settings.GroupSnap);
 
     private Win32.Rect BoundsFor(DesktopGroup group)
     {
@@ -325,6 +340,14 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                 Win32.AppendMenu(menu, 0x800, 0, null);
                 Item("紧凑包裹图标", () => RunOperation(() => CompactGroup(target)), editable && target.Group.Members.Count > 0);
                 Item("按名称排序", () => RunOperation(() => SortGroup(target)), editable && target.Group.Members.Count > 1);
+                Win32.AppendMenu(menu, 0x800, 0, null);
+                Item("边框：直角", () => SetGroupCornerStyle(target, GroupCornerStyle.Square), editable,
+                    checkedItem: target.Group.CornerStyle is not (GroupCornerStyle.Small or GroupCornerStyle.Rounded));
+                Item("边框：小圆角", () => SetGroupCornerStyle(target, GroupCornerStyle.Small), editable,
+                    checkedItem: target.Group.CornerStyle == GroupCornerStyle.Small);
+                Item("边框：圆角", () => SetGroupCornerStyle(target, GroupCornerStyle.Rounded), editable,
+                    checkedItem: target.Group.CornerStyle == GroupCornerStyle.Rounded);
+                Win32.AppendMenu(menu, 0x800, 0, null);
                 Item("移除分组", () => RemoveGroup(target),
                     (target.Group.MovedItems.Count > 0 || !string.IsNullOrWhiteSpace(target.Group.FolderPath)) ? canMove : editable);
             }
@@ -350,18 +373,24 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         Win32.GetCursorPos(out var cursor);
         var monitor = _monitors.FirstOrDefault(item => cursor.X >= item.WorkArea.Left && cursor.X < item.WorkArea.Right && cursor.Y >= item.WorkArea.Top && cursor.Y < item.WorkArea.Bottom) ?? _monitors[0];
         var next = LayoutStore.Copy(_layout);
+        var defaults = _settings.NewGroup;
         var group = new DesktopGroup
         {
             Title = $"分组 {next.Groups.Count + 1}",
             MonitorId = monitor.Id,
             X = 40 + next.Groups.Count % 5 * 28,
             Y = 40 + next.Groups.Count % 5 * 28,
-            MoveShortcutsOnDrop = true,
+            Width = defaults.WidthDip,
+            Height = defaults.HeightDip,
+            CornerStyle = defaults.CornerStyle,
+            MoveShortcutsOnDrop = defaults.MoveShortcutsOnDrop,
         };
         _mover.EnsureGroupFolder(group, next);
         next.Groups.Add(group);
         Commit(next);
-        SetStatus("分组已创建（默认开启拖放移入）。将桌面文件或文件夹拖入即可整理。");
+        SetStatus(group.MoveShortcutsOnDrop
+            ? "分组已创建。拖入桌面文件或文件夹即可移入分组。"
+            : "分组已创建。拖入桌面文件或文件夹即可加入分组。");
         return Task.CompletedTask;
     });
 
@@ -479,6 +508,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
     public void Dispose()
     {
         _closing = true;
+        _mouseClicks?.Dispose();
         Win32.KillTimer(Handle, 1);
         _changes.Dispose();
         SetTray(2);
