@@ -1,0 +1,183 @@
+<Window
+    x:Class="DeskContainer.Settings.SettingsWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="DeskContainer 设置">
+    <NavigationView x:Name="Navigation" PaneDisplayMode="Auto" OpenPaneLength="204"
+                    CompactModeThresholdWidth="560" ExpandedModeThresholdWidth="800"
+                    IsBackButtonVisible="Collapsed" IsSettingsVisible="False"
+                    SelectionChanged="OnNavigationChanged">
+        <NavigationView.PaneHeader>
+            <StackPanel Margin="12,12,8,14" Spacing="4">
+                <TextBlock Text="DeskContainer" Style="{StaticResource SubtitleTextBlockStyle}" />
+                <TextBlock Text="设置" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            </StackPanel>
+        </NavigationView.PaneHeader>
+        <NavigationView.MenuItems>
+            <NavigationViewItem x:Name="AppearanceTab" Content="外观" Tag="appearance" />
+            <NavigationViewItem x:Name="SnapTab" Content="分区吸附" Icon="Link" />
+            <NavigationViewItem Content="新建分区" Icon="Add" Tag="newGroup" />
+            <NavigationViewItem Content="管理分组" Tag="groups" />
+        </NavigationView.MenuItems>
+        <Grid Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <ScrollViewer x:Name="ContentScroll"
+                          HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
+                          HorizontalContentAlignment="Left" VerticalScrollBarVisibility="Auto">
+                <StackPanel x:Name="SettingsContent" HorizontalAlignment="Left" Spacing="18">
+                    <StackPanel x:Name="AppearancePage" Spacing="16">
+                        <TextBlock Text="外观" Style="{StaticResource TitleTextBlockStyle}" />
+                        <ComboBox x:Name="ThemeChoice" Header="主题" MinWidth="180" SelectionChanged="OnThemeChanged">
+                            <ComboBoxItem Content="跟随系统" />
+                            <ComboBoxItem Content="浅色" />
+                            <ComboBoxItem Content="深色" />
+                        </ComboBox>
+                        <ComboBox x:Name="CornerStyle" Header="所有分组的圆角" MinWidth="180"
+                                  SelectionChanged="OnPreviewCornerChanged">
+                            <ComboBoxItem Content="直角" />
+                            <ComboBoxItem Content="小圆角" />
+                            <ComboBoxItem Content="圆角" />
+                        </ComboBox>
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Slider x:Name="BackgroundTransparency" Header="分组背景透明度"
+                                    Minimum="0" StepFrequency="1" ValueChanged="OnTransparencyChanged" />
+                            <TextBlock x:Name="TransparencyValue" Grid.Column="1" Text="0%" Width="44"
+                                       TextAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,0,8" />
+                        </Grid>
+                        <Grid x:Name="TransparencyPreview" RowSpacing="8" ColumnSpacing="12" Loaded="OnPreviewLoaded">
+                            <Grid.Resources>
+                                <SolidColorBrush x:Key="PreviewTextBrush" Color="White" />
+                            </Grid.Resources>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="不透明" />
+                            <TextBlock x:Name="PreviewAmount" Grid.Column="1" Text="当前 · 0%" />
+                            <Border Grid.Row="1" Grid.ColumnSpan="2" CornerRadius="12">
+                                <Border.Background>
+                                    <LinearGradientBrush StartPoint="0,0" EndPoint="0.18,1">
+                                        <GradientStop Color="#253965" Offset="0" />
+                                        <GradientStop Color="#397F9A" Offset="0.39" />
+                                        <GradientStop Color="#8CCAD2" Offset="0.40" />
+                                        <GradientStop Color="#BDE5E6" Offset="0.69" />
+                                        <GradientStop Color="#E5B373" Offset="0.70" />
+                                        <GradientStop Color="#FCDBAC" Offset="1" />
+                                    </LinearGradientBrush>
+                                </Border.Background>
+                            </Border>
+                            <Border x:Name="OpaquePreview" Grid.Row="1" Margin="10,12,0,12" BorderThickness="1">
+                                <StackPanel>
+                                    <Border x:Name="OpaquePreviewHeader" Padding="10,6">
+                                        <TextBlock Text="分组预览" Foreground="{StaticResource PreviewTextBrush}" />
+                                    </Border>
+                                    <Border x:Name="OpaquePreviewBody" Padding="10,10,10,12">
+                                        <StackPanel Spacing="5">
+                                            <FontIcon Glyph="&#xE8A5;" FontSize="20" HorizontalAlignment="Left"
+                                                      Foreground="{StaticResource PreviewTextBrush}" />
+                                            <TextBlock Text="示例.txt" Foreground="{StaticResource PreviewTextBrush}" />
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+                            </Border>
+                            <Border x:Name="CurrentPreview" Grid.Row="1" Grid.Column="1" Margin="0,12,10,12" BorderThickness="1">
+                                <StackPanel>
+                                    <Border x:Name="CurrentPreviewHeader" Padding="10,6">
+                                        <Grid>
+                                            <Border x:Name="PreviewTitleShadowHost" IsHitTestVisible="False" />
+                                            <TextBlock x:Name="PreviewTitle" Text="分组预览" Foreground="{StaticResource PreviewTextBrush}" />
+                                        </Grid>
+                                    </Border>
+                                    <Border x:Name="CurrentPreviewBody" Padding="10,10,10,12">
+                                        <StackPanel Spacing="5">
+                                            <FontIcon Glyph="&#xE8A5;" FontSize="20" HorizontalAlignment="Left"
+                                                      Foreground="{StaticResource PreviewTextBrush}" />
+                                            <Grid>
+                                                <Border x:Name="PreviewFileShadowHost" IsHitTestVisible="False" />
+                                                <TextBlock x:Name="PreviewFile" Text="示例.txt" Foreground="{StaticResource PreviewTextBrush}" />
+                                            </Grid>
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+                    </StackPanel>
+                    <StackPanel x:Name="GroupManagementPage" Visibility="Collapsed" Spacing="16">
+                        <TextBlock Text="管理分组" Style="{StaticResource TitleTextBlockStyle}" />
+                        <Button Content="刷新分组" Click="OnRefreshGroups" />
+                        <StackPanel x:Name="GroupEditors" Spacing="12" />
+                    </StackPanel>
+                    <StackPanel x:Name="SnapPage" Spacing="16">
+                        <TextBlock Text="分区吸附" Style="{StaticResource TitleTextBlockStyle}" />
+                        <TextBlock Text="调整分区靠近时的间距和边缘光效。" TextWrapping="Wrap"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <Border Padding="22" CornerRadius="12" BorderThickness="1"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
+                            <StackPanel Spacing="16">
+                                <TextBlock Text="拖动反馈" Style="{StaticResource SubtitleTextBlockStyle}" />
+                                <ToggleSwitch x:Name="SnapEnabled" Header="启用边缘吸附" />
+                                <ToggleSwitch x:Name="GlowEnabled" Header="显示吸附光效" />
+                            </StackPanel>
+                        </Border>
+                        <Border Padding="22" CornerRadius="12" BorderThickness="1"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
+                            <StackPanel Spacing="16">
+                                <TextBlock Text="间距与距离" Style="{StaticResource SubtitleTextBlockStyle}" />
+                                <NumberBox x:Name="SnapGap" Header="分区间距（DIP）" Minimum="0" Maximum="10000"
+                                           SpinButtonPlacementMode="Inline" AcceptsExpression="False" />
+                                <NumberBox x:Name="SnapDistance" Header="吸附距离（DIP）" Minimum="0" Maximum="10000"
+                                           SpinButtonPlacementMode="Inline" AcceptsExpression="False" />
+                                <NumberBox x:Name="ReleaseDistance" Header="脱离距离（DIP）" Minimum="0" Maximum="10000"
+                                           SpinButtonPlacementMode="Inline" AcceptsExpression="False" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                    <StackPanel x:Name="GroupPage" Visibility="Collapsed" Spacing="16">
+                        <TextBlock Text="新建分区" Style="{StaticResource TitleTextBlockStyle}" />
+                        <TextBlock Text="这些默认值用于以后创建的分区。" TextWrapping="Wrap"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <Border Padding="22" CornerRadius="12" BorderThickness="1"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
+                            <StackPanel Spacing="16">
+                                <TextBlock Text="尺寸" Style="{StaticResource SubtitleTextBlockStyle}" />
+                                <NumberBox x:Name="GroupWidth" Header="宽度（DIP）" Minimum="140" Maximum="10000"
+                                           SpinButtonPlacementMode="Inline" AcceptsExpression="False" />
+                                <NumberBox x:Name="GroupHeight" Header="高度（DIP）" Minimum="100" Maximum="10000"
+                                           SpinButtonPlacementMode="Inline" AcceptsExpression="False" />
+                            </StackPanel>
+                        </Border>
+                        <Border Padding="22" CornerRadius="12" BorderThickness="1"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
+                            <StackPanel Spacing="16">
+                                <TextBlock Text="文件拖入" Style="{StaticResource SubtitleTextBlockStyle}" />
+                                <ToggleSwitch x:Name="MoveOnDrop" Header="拖入时将文件移动到分区目录" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
+            <StackPanel Grid.Row="1" Padding="24,12" Spacing="10">
+                <InfoBar x:Name="Status" IsOpen="False" />
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+                    <Button Content="恢复默认值" Click="OnReset" />
+                    <Button Content="保存设置" Style="{StaticResource AccentButtonStyle}" Click="OnSave" />
+                </StackPanel>
+            </StackPanel>
+        </Grid>
+    </NavigationView>
+</Window>

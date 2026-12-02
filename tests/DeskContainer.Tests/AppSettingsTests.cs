@@ -46,6 +46,7 @@ public sealed class AppSettingsTests
         Assert.Equal(520, settings.NewGroup.WidthDip);
         Assert.Equal(340, settings.NewGroup.HeightDip);
         Assert.Equal(GroupCornerStyle.Rounded, settings.NewGroup.CornerStyle);
+        Assert.Equal(GroupCornerStyle.Rounded, settings.ResolveAppearance().CornerStyle);
         Assert.False(settings.NewGroup.MoveShortcutsOnDrop);
         Assert.Equal(json, File.ReadAllText(path));
 
@@ -53,6 +54,76 @@ public sealed class AppSettingsTests
             settings.GroupSnap);
         var proposed = new Win32.Rect(311, 105, 160, 140);
         Assert.Equal(proposed, snap.Apply(proposed));
+    }
+
+    [Fact]
+    public void AppearanceAndGroupPreferencesRoundTrip()
+    {
+        using var workspace = new TestWorkspace();
+        string path = Path.Combine(workspace.Root, AppSettingsStore.FileName);
+        var id = Guid.NewGuid();
+        AppSettingsStore.Save(path, new AppSettings
+        {
+            Appearance = new() { Theme = GroupTheme.Dark, CornerStyle = GroupCornerStyle.Rounded, BackgroundTransparency = 75 },
+            Groups = { [id] = new("项目资料", false) },
+        });
+        var settings = AppSettingsStore.LoadOrCreate(workspace.Root, out var notice);
+        Assert.Null(notice);
+        Assert.Equal(GroupTheme.Dark, settings.ResolveAppearance().Theme);
+        Assert.Equal(75, settings.ResolveAppearance().BackgroundTransparency);
+        Assert.Equal(75,
+            GroupAppearanceSettings.ClampBackgroundTransparency(settings.ResolveAppearance().BackgroundTransparency));
+        Assert.Equal(new GroupPreferences("项目资料", false), settings.Groups[id]);
+    }
+
+    [Fact]
+    public void TransparencyOnlyAffectsBackgroundCoverage()
+    {
+        uint backdrop = LayeredGroupSurface.Composite(0x80FF00, 0, 0xFFFFFF, 128);
+        Assert.Equal(0x80408000u, backdrop);
+        Assert.Equal(0xFF906030u, LayeredGroupSurface.Composite(0x80FF00, 0x906030, 0x906030, 30));
+        Assert.Equal(0x80402010u, LayeredGroupSurface.Composite(0x80FF00, 0x402010, 0xBF9F8F, 0));
+    }
+
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(50, 0.475)]
+    [InlineData(100, 0.95)]
+    public void ShadowStrengthGrowsLinearlyWithTransparency(int transparency, double expected)
+    {
+        Assert.Equal(expected, GroupAppearanceSettings.GetTextShadowOpacity(transparency), precision: 10);
+    }
+
+    [Fact]
+    public void TextShadowIsSymmetricSoftAndScalesWithDpi()
+    {
+        const int width = 9;
+        uint[] glyphs = new uint[width * width];
+        glyphs[4 * width + 4] = 0xFFFFFF;
+        byte[] horizontal = new byte[glyphs.Length];
+        byte[] shadow = new byte[glyphs.Length];
+
+        TextShadowMask.Build(glyphs, horizontal, shadow, width, width, TextShadowMask.CreateFalloff(192));
+        Assert.Equal(255, Sample(4, 4));
+        Assert.Equal(Sample(3, 4), Sample(5, 4));
+        Assert.Equal(Sample(4, 3), Sample(4, 5));
+        Assert.True(Sample(5, 4) > Sample(6, 4));
+        Assert.True(Sample(6, 4) > Sample(7, 4));
+        Assert.Equal(0, Sample(8, 4));
+
+        TextShadowMask.Build(glyphs, horizontal, shadow, width, width, TextShadowMask.CreateFalloff(96));
+        Assert.Equal(0, Sample(6, 4));
+
+        byte Sample(int x, int y) => shadow[y * width + x];
+    }
+
+    [Fact]
+    public void ShadowCompositesUnderContentWithThemeSpecificColor()
+    {
+        Assert.Equal(0xA0000000u, LayeredGroupSurface.Composite(0, 0, 0xFFFFFF, 0, 160));
+        Assert.Equal(0xA0A0A0A0u, LayeredGroupSurface.Composite(0, 0, 0xFFFFFF, 0, 160, true));
+        Assert.Equal(0xFF906030u, LayeredGroupSurface.Composite(0, 0x906030, 0x906030, 0, 242, true));
+        Assert.Equal(0, GroupAppearanceSettings.GetBackgroundAlpha(100));
     }
 
     [Theory]
@@ -72,5 +143,29 @@ public sealed class AppSettingsTests
         Assert.Equal(10, settings.GroupSnap.SnapDistanceDip);
         Assert.Equal(GroupCornerStyle.Square, settings.NewGroup.CornerStyle);
         Assert.Equal(json, File.ReadAllText(path));
+    }
+
+    [Fact]
+    public void SaveReplacesTheConfigurationOnlyAfterSuccessfulValidation()
+    {
+        using var workspace = new TestWorkspace();
+        string path = Path.Combine(workspace.Root, AppSettingsStore.FileName);
+        AppSettingsStore.LoadOrCreate(workspace.Root, out _);
+        var invalid = new AppSettings { GroupSnap = new GroupSnapSettings { ReleaseDistanceDip = 1 } };
+        string original = File.ReadAllText(path);
+        Assert.Throws<InvalidDataException>(() => AppSettingsStore.Save(path, invalid));
+        Assert.Equal(original, File.ReadAllText(path));
+
+        var settings = new AppSettings
+        {
+            GroupSnap = new GroupSnapSettings { GlowEnabled = false },
+            NewGroup = new NewGroupSettings { CornerStyle = GroupCornerStyle.Small },
+        };
+        AppSettingsStore.Save(path, settings);
+
+        var actual = AppSettingsStore.LoadOrCreate(workspace.Root, out string? notice);
+        Assert.Null(notice);
+        Assert.False(actual.GroupSnap.GlowEnabled);
+        Assert.Equal(GroupCornerStyle.Small, actual.NewGroup.CornerStyle);
     }
 }

@@ -1,3 +1,4 @@
+using DeskContainer.Core;
 using DeskContainer.Windows;
 
 namespace DeskContainer.App;
@@ -8,6 +9,48 @@ internal sealed class GroupSnap(IReadOnlyList<Win32.Rect> neighbors, IReadOnlyLi
     private DesktopMonitor? _monitor;
     private int? _snappedX;
     private int? _snappedY;
+    private ResizeAlignment? _resizeX;
+    private ResizeAlignment? _resizeY;
+
+    public bool GlowEnabled => settings.Enabled && settings.GlowEnabled;
+
+    public (SnapGlow? Horizontal, SnapGlow? Vertical) GetGlow(Win32.Rect bounds)
+    {
+        if (!GlowEnabled || _monitor is not { } monitor) return default;
+
+        int gap = Scale(settings.GapDip, monitor.Dpi);
+        int range = Scale(Math.Max(6, settings.ReleaseDistanceDip), monitor.Dpi);
+        SnapGlow? horizontal = null, vertical = null;
+        for (int index = 0; index < neighbors.Count; index++)
+        {
+            var neighbor = neighbors[index];
+            if (!Contains(monitor.WorkArea, neighbor.Left + neighbor.Width / 2, neighbor.Top + neighbor.Height / 2))
+                continue;
+
+            int top = Math.Max(bounds.Top, neighbor.Top), bottom = Math.Min(bounds.Bottom, neighbor.Bottom);
+            int left = Math.Max(bounds.Left, neighbor.Left), right = Math.Min(bounds.Right, neighbor.Right);
+            Consider(ref horizontal, index, GlowSide.Left, bounds.Left - neighbor.Right, top, bottom);
+            Consider(ref horizontal, index, GlowSide.Right, neighbor.Left - bounds.Right, top, bottom);
+            Consider(ref vertical, index, GlowSide.Top, bounds.Top - neighbor.Bottom, left, right);
+            Consider(ref vertical, index, GlowSide.Bottom, neighbor.Top - bounds.Bottom, left, right);
+        }
+        return (horizontal, vertical);
+
+        void Consider(ref SnapGlow? best, int index, GlowSide side, int separation, int start, int end)
+        {
+            int deviation = Math.Abs(separation - gap);
+            if (start >= end || separation < 0 || deviation >= range) return;
+            bool acrossHorizontalGap = side is GlowSide.Left or GlowSide.Right;
+            bool resizeAligned = (acrossHorizontalGap ? _resizeY : _resizeX)?.NeighborIndex == index;
+            int intensity = resizeAligned ? 100 : 100 * (range - deviation) / range;
+            if (best is null || intensity > best.Value.Edge.Intensity)
+            {
+                bool snapped = resizeAligned || (deviation == 0 && (acrossHorizontalGap
+                    ? _snappedX == bounds.Left : _snappedY == bounds.Top));
+                best = new SnapGlow(index, new EdgeGlow(side, start, end, intensity, snapped));
+            }
+        }
+    }
 
     public Win32.Rect Apply(Win32.Rect bounds)
     {
@@ -43,6 +86,98 @@ internal sealed class GroupSnap(IReadOnlyList<Win32.Rect> neighbors, IReadOnlyLi
         _snappedY = vertical?.Position;
         return new(_snappedX ?? bounds.Left, _snappedY ?? bounds.Top, bounds.Width, bounds.Height);
     }
+
+    public Win32.Rect ApplyResize(Win32.Rect bounds, GlowSide? horizontalSide, GlowSide? verticalSide,
+        int minimumWidth, int minimumHeight)
+    {
+        if (!settings.Enabled) return bounds;
+
+        var monitor = monitors.FirstOrDefault(m => Contains(m.WorkArea,
+            bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2));
+        if (_monitor != monitor)
+        {
+            _resizeX = null;
+            _resizeY = null;
+            _monitor = monitor;
+        }
+
+        if (monitor is null) return bounds;
+        int gap = Scale(settings.GapDip, monitor.Dpi);
+        int distance = Scale(settings.SnapDistanceDip, monitor.Dpi);
+        int release = Scale(settings.ReleaseDistanceDip, monitor.Dpi);
+        _resizeX = horizontalSide is { } horizontal
+            ? FindResizeAlignment(bounds, monitor.WorkArea, horizontal, minimumWidth, gap, distance, release, _resizeX)
+            : null;
+        _resizeY = verticalSide is { } vertical
+            ? FindResizeAlignment(bounds, monitor.WorkArea, vertical, minimumHeight, gap, distance, release, _resizeY)
+            : null;
+
+        if (_resizeX is { } x && _resizeY is { } y)
+        {
+            var projected = ResizeTo(ResizeTo(bounds, x), y);
+            if (!x.Edge.IsNear(projected.Top, projected.Bottom, gap, x.Tolerance)) _resizeX = null;
+            else if (!y.Edge.IsNear(projected.Left, projected.Right, gap, y.Tolerance)) _resizeY = null;
+        }
+
+        if (_resizeX is { } width) bounds = ResizeTo(bounds, width);
+        if (_resizeY is { } height) bounds = ResizeTo(bounds, height);
+        return bounds;
+    }
+
+    private ResizeAlignment? FindResizeAlignment(Win32.Rect bounds, Win32.Rect workArea, GlowSide side,
+        int minimumSize, int gap, int distance, int release, ResizeAlignment? locked)
+    {
+        bool horizontal = side is GlowSide.Left or GlowSide.Right;
+        bool leading = side is GlowSide.Left or GlowSide.Top;
+        int position = PositionOf(bounds, side);
+        int minimum = horizontal ? workArea.Left : workArea.Top;
+        int maximum = horizontal ? workArea.Right : workArea.Bottom;
+        if (leading) maximum = Math.Min(maximum, (horizontal ? bounds.Right : bounds.Bottom) - minimumSize);
+        else minimum = Math.Max(minimum, (horizontal ? bounds.Left : bounds.Top) + minimumSize);
+        int otherStart = horizontal ? bounds.Top : bounds.Left;
+        int otherEnd = horizontal ? bounds.Bottom : bounds.Right;
+
+        ResizeAlignment? best = null;
+        int bestOffset = int.MaxValue;
+        for (int index = 0; index < neighbors.Count; index++)
+        {
+            var neighbor = neighbors[index];
+            if (!Contains(workArea, neighbor.Left + neighbor.Width / 2, neighbor.Top + neighbor.Height / 2))
+                continue;
+            int alignment = PositionOf(neighbor, side);
+            bool retained = locked is { } previous && previous.NeighborIndex == index && previous.Side == side;
+            int tolerance = retained ? release : distance;
+            int offset = Math.Abs(alignment - position);
+            if (alignment < minimum || alignment > maximum || offset > tolerance) continue;
+            var edge = new Candidate(alignment, horizontal ? neighbor.Top : neighbor.Left,
+                horizontal ? neighbor.Bottom : neighbor.Right, Adjacent: false);
+            if (!edge.IsNear(otherStart, otherEnd, gap, tolerance)) continue;
+            var candidate = new ResizeAlignment(index, side, edge, tolerance);
+            if (retained) return candidate;
+            if (offset >= bestOffset) continue;
+            best = candidate;
+            bestOffset = offset;
+        }
+        return best;
+    }
+
+    private static int PositionOf(Win32.Rect bounds, GlowSide side) => side switch
+    {
+        GlowSide.Left => bounds.Left,
+        GlowSide.Right => bounds.Right,
+        GlowSide.Top => bounds.Top,
+        _ => bounds.Bottom,
+    };
+
+    private static Win32.Rect ResizeTo(Win32.Rect bounds, ResizeAlignment alignment) => alignment.Side switch
+    {
+        GlowSide.Left => bounds with { Left = alignment.Edge.Position },
+        GlowSide.Right => bounds with { Right = alignment.Edge.Position },
+        GlowSide.Top => bounds with { Top = alignment.Edge.Position },
+        _ => bounds with { Bottom = alignment.Edge.Position },
+    };
+
+    private readonly record struct ResizeAlignment(int NeighborIndex, GlowSide Side, Candidate Edge, int Tolerance);
 
     private Candidate? FindCandidate(Win32.Rect bounds, Win32.Rect workArea, bool horizontal,
         int gap, int distance, int release, int? snappedPosition)

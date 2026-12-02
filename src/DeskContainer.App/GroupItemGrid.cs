@@ -69,7 +69,7 @@ internal sealed class GroupItemGrid(Func<string, DesktopItemVisual?> findVisual)
         return true;
     }
 
-    public void Paint(nint dc, Win32.Rect client, IReadOnlyList<string> members, Func<int, int> scale)
+    public void Paint(nint dc, Win32.Rect client, IReadOnlyList<string> members, Func<int, int> scale, bool light, uint textColor, bool textMask)
     {
         var grid = Measure(members.Count, client, scale);
         _firstRow = Math.Min(_firstRow, grid.LastFirstRow);
@@ -77,7 +77,7 @@ internal sealed class GroupItemGrid(Func<string, DesktopItemVisual?> findVisual)
         int last = Math.Min(members.Count, first + grid.VisibleRows * grid.Columns);
         int cellWidth = scale(CellWidth), cellHeight = scale(CellHeight);
         int iconSize = scale(IconSize), labelTop = scale(LabelTop);
-        nint font = Win32.CreateFont(-scale(11), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, "Segoe UI");
+        nint font = Win32.CreateFont(-scale(11), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 4, 0, "Segoe UI");
         nint previous = Win32.SelectObject(dc, font);
         try
         {
@@ -88,24 +88,27 @@ internal sealed class GroupItemGrid(Func<string, DesktopItemVisual?> findVisual)
                 var cell = grid.CellOf(index);
                 int x = scale(Padding) + cell.X * cellWidth;
                 int y = scale(HeaderHeight + Padding) + (cell.Y - _firstRow) * cellHeight;
-                if (string.Equals(name, Selected, StringComparison.OrdinalIgnoreCase))
-                    Fill(dc, new(x, y, cellWidth, cellHeight), 0x63513C);
+                if (!textMask && string.Equals(name, Selected, StringComparison.OrdinalIgnoreCase))
+                    Fill(dc, new(x, y, cellWidth, cellHeight), light ? 0xEAD7BAu : 0x63513Cu);
 
                 var visual = findVisual(name);
                 string label = visual?.DisplayName ?? Path.GetFileName(name);
                 if (visual is not null)
-                    Win32.DrawIconEx(dc, x + (cellWidth - iconSize) / 2, y + scale(2), visual.Icon, iconSize, iconSize, 0, 0, 3);
+                {
+                    if (!textMask)
+                        Win32.DrawIconEx(dc, x + (cellWidth - iconSize) / 2, y + scale(2), visual.Icon, iconSize, iconSize, 0, 0, 3);
+                }
                 else
                 {
                     var placeholder = new Win32.Rect(x, y, cellWidth, iconSize);
-                    Win32.SetTextColor(dc, 0xABB5BF);
+                    Win32.SetTextColor(dc, textColor);
                     Win32.DrawText(dc, "·", -1, ref placeholder, 0x25);
                 }
                 var text = new Win32.Rect(x + scale(2), y + labelTop, cellWidth - scale(4), cellHeight - labelTop);
-                Win32.SetTextColor(dc, visual is null ? 0xABB5BFu : 0xF7F5F3u);
+                Win32.SetTextColor(dc, textColor);
                 Win32.DrawText(dc, label, -1, ref text, 0x8825);
             }
-            if (grid.LastFirstRow > 0)
+            if (!textMask && grid.LastFirstRow > 0)
             {
                 int trackHeight = Math.Max(1, client.Height - scale(HeaderHeight + 2 * Padding));
                 int thumbHeight = Math.Min(trackHeight, Math.Max(scale(10), trackHeight * grid.VisibleRows / grid.Rows));

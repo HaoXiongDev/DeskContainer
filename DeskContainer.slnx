@@ -2,6 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/DeskContainer.App/DeskContainer.App.csproj" />
     <Project Path="src/DeskContainer.Core/DeskContainer.Core.csproj" />
+    <Project Path="src/DeskContainer.Settings/DeskContainer.Settings.csproj" />
     <Project Path="src/DeskContainer.Windows/DeskContainer.Windows.csproj" />
   </Folder>
   <Folder Name="/tools/">

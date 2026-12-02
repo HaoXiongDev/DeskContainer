@@ -91,27 +91,6 @@ internal sealed partial class ApplicationHost
         }
     });
 
-    private void ToggleMoveShortcutsOnDrop(GroupWindow target) => RunOperation(() =>
-    {
-        var next = LayoutStore.Copy(_layout);
-        var group = next.Groups.Single(item => item.Id == target.Group.Id);
-        group.MoveShortcutsOnDrop = !group.MoveShortcutsOnDrop;
-        Commit(next);
-        SetStatus(group.MoveShortcutsOnDrop
-            ? $"已开启“{group.Title}”的拖放移入文件/文件夹。"
-            : $"已关闭“{group.Title}”的拖放移入文件/文件夹（已移入项仍保留，可按项移回桌面）。");
-        return Task.CompletedTask;
-    });
-
-    private void SetGroupCornerStyle(GroupWindow target, GroupCornerStyle style) => RunOperation(() =>
-    {
-        if (target.Group.CornerStyle == style) return Task.CompletedTask;
-        var next = LayoutStore.Copy(_layout);
-        next.Groups.Single(group => group.Id == target.Group.Id).CornerStyle = style;
-        Commit(next);
-        return Task.CompletedTask;
-    });
-
     private void OpenGroupFolder(GroupWindow target) => RunOperation(async () =>
     {
         string folder;

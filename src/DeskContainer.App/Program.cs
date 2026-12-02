@@ -1,3 +1,5 @@
+using DeskContainer.Core;
+
 namespace DeskContainer.App;
 
 internal static class Program

@@ -9,6 +9,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <DisableRuntimeMarshalling>true</DisableRuntimeMarshalling>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>resources\icons\DeskContainer.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>

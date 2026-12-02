@@ -10,6 +10,7 @@ internal interface IGroupWindowActions
     void DropItem(GroupWindow source, string name, Win32.Point screenPoint);
     DesktopItemVisual? FindVisual(string name);
     GroupSnap CreateGroupSnap(GroupWindow group);
+    void UpdateGroupSnapGlow(GroupWindow source, SnapGlow? horizontal, SnapGlow? vertical);
     void SaveGroupBounds(GroupWindow group);
     void ShowGroupMenu(GroupWindow group);
     void ShowItemMenu(GroupWindow group, string name, Win32.Point screenPoint);

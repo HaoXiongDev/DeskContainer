@@ -2,7 +2,7 @@
 
 DeskContainer 是面向 Windows 10 和 Windows 11 的桌面图标整理工具。首版采用 **C#、.NET 11 Native AOT、Win32 和 Windows Shell COM**，在当前用户的交互式会话中运行一个托盘进程。Explorer 继续管理真实桌面项，DeskContainer 在分组窗口中显示这些项目的引用。窗口位置和组内网格独立于 Explorer。
 
-首个可用版本支持从托盘创建分组、将选中的桌面图标加入分组、拖动分组和保存或恢复布局。设置、归类规则和文件夹门户在桌面原型通过验收后再开发，复杂设置界面采用 WinUI 3。 [WinUI 窗口模型](https://learn.microsoft.com/en-us/windows/apps/develop/ui/windowing-overview) · [Windows App SDK 的 Native AOT 支持](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/release-notes/windows-app-sdk-1-6#native-aot-support)
+首个可用版本支持从托盘创建分组、将选中的桌面图标加入分组、拖动分组和保存或恢复布局。设置界面采用独立的 WinUI 3 进程。 [WinUI 窗口模型](https://learn.microsoft.com/en-us/windows/apps/develop/ui/windowing-overview) · [Windows App SDK 的 Native AOT 支持](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/release-notes/windows-app-sdk-1-6#native-aot-support)
 
 ## 开源项目参考
 
@@ -17,6 +17,7 @@ DeskContainer 是面向 Windows 10 和 Windows 11 的桌面图标整理工具。
 ```mermaid
 flowchart LR
     App[DeskContainer.App] --> Core[DeskContainer.Core]
+    Settings[DeskContainer.Settings] --> Core
     App --> Windows[DeskContainer.Windows]
     Windows --> Shell[Win32 与 Explorer Shell]
 ```
@@ -24,6 +25,7 @@ flowchart LR
 | 项目 | 职责 |
 | --- | --- |
 | [`DeskContainer.App`](../src/DeskContainer.App/DeskContainer.App.csproj) | 应用入口、单实例、托盘、消息循环、分组窗口和命令编排。负责读取和保存布局文件，协调 `Core` 计算与 `Windows` 执行。 |
+| [`DeskContainer.Settings`](../src/DeskContainer.Settings/DeskContainer.Settings.csproj) | WinUI 3 设置界面，负责编辑分组吸附和新建分组的默认值。托盘通过独立进程打开设置窗口。 |
 | [`DeskContainer.Core`](../src/DeskContainer.Core/DeskContainer.Core.csproj) | 分组及成员顺序、矩形与网格计算、布局数据模型。计算接收普通数据并返回目标位置，可脱离桌面环境验证。 |
 | [`DeskContainer.Windows`](../src/DeskContainer.Windows/DeskContainer.Windows.csproj) | Win32 原生声明、Shell COM 生命周期、桌面项查询和定位、显示器枚举及坐标转换。COM 指针、PIDL 和窗口句柄的原生生命周期由本模块的对应封装管理。 |
 
@@ -50,13 +52,13 @@ flowchart LR
 
 - 布局保存到 `%LOCALAPPDATA%\DeskContainer\layout.json`，包含 `schemaVersion`、分组 ID、标题、显示器标识、工作区内的分组矩形、分组存储目录 `folderPath`、移入开关 `moveShortcutsOnDrop`、有序成员标识及 `movedItems`。恢复记录独立保存于 `%LOCALAPPDATA%\DeskContainer\move-journal.json`。分区实际文件保存在 `%USERPROFILE%\DeskContainer\<分区文件夹>\`，与应用程序本体和配置解耦。运行时句柄、指针及 Shell 视图坐标只在内存中使用。
 - 使用 `System.Text.Json` 源生成。保存时先写同目录临时文件，再替换正式文件并保留上一份有效备份。加载失败时尝试读取备份。遇到高于当前程序可识别版本的布局时保留原文件，并提示用户。 [JSON 源生成文档](https://learn.microsoft.com/en-us/dotnet/standard/serialization/system-text-json/source-generation)
-- [`global.json`](../global.json) 严格锁定 SDK `11.0.100`。`App` 使用 `net11.0-windows` 和 `PublishAot`，两个类库启用 AOT 兼容性分析。Win32 入口用 `LibraryImport`，适用的 COM 接口使用 `GeneratedComInterface`。`IShellWindows` 等 `IDispatch` 入口使用封装在 `Windows` 内的原生 ABI 绑定。 [Native AOT 发布与限制](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/) · [COM 源生成文档](https://learn.microsoft.com/en-us/dotnet/standard/native-interop/comwrappers-source-generation)
+- [`global.json`](../global.json) 严格锁定 SDK `11.0.100`。`App` 和 `Settings` 均启用 `PublishAot`，两个类库启用 AOT 兼容性分析。Win32 入口用 `LibraryImport`，适用的 COM 接口使用 `GeneratedComInterface`。`IShellWindows` 等 `IDispatch` 入口使用封装在 `Windows` 内的原生 ABI 绑定。 [Native AOT 发布与限制](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/) · [COM 源生成文档](https://learn.microsoft.com/en-us/dotnet/standard/native-interop/comwrappers-source-generation)
 
-在仓库根目录执行 Release 构建和原生发布。桌面验收使用发布产物。
+在仓库根目录执行 Release 构建和原生发布。桌面验收使用包含独立设置程序的完整发布产物。打包步骤和依赖选择见 [发布与打包](publishing.md)。
 
 ```powershell
 dotnet build DeskContainer.slnx -c Release
-dotnet publish src/DeskContainer.App/DeskContainer.App.csproj -c Release -r win-x64
+.\tools\Publish-DeskContainer.ps1
 ```
 
 ## 实施顺序与验收

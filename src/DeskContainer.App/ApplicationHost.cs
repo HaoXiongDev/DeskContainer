@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using DeskContainer.Core;
 using DeskContainer.Windows;
 
@@ -8,10 +9,17 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
 {
     private const uint MouseClickMessage = 0x8005;
     private readonly NativeWindow _window;
+    private NativeWindow? _menuWindow;
+    private Process? _settingsProcess;
+    private int? _transparencyPreview;
     private readonly WindowSynchronizationContext _context;
     private readonly ShellDispatcher _shell = new();
     private readonly GroupItemCatalog _catalog;
-    private readonly AppSettings _settings;
+    private readonly bool _bufferedPaintInitialized;
+    private AppSettings _settings;
+    private GroupAppearanceSettings _appearance;
+    private bool _light;
+    private DateTime _settingsWriteTime;
     private readonly LayoutStore _store;
     private readonly MoveJournalStore _journalStore;
     private readonly GroupShortcutMover _mover;
@@ -36,6 +44,9 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
     public ApplicationHost(LayoutStore? store = null, AppSettings? settings = null)
     {
         _settings = settings ?? new AppSettings();
+        _appearance = _settings.ResolveAppearance();
+        _light = _appearance.IsLight();
+        _settingsWriteTime = File.GetLastWriteTimeUtc(Path.Combine(AppContext.BaseDirectory, AppSettingsStore.FileName));
         _store = store ?? new LayoutStore();
         _journalStore = new MoveJournalStore(_store.DataDirectory);
         _mover = new GroupShortcutMover(_store, _journalStore);
@@ -44,6 +55,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         _context = new WindowSynchronizationContext(Handle);
         SynchronizationContext.SetSynchronizationContext(_context);
         _changes = new DesktopChangeSubscription(Handle, 0x8004);
+        _bufferedPaintInitialized = Win32.BufferedPaintInit() >= 0;
     }
 
     public void Run(string? settingsNotice = null)
@@ -51,6 +63,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         _layout = _store.Load();
         var recovery = _mover.RecoverOnStartup(_layout);
         _layout = recovery.Layout;
+        if (!ReadOnly) ApplyGroupPreferences(_settings);
         _monitors = DesktopCoordinates.GetMonitors();
         RebuildGroups();
         try { _mouseClicks = new MouseClickSubscription(Handle, MouseClickMessage); }
@@ -92,6 +105,14 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                     if (group.Handle != lp) group.ClearSelection();
                 return 0;
             case 0x8002: _context.Dispatch(); return 0;
+            case GroupAppearanceSettings.TransparencyPreviewMessage:
+                if (_settingsProcess is not null && lp == _settingsProcess.Id &&
+                    wp <= (nuint)GroupAppearanceSettings.MaximumBackgroundTransparency + 1)
+                {
+                    if (wp == 0 && !Busy) RefreshSettings();
+                    SetTransparencyPreview(wp == 0 ? null : (int)wp - 1);
+                }
+                return 0;
             case 0x8003:
                 if ((uint)lp is 0x205 or 0x202 or 0x203 or 0x7B) ShowMenu(null);
                 return 0;
@@ -105,6 +126,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                 return 0;
             case 0x0113:
                 if (!_trayInstalled) SetTray(0);
+                if (!Busy && !_menuOpen) RefreshSettings();
                 if (_renames.Count > 0 && !Busy && !ReadOnly) ApplyRenames();
                 if (_refreshDisplays && !Busy) { _refreshDisplays = false; RefreshDisplays(); }
                 if (_resetShell && !Busy)
@@ -113,7 +135,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                     RunOperation(async () => { await _shell.Reset(); await ConnectShell(); await RefreshItems(reload: true); },
                         notifyErrors: false, allowReadOnly: true);
                 }
-                if (!_menuOpen && !Busy) foreach (var group in _groups) group.PlaceAboveDesktop(_desktopRoot);
+                if (!_menuOpen && !Busy) PlaceGroupsAboveDesktop();
                 return 0;
             case 0x007E:
             case 0x001A: _refreshDisplays = true; return 0;
@@ -134,13 +156,89 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         var changes = new DesktopChangeSubscription(Handle, 0x8004);
         _changes.Dispose();
         _changes = changes;
-        foreach (var group in _groups) group.PlaceAboveDesktop(_desktopRoot);
+        PlaceGroupsAboveDesktop();
+    }
+
+    private void PlaceGroupsAboveDesktop()
+    {
+        nint below = _desktopRoot;
+        for (int index = _groups.Count - 1; index >= 0; index--)
+        {
+            var group = _groups[index];
+            if (group.PlaceAboveDesktop(below)) below = group.Handle;
+        }
     }
 
     private void RefreshDisplays()
     {
         try { _monitors = DesktopCoordinates.GetMonitors(); RebuildGroups(); }
         catch (Exception exception) { SetStatus(exception.Message, exception: exception); }
+    }
+
+    private void ApplyGroupPreferences(AppSettings settings)
+    {
+        var next = LayoutStore.Copy(_layout);
+        bool changed = false;
+        foreach (var group in next.Groups)
+        {
+            if (!settings.Groups.TryGetValue(group.Id, out var preferences) ||
+                (group.Title == preferences.Title && group.MoveShortcutsOnDrop == preferences.MoveShortcutsOnDrop)) continue;
+            group.Title = preferences.Title;
+            group.MoveShortcutsOnDrop = preferences.MoveShortcutsOnDrop;
+            changed = true;
+        }
+        if (changed)
+        {
+            _store.Save(next);
+            _layout = next;
+            foreach (var window in _groups)
+                window.UpdateGroup(next.Groups.Single(group => group.Id == window.Group.Id));
+        }
+    }
+
+    private void RefreshSettings()
+    {
+        if (_settingsProcess is { HasExited: true })
+        {
+            _settingsProcess.Dispose();
+            _settingsProcess = null;
+            SetTransparencyPreview(null);
+        }
+        DateTime writeTime = File.GetLastWriteTimeUtc(Path.Combine(AppContext.BaseDirectory, AppSettingsStore.FileName));
+        if (writeTime != _settingsWriteTime)
+        {
+            var settings = AppSettingsStore.LoadOrCreate(AppContext.BaseDirectory, out string? notice);
+            if (notice is not null)
+            {
+                _settingsWriteTime = writeTime;
+                SetStatus(notice, notify: true);
+                return;
+            }
+            try { if (!ReadOnly) ApplyGroupPreferences(settings); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                _settingsWriteTime = writeTime;
+                SetStatus(error.Message, notify: true, exception: error);
+                return;
+            }
+            _settings = settings;
+            _appearance = settings.ResolveAppearance();
+            _settingsWriteTime = writeTime;
+            _light = _appearance.IsLight();
+            foreach (var group in _groups) group.SetAppearance(_appearance, _light);
+            return;
+        }
+        bool light = _appearance.IsLight();
+        if (light == _light) return;
+        _light = light;
+        foreach (var group in _groups) group.SetAppearance(_appearance, light);
+    }
+
+    private void SetTransparencyPreview(int? transparency)
+    {
+        if (_transparencyPreview == transparency) return;
+        _transparencyPreview = transparency;
+        foreach (var group in _groups) group.SetTransparencyPreview(transparency);
     }
 
     private void ApplyRenames() => RunOperation(async () =>
@@ -166,6 +264,31 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
 
     public GroupSnap CreateGroupSnap(GroupWindow source) =>
         new(_groups.Where(group => group != source).Select(group => group.Bounds).ToArray(), _monitors, _settings.GroupSnap);
+
+    public void UpdateGroupSnapGlow(GroupWindow source, SnapGlow? horizontal, SnapGlow? vertical)
+    {
+        long now = Environment.TickCount64;
+        int neighbor = 0;
+        EdgeGlow? sourceHorizontal = null, sourceVertical = null;
+        foreach (var group in _groups)
+        {
+            if (group == source) continue;
+            EdgeGlow? horizontalEdge = null, verticalEdge = null;
+            if (horizontal is { } x && x.NeighborIndex == neighbor)
+            {
+                sourceHorizontal = x.Edge with { Partner = group.Group.Id };
+                horizontalEdge = x.Edge.Opposite with { Partner = source.Group.Id };
+            }
+            if (vertical is { } y && y.NeighborIndex == neighbor)
+            {
+                sourceVertical = y.Edge with { Partner = group.Group.Id };
+                verticalEdge = y.Edge.Opposite with { Partner = source.Group.Id };
+            }
+            group.SetSnapGlow(horizontalEdge, verticalEdge, now);
+            neighbor++;
+        }
+        source.SetSnapGlow(sourceHorizontal, sourceVertical, now);
+    }
 
     private Win32.Rect BoundsFor(DesktopGroup group)
     {
@@ -197,12 +320,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
     {
         foreach (var group in _groups) group.Dispose();
         _groups.Clear();
-        foreach (var group in _layout.Groups)
-        {
-            var window = new GroupWindow(this, Handle, group, BoundsFor(group));
-            _groups.Add(window);
-            window.PlaceAboveDesktop(_desktopRoot);
-        }
+        ApplyCommittedLayout(_layout);
     }
 
     private async void RunOperation(Func<Task> operation, bool notifyErrors = true, bool allowReadOnly = false)
@@ -240,7 +358,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
             // Capture Explorer selection before activating the popup owner.
             string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             string[] selected = [];
-            if (item is null && !Busy && !ReadOnly)
+            if (target is not null && item is null && !Busy && !ReadOnly)
             {
                 try { selected = await _shell.Invoke(session => session.ReadSnapshot(DesktopItemScope.Selected).Items.Select(item => item.ParsingName).ToArray()); }
                 catch (Exception exception) { SetStatus(exception.Message, notify: true, exception: exception); _resetShell = true; }
@@ -251,11 +369,10 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
             if (menu == 0) throw new InvalidOperationException("无法创建托盘菜单。");
             var actions = new Dictionary<uint, Action>();
             uint command = 1;
-            void Item(string label, Action action, bool enabled = true, bool checkedItem = false)
+            void Item(string label, Action action, bool enabled = true)
             {
                 uint id = command++;
-                uint flags = (enabled ? 0u : 1u) | (checkedItem ? 8u : 0u);
-                Win32.AppendMenu(menu, flags, id, label);
+                Win32.AppendMenu(menu, enabled ? 0u : 1u, id, label);
                 actions.Add(id, action);
             }
             bool editable = !Busy && !ReadOnly;
@@ -292,23 +409,8 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                     Win32.AppendMenu(menu, 0x800, 0, null);
                 }
                 Item("创建分组", CreateGroup, editable);
-                if (onlySystemSelected)
-                {
-                    Win32.AppendMenu(menu, 1, 0, "已选系统图标，不支持移入分组");
-                }
-                else
-                {
-                    foreach (var group in _groups.ToArray())
-                    {
-                        string verb = group.Group.MoveShortcutsOnDrop ? "移入" : "加入";
-                        string suffix = blockedSystemCount > 0 ? $"（已忽略 {blockedSystemCount} 个系统图标）" : "";
-                        bool canAddToGroup = (group.Group.MoveShortcutsOnDrop ? canMove : editable) && eligibleSelected.Length > 0;
-                        Item($"将选中的 {eligibleSelected.Length} 项{verb}“{group.Group.Title}”{suffix}",
-                            () => AddSelected(group, eligibleSelected), canAddToGroup);
-                    }
-                }
-                Item("撤销最近一次移入", () => UndoLastMoveIn(), canMove && _mover.HasUndoableMoveIn(_layout));
                 Item("打开存储总目录", OpenStorageRoot, !Busy);
+                Item("设置…", OpenSettings);
                 Item("恢复布局", () => RunOperation(RestoreLayout, allowReadOnly: true), !Busy && _groups.Count > 0);
             }
             else
@@ -334,19 +436,13 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                     () => RemoveOrRestoreSelected(target, selectedMembers),
                     (hasMovedSelected ? canMove : editable) && selectedMembers.Length > 0);
                 Win32.AppendMenu(menu, 0x800, 0, null);
-                Item("拖放时移入文件/文件夹", () => ToggleMoveShortcutsOnDrop(target), editable, checkedItem: target.Group.MoveShortcutsOnDrop);
                 Item("打开分组文件夹", () => OpenGroupFolder(target), !Busy);
                 Item("撤销最近一次移入", () => UndoLastMoveIn(target.Group.Id), canMove && _mover.HasUndoableMoveIn(_layout, target.Group.Id));
                 Win32.AppendMenu(menu, 0x800, 0, null);
                 Item("紧凑包裹图标", () => RunOperation(() => CompactGroup(target)), editable && target.Group.Members.Count > 0);
                 Item("按名称排序", () => RunOperation(() => SortGroup(target)), editable && target.Group.Members.Count > 1);
                 Win32.AppendMenu(menu, 0x800, 0, null);
-                Item("边框：直角", () => SetGroupCornerStyle(target, GroupCornerStyle.Square), editable,
-                    checkedItem: target.Group.CornerStyle is not (GroupCornerStyle.Small or GroupCornerStyle.Rounded));
-                Item("边框：小圆角", () => SetGroupCornerStyle(target, GroupCornerStyle.Small), editable,
-                    checkedItem: target.Group.CornerStyle == GroupCornerStyle.Small);
-                Item("边框：圆角", () => SetGroupCornerStyle(target, GroupCornerStyle.Rounded), editable,
-                    checkedItem: target.Group.CornerStyle == GroupCornerStyle.Rounded);
+                Item("设置…", OpenSettings);
                 Win32.AppendMenu(menu, 0x800, 0, null);
                 Item("移除分组", () => RemoveGroup(target),
                     (target.Group.MovedItems.Count > 0 || !string.IsNullOrWhiteSpace(target.Group.FolderPath)) ? canMove : editable);
@@ -358,13 +454,48 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
             }
             Win32.GetCursorPos(out var cursor);
             cursor = location ?? cursor;
-            Win32.SetForegroundWindow(Handle);
-            uint chosen = Win32.TrackPopupMenu(menu, 0x102, cursor.X, cursor.Y, 0, Handle, 0);
-            Win32.PostMessage(Handle, 0, 0, 0);
+            // Activating the host would also raise the desktop groups it owns.
+            _menuWindow ??= new NativeWindow("DeskContainer.Menu", 0, 0x80, new(0, 0, 0, 0), 0, static (_, _, _) => null);
+            nint menuOwner = _menuWindow.Handle;
+            Win32.SetForegroundWindow(menuOwner);
+            uint chosen = Win32.TrackPopupMenu(menu, 0x102, cursor.X, cursor.Y, 0, menuOwner, 0);
+            Win32.PostMessage(menuOwner, 0, 0, 0);
             if (actions.TryGetValue(chosen, out var action)) action();
         }
         catch (Exception exception) { SetStatus(exception.Message, notify: true, exception: exception); }
         finally { if (menu != 0) Win32.DestroyMenu(menu); _menuOpen = false; }
+    }
+
+    private void OpenSettings()
+    {
+        if (_settingsProcess is { HasExited: false })
+        {
+            nint settingsWindow = _settingsProcess.MainWindowHandle;
+            if (settingsWindow != 0)
+            {
+                Win32.ShowWindow(settingsWindow, 9);
+                Win32.SetForegroundWindow(settingsWindow);
+            }
+            return;
+        }
+        _settingsProcess?.Dispose();
+        _settingsProcess = null;
+        SetTransparencyPreview(null);
+        string executable = Path.Combine(AppContext.BaseDirectory, "Settings", "DeskContainer.Settings.exe");
+        if (!File.Exists(executable))
+        {
+            SetStatus("找不到设置程序。请使用包含 Settings 文件夹的完整发布版。", notify: true);
+            return;
+        }
+
+        var startInfo = new ProcessStartInfo(executable)
+        {
+            WorkingDirectory = Path.GetDirectoryName(executable)!,
+        };
+        startInfo.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, AppSettingsStore.FileName));
+        startInfo.ArgumentList.Add(Path.Combine(_store.DataDirectory, "layout.json"));
+        startInfo.ArgumentList.Add(Handle.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        _settingsProcess = Process.Start(startInfo);
     }
 
     private void CreateGroup() => RunOperation(() =>
@@ -382,7 +513,6 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
             Y = 40 + next.Groups.Count % 5 * 28,
             Width = defaults.WidthDip,
             Height = defaults.HeightDip,
-            CornerStyle = defaults.CornerStyle,
             MoveShortcutsOnDrop = defaults.MoveShortcutsOnDrop,
         };
         _mover.EnsureGroupFolder(group, next);
@@ -454,17 +584,32 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
     private void ApplyCommittedLayout(DesktopLayout next)
     {
         _layout = next;
-        if (_groups.Count == next.Groups.Count && _groups.All(window => next.Groups.Any(group => group.Id == window.Group.Id)))
+        var pendingGroups = next.Groups.ToDictionary(group => group.Id);
+        for (int index = _groups.Count - 1; index >= 0; index--)
         {
-            foreach (var window in _groups)
+            var window = _groups[index];
+            if (!pendingGroups.Remove(window.Group.Id, out var group))
             {
-                bool wasEmpty = window.Group.Members.Count == 0;
-                window.UpdateGroup(next.Groups.Single(group => group.Id == window.Group.Id));
-                if (wasEmpty && window.Group.Members.Count > 0 && window.Bounds.Height < window.MinimumHeight)
-                    window.SetBounds(BoundsFor(window.Group));
+                _groups.RemoveAt(index);
+                window.Dispose();
+                continue;
             }
+
+            bool wasEmpty = window.Group.Members.Count == 0;
+            window.UpdateGroup(group);
+            if (wasEmpty && group.Members.Count > 0 && window.Bounds.Height < window.MinimumHeight)
+                window.SetBounds(BoundsFor(group));
         }
-        else RebuildGroups();
+
+        int existingCount = _groups.Count;
+        foreach (var group in next.Groups)
+        {
+            if (!pendingGroups.ContainsKey(group.Id)) continue;
+            var window = new GroupWindow(this, Handle, group, BoundsFor(group), _appearance, _light);
+            window.SetTransparencyPreview(_transparencyPreview);
+            _groups.Add(window);
+        }
+        if (_groups.Count != existingCount) PlaceGroupsAboveDesktop();
     }
 
     private bool IsInternalGroupStoragePath(string path) =>
@@ -483,7 +628,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         var data = new Win32.NotifyIcon
         {
             Size = (uint)sizeof(Win32.NotifyIcon), Window = Handle, Id = 1,
-            Flags = 1 | 2 | 4, Callback = 0x8003, Icon = Win32.LoadIcon(0, 32512),
+            Flags = 1 | 2 | 4, Callback = 0x8003, Icon = NativeWindow.ApplicationIcon,
         };
         CopyText("DeskContainer · " + _status, data.Tip, 128);
         if (notice is not null)
@@ -508,6 +653,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
     public void Dispose()
     {
         _closing = true;
+        _settingsProcess?.Dispose();
         _mouseClicks?.Dispose();
         Win32.KillTimer(Handle, 1);
         _changes.Dispose();
@@ -516,7 +662,9 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         _catalog.Dispose();
         _shell.Dispose();
         SynchronizationContext.SetSynchronizationContext(null);
+        _menuWindow?.Dispose();
         _window.Dispose();
+        if (_bufferedPaintInitialized) Win32.BufferedPaintUnInit();
         _ole.Dispose();
     }
 }
