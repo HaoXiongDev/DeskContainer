@@ -10,7 +10,7 @@ internal sealed class GroupItemCatalog(ShellDispatcher shell) : IDisposable
 
     public DesktopItemVisual? Find(string name) => _items.GetValueOrDefault(name);
 
-    public async Task Refresh(IEnumerable<string> members, bool reload)
+    public async Task Refresh(IEnumerable<string> members, bool reload, double iconSizeDip)
     {
         var names = members.ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var name in _items.Keys.Where(name => !names.Contains(name)).ToArray())
@@ -26,7 +26,7 @@ internal sealed class GroupItemCatalog(ShellDispatcher shell) : IDisposable
             var result = new Dictionary<string, DesktopItemVisual?>(StringComparer.OrdinalIgnoreCase);
             foreach (string name in pending)
             {
-                try { result.Add(name, DesktopShellItem.LoadVisual(name)); }
+                try { result.Add(name, DesktopShellItem.LoadVisual(name, iconSizeDip)); }
                 catch (Exception exception)
                 {
                     result.Add(name, null);

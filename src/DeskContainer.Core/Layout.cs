@@ -4,9 +4,15 @@ namespace DeskContainer.Core;
 
 public sealed class DesktopLayout
 {
+    public const int CurrentSchemaVersion = 2;
     public int SchemaVersion { get; set; } = 1;
     public List<DesktopGroup> Groups { get; set; } = [];
+    public List<DesktopIconPlacement> DesktopIcons { get; set; } = [];
 }
+
+public sealed record DesktopIconPlacement(string ParsingName, string MonitorId, double X, double Y, DesktopIconIdentity? Identity);
+
+public readonly record struct DesktopIconIdentity(uint Volume, ulong FileIndex);
 
 public sealed class DesktopGroup
 {

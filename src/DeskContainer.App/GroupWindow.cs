@@ -14,6 +14,7 @@ internal sealed class GroupWindow : IDisposable
     private readonly NativeWindow _window;
     private readonly FileDropTarget _dropTarget;
     private readonly GroupItemGrid _grid;
+    private IReadOnlyList<string> _visibleMembers;
     private readonly LayeredGroupSurface _surface = new();
     private GroupAppearanceSettings _appearance;
     private int? _previewTransparency;
@@ -45,7 +46,7 @@ internal sealed class GroupWindow : IDisposable
     private int Scale(int value) => (int)Math.Round(value * _dpi / 96d);
     private Win32.Rect Client { get { Win32.GetClientRect(Handle, out var rectangle); return rectangle; } }
     public string? SelectedItem => _grid.Selected;
-    public int MinimumHeight => GroupItemGrid.MinimumHeight(Group.Members.Count, Scale);
+    public Win32.Point MinimumSize => _grid.Layout.MinimumSize(Group.Members.Count, Scale);
 
     public GroupWindow(IGroupWindowActions actions, nint owner, DesktopGroup group, Win32.Rect bounds,
         GroupAppearanceSettings appearance, bool light)
@@ -54,15 +55,17 @@ internal sealed class GroupWindow : IDisposable
         _appearance = appearance;
         _light = light;
         Group = group;
-        _grid = new GroupItemGrid(actions.FindVisual);
+        _visibleMembers = actions.VisibleMembers(group);
+        _grid = new GroupItemGrid(actions.FindVisual, actions.GetItemGridMetrics(_dpi));
         _window = new NativeWindow(group.Title, 0x80000000, 0x08080080, bounds, owner, Procedure);
         _dpi = Math.Max(96u, Win32.GetDpiForWindow(Handle));
+        _grid.Layout = _actions.GetItemGridMetrics(_dpi);
         uint disabledRendering = 1;
         Win32.DwmSetWindowAttribute(Handle, 2, in disabledRendering, sizeof(uint));
         try
         {
             UpdateWindowRegion();
-            _dropTarget = new FileDropTarget(Handle, () => _actions.CanEdit, () => Group.MoveShortcutsOnDrop,
+            _dropTarget = new FileDropTarget(Handle, () => _actions.CanEdit, () => !_actions.UseTakeoverLayout && Group.MoveShortcutsOnDrop,
                 files => _actions.AddDroppedFiles(Group.Id, files), HighlightDrop);
         }
         catch { _window.Dispose(); throw; }
@@ -116,7 +119,29 @@ internal sealed class GroupWindow : IDisposable
         }
     }
 
-    public Win32.Point FitGrid(Win32.Rect workArea) => GroupItemGrid.Fit(Group.Members.Count, Client, workArea, Scale);
+    public Win32.Point FitGrid(Win32.Rect workArea) => _grid.Fit(_visibleMembers.Count, Client, workArea, Scale);
+
+    public void RefreshMembers()
+    {
+        _visibleMembers = _actions.VisibleMembers(Group);
+        if (_grid.Selected is { } selected && !_visibleMembers.Contains(selected, StringComparer.OrdinalIgnoreCase))
+            _grid.Select(null);
+        Invalidate();
+    }
+
+    public void CancelManipulation() => EndManipulation(true);
+
+    public string? MemberAt(Win32.Point screen)
+    {
+        Win32.ScreenToClient(Handle, ref screen);
+        return ItemAt(screen);
+    }
+
+    public void RefreshItemGrid()
+    {
+        _grid.Layout = _actions.GetItemGridMetrics(_dpi);
+        Invalidate();
+    }
 
     public void ResetGrid() { _grid.Reset(); Invalidate(); }
 
@@ -131,10 +156,16 @@ internal sealed class GroupWindow : IDisposable
     {
         if (_captured || Win32.IsWindow(below) == 0) return false;
         if (!_presented && !RenderFrame()) return false;
+        return PlaceDesktopWindow(Handle, below);
+    }
+
+    internal static bool PlaceDesktopWindow(nint window, nint below)
+    {
+        if (Win32.IsWindow(below) == 0) return false;
         const uint gwHwndPrev = 3;
         const uint swpNoSize = 0x0001, swpNoMove = 0x0002, swpNoZOrder = 0x0004;
         const uint swpNoActivate = 0x0010, swpShowWindow = 0x0040, swpNoOwnerZOrder = 0x0200;
-        bool hidden = Win32.IsWindowVisible(Handle) == 0;
+        bool hidden = Win32.IsWindowVisible(window) == 0;
         uint flags = swpNoSize | swpNoMove | swpNoActivate | swpNoOwnerZOrder;
         if (hidden) flags |= swpShowWindow;
         nint previous = Win32.GetWindow(below, gwHwndPrev);
@@ -144,7 +175,7 @@ internal sealed class GroupWindow : IDisposable
         // Some Shell windows reject use as a Z-order anchor. Walk upward to an allowed slot.
         for (int attempt = 0; previous != 0 && attempt < 256; attempt++)
         {
-            if (previous == Handle)
+            if (previous == window)
                 return !hidden || Position(0, flags | swpNoZOrder);
             if (Position(previous, flags)) return true;
             previous = Win32.GetWindow(previous, gwHwndPrev);
@@ -152,8 +183,8 @@ internal sealed class GroupWindow : IDisposable
         return false;
 
         bool Position(nint after, uint placementFlags) =>
-            Win32.SetWindowPos(Handle, after, 0, 0, 0, 0, placementFlags) != 0 &&
-            (!hidden || Win32.IsWindowVisible(Handle) != 0);
+            Win32.SetWindowPos(window, after, 0, 0, 0, 0, placementFlags) != 0 &&
+            (!hidden || Win32.IsWindowVisible(window) != 0);
     }
 
     private void HighlightDrop(bool enabled)
@@ -191,7 +222,7 @@ internal sealed class GroupWindow : IDisposable
         if (_dragHit == 1) { _actions.ShowGroupMenu(this); return; }
         if (_dragHit == 0)
         {
-            if (!_grid.TryScrollTo(client, Client, Group.Members.Count, Scale))
+            if (!_grid.TryScrollTo(client, Client, _visibleMembers.Count, Scale))
             {
                 _grid.Select(ItemAt(client));
                 if (_grid.Selected is { } item && _actions.CanDragItem(this, item))
@@ -234,7 +265,7 @@ internal sealed class GroupWindow : IDisposable
         {
             if (!_itemDragging && (Math.Abs(dx) >= Scale(4) || Math.Abs(dy) >= Scale(4)))
             {
-                try { _dragPreview = new GroupItemDragPreview(_actions.FindVisual(item), pointer, Scale(48)); }
+                try { _dragPreview = new GroupItemDragPreview(_actions.FindVisual(item), pointer, _grid.Layout.IconSize); }
                 catch { EndManipulation(true); throw; }
                 _itemDragging = true;
             }
@@ -255,8 +286,9 @@ internal sealed class GroupWindow : IDisposable
         }
         else
         {
-            int minimumHeight = MinimumHeight;
-            int minimumWidth = Scale(140);
+            var minimum = MinimumSize;
+            int minimumHeight = minimum.Y;
+            int minimumWidth = minimum.X;
             GlowSide? horizontal = _dragHit switch
             {
                 10 or 13 or 16 => GlowSide.Left,
@@ -344,7 +376,7 @@ internal sealed class GroupWindow : IDisposable
         new(unchecked((short)parameter), unchecked((short)(parameter >> 16)));
 
     private string? ItemAt(Win32.Point client) => HitTest(ToScreen(client)) == 0 ?
-        _grid.Hit(client, Client, Group.Members, Scale) : null;
+        _grid.Hit(client, Client, _visibleMembers, Scale) : null;
 
     public void SetSnapGlow(EdgeGlow? horizontal, EdgeGlow? vertical, long now)
     {
@@ -403,18 +435,18 @@ internal sealed class GroupWindow : IDisposable
         void DrawContent(nint dc, bool textMask)
         {
             string text = dropHighlight
-                ? (_itemDropHighlight || Group.MoveShortcutsOnDrop ? "松开以移入" : "松开以加入")
+                ? (!_actions.UseTakeoverLayout && (_itemDropHighlight || Group.MoveShortcutsOnDrop) ? "松开以移入" : "松开以加入")
                 : Group.Title;
-            bool showMoveBadge = !dropHighlight && Group.MoveShortcutsOnDrop;
+            bool showMoveBadge = !dropHighlight && !_actions.UseTakeoverLayout && Group.MoveShortcutsOnDrop;
             int titleRightMargin = showMoveBadge ? 114 : 78;
             uint foreground = textMask ? 0xFFFFFFu : palette.Text;
             DrawLabel(dc, text, new(Scale(12), 0, rect.Width - Scale(titleRightMargin), header), 14, 600, foreground);
             if (showMoveBadge)
                 DrawLabel(dc, "移入", new(rect.Width - Scale(104), 0, rect.Width - Scale(62), header), 11, 600, textMask ? foreground : palette.AccentText);
-            DrawLabel(dc, Group.Members.Count.ToString(), new(rect.Width - Scale(62), 0, rect.Width - Scale(34), header), 11, 400,
+            DrawLabel(dc, _visibleMembers.Count.ToString(), new(rect.Width - Scale(62), 0, rect.Width - Scale(34), header), 11, 400,
                 textMask ? foreground : palette.SecondaryText);
             DrawLabel(dc, "···", new(rect.Width - Scale(35), 0, rect.Width - Scale(9), header), 18, 600, foreground);
-            _grid.Paint(dc, rect, Group.Members, Scale, _light, foreground, textMask);
+            if (!textMask) _grid.Paint(dc, rect, _visibleMembers, Scale, _light);
         }
     }
 
@@ -581,7 +613,7 @@ internal sealed class GroupWindow : IDisposable
                 return 0;
             case 0x020A:
                 _wheelDelta += unchecked((short)(wp >> 16));
-                _grid.Scroll(-(_wheelDelta / 120), Client, Group.Members.Count, Scale);
+                _grid.Scroll(-(_wheelDelta / 120), Client, _visibleMembers.Count, Scale);
                 _wheelDelta %= 120;
                 Invalidate();
                 return 0;
@@ -610,6 +642,7 @@ internal sealed class GroupWindow : IDisposable
             case 0x0005: UpdateWindowRegion(); Invalidate(); return 0;
             case 0x02E0:
                 _dpi = Math.Max(96u, (uint)(wp & 0xFFFF));
+                _grid.Layout = _actions.GetItemGridMetrics(_dpi);
                 if (_dragItem is not null) { UpdateWindowRegion(); Invalidate(); return 0; }
                 if (!_captured) SetBounds(*(Win32.Rect*)lp);
                 else if (_dragHit == 2)
@@ -644,9 +677,7 @@ internal sealed class GroupWindow : IDisposable
         if (Group.Title != group.Title) Win32.SetWindowText(Handle, group.Title);
         Group = group;
         UpdateWindowRegion();
-        if (_grid.Selected is { } selected && !group.Members.Contains(selected, StringComparer.OrdinalIgnoreCase))
-            _grid.Select(null);
-        Invalidate();
+        RefreshMembers();
     }
     public void Dispose()
     {

@@ -100,7 +100,7 @@ public sealed class LegacyAndReferenceTests
         Assert.False(ws.LayoutStore.ReadOnly);
         Assert.Single(recoveredLayout.Groups);
 
-        File.WriteAllText(layoutPath, """{ "schemaVersion": 2, "groups": [] }""");
+        File.WriteAllText(layoutPath, """{ "schemaVersion": 3, "groups": [] }""");
         var futureStore = new LayoutStore(ws.DataDirectory);
         futureStore.Load();
         Assert.True(futureStore.ReadOnly);

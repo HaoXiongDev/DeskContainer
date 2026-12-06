@@ -22,7 +22,7 @@ public sealed partial class SettingsWindow : Window
     private readonly UISettings _systemColors = new();
     private GroupTheme _theme;
     private bool _previewReady;
-    private DropShadow? _titleShadow, _fileShadow;
+    private DropShadow? _titleShadow, _opaqueFileShadow, _fileShadow;
 
     public SettingsWindow(string configPath, string layoutPath, nint desktopOwner)
     {
@@ -193,12 +193,16 @@ public sealed partial class SettingsWindow : Window
         SetPreview(OpaquePreview, OpaquePreviewHeader, OpaquePreviewBody, 255);
         SetPreview(CurrentPreview, CurrentPreviewHeader, CurrentPreviewBody,
             (byte)GroupAppearanceSettings.GetBackgroundAlpha(percent));
-        UpdateTextShadow(PreviewTitle, PreviewTitleShadowHost, ref _titleShadow);
-        UpdateTextShadow(PreviewFile, PreviewFileShadowHost, ref _fileShadow);
+        var titleShadowColor = light ? Microsoft.UI.Colors.White : Microsoft.UI.Colors.Black;
+        float titleShadowOpacity = (float)GroupAppearanceSettings.GetTextShadowOpacity(percent);
+        UpdateTextShadow(PreviewTitle, PreviewTitleShadowHost, ref _titleShadow, titleShadowColor, titleShadowOpacity, Vector3.Zero);
+        var fileShadowOffset = new Vector3(1, 1, 0);
+        UpdateTextShadow(OpaquePreviewFile, OpaquePreviewFileShadowHost, ref _opaqueFileShadow, Microsoft.UI.Colors.Black, 1, fileShadowOffset);
+        UpdateTextShadow(PreviewFile, PreviewFileShadowHost, ref _fileShadow, Microsoft.UI.Colors.Black, 1, fileShadowOffset);
 
-        void UpdateTextShadow(TextBlock label, Border host, ref DropShadow? shadow)
+        static void UpdateTextShadow(TextBlock label, Border host, ref DropShadow? shadow,
+            global::Windows.UI.Color color, float opacity, Vector3 offset)
         {
-            float opacity = (float)GroupAppearanceSettings.GetTextShadowOpacity(percent);
             if (shadow is null && opacity > 0 && label.IsLoaded)
             {
                 var compositor = ElementCompositionPreview.GetElementVisual(host).Compositor;
@@ -211,8 +215,9 @@ public sealed partial class SettingsWindow : Window
                 ElementCompositionPreview.SetElementChildVisual(host, visual);
             }
             if (shadow is null) return;
-            shadow.Color = light ? Microsoft.UI.Colors.White : Microsoft.UI.Colors.Black;
+            shadow.Color = color;
             shadow.Opacity = opacity;
+            shadow.Offset = offset;
         }
 
         void SetPreview(Border preview, Border header, Border body, byte alpha)

@@ -46,7 +46,9 @@ public static unsafe partial class DesktopShellItem
     [LibraryImport("comctl32.dll")]
     private static partial nint ImageList_GetIcon(nint images, int index, uint flags);
 
-    public static DesktopItemVisual LoadVisual(string parsingName)
+    public static DesktopItemVisual LoadVisual(string parsingName) => LoadVisual(parsingName, 48);
+
+    public static DesktopItemVisual LoadVisual(string parsingName, double iconSizeDip)
     {
         int hr = ParseDisplayName(parsingName, 0, out nint pidl, 0, out _);
         if (hr < 0) throw new DesktopShellException("SHParseDisplayName", hr);
@@ -55,19 +57,25 @@ public static unsafe partial class DesktopShellItem
             if (GetFileInfo(pidl, 0, out var info, (uint)sizeof(FileInfo), FileVisualFlags) == 0 || info.Icon == 0)
                 throw new InvalidOperationException("无法获取桌面项目图标。" + parsingName);
             string displayName = new(info.DisplayName);
-            nint largeIcon = LoadLargeIcon(info.IconIndex);
-            if (largeIcon == 0) return new(displayName, info.Icon);
+            nint icon = LoadSizedIcon(info.IconIndex, iconSizeDip);
+            if (icon == 0) return new(displayName, info.Icon);
 
             Win32.DestroyIcon(info.Icon);
-            return new(displayName, largeIcon);
+            return new(displayName, icon);
         }
         finally { NativeMethods.CoTaskMemFree(pidl); }
     }
 
-    private static nint LoadLargeIcon(int shellIconIndex)
+    private static nint LoadSizedIcon(int shellIconIndex, double iconSizeDip)
     {
-        const int ExtraLarge = 2;
-        if (SHGetImageList(ExtraLarge, in ImageListId, out nint images) < 0 || images == 0) return 0;
+        int size = iconSizeDip switch
+        {
+            <= 16 => 1, // SHIL_SMALL
+            <= 32 => 0, // SHIL_LARGE
+            <= 48 => 2, // SHIL_EXTRALARGE
+            _ => 4, // SHIL_JUMBO
+        };
+        if (SHGetImageList(size, in ImageListId, out nint images) < 0 || images == 0) return 0;
         try
         {
             int index = shellIconIndex & 0x00FFFFFF;

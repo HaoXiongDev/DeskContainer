@@ -133,6 +133,33 @@ internal partial interface IFolderView
     int SelectAndPositionItems(uint cidl, IntPtr apidl, IntPtr apt, uint dwFlags);
 }
 
+// Native slots preceding GetViewModeAndIconSize are declared in SDK vtable order.
+[GeneratedComInterface]
+[Guid("1AF3A467-214F-4298-908E-06B03E0B39F9")]
+internal partial interface IFolderView2 : IFolderView
+{
+    [PreserveSig] int SetGroupBy(nint key, int ascending);
+    [PreserveSig] int GetGroupBy(nint key, nint ascending);
+    [PreserveSig] int SetViewProperty(nint pidl, nint key, nint value);
+    [PreserveSig] int GetViewProperty(nint pidl, nint key, nint value);
+    [PreserveSig] int SetTileViewProperties(nint pidl, nint properties);
+    [PreserveSig] int SetExtendedTileViewProperties(nint pidl, nint properties);
+    [PreserveSig] int SetText(int type, nint text);
+    [PreserveSig] int SetCurrentFolderFlags(uint mask, uint flags);
+    [PreserveSig] int GetCurrentFolderFlags(out uint flags);
+    [PreserveSig] int GetSortColumnCount(out int count);
+    [PreserveSig] int SetSortColumns(nint columns, int count);
+    [PreserveSig] int GetSortColumns(nint columns, int count);
+    [PreserveSig] int GetItem(int index, in Guid iid, out nint item);
+    [PreserveSig] int GetVisibleItem(int start, int previous, out int item);
+    [PreserveSig] int GetSelectedItem(int start, out int item);
+    [PreserveSig] int GetSelection(int noneImpliesFolder, out nint selection);
+    [PreserveSig] int GetSelectionState(nint pidl, out uint flags);
+    [PreserveSig] int InvokeVerbOnSelection(nint verb);
+    [PreserveSig] int SetViewModeAndIconSize(int viewMode, int size);
+    [PreserveSig] int GetViewModeAndIconSize(out int viewMode, out int size);
+}
+
 /// <summary>
 /// IEnumIDList (ShObjIdl_core.h line 3785). Next returns S_FALSE when fewer than celt items
 /// remain, which is a normal end-of-enumeration signal, not an error.

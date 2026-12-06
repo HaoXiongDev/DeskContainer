@@ -116,7 +116,7 @@ public static class AppSettingsStore
         {
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             var layout = JsonSerializer.Deserialize(stream, AppSettingsJsonContext.Default.SettingsLayout);
-            if (layout is null || layout.SchemaVersion != 1)
+            if (layout is null || layout.SchemaVersion is < 1 or > DesktopLayout.CurrentSchemaVersion)
                 throw new InvalidDataException("此版本无法编辑该布局。");
             return layout.Groups.Where(group => group is not null && group.Id != Guid.Empty && !string.IsNullOrWhiteSpace(group.Title))
                 .DistinctBy(group => group.Id).Select(group => new DesktopGroup

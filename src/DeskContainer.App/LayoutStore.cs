@@ -37,13 +37,13 @@ internal sealed class LayoutStore
     {
         var layout = JsonSerializer.Deserialize(File.ReadAllText(path), LayoutJsonContext.Default.DesktopLayout)
             ?? throw new InvalidDataException("布局为空。");
-        if (layout.SchemaVersion > 1)
+        if (layout.SchemaVersion > DesktopLayout.CurrentSchemaVersion)
         {
             ReadOnly = true;
             Notice = "布局由更新版本创建，请升级应用。";
             return new();
         }
-        if (layout.SchemaVersion != 1 || layout.Groups is null || layout.Groups.Count > 100)
+        if (layout.SchemaVersion < 1 || layout.Groups is null || layout.Groups.Count > 100 || layout.DesktopIcons is null)
             throw new InvalidDataException("布局版本或分组数量无效。");
         var ids = new HashSet<Guid>();
         var members = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -60,6 +60,14 @@ internal sealed class LayoutStore
                     string.IsNullOrWhiteSpace(moved.OriginalPath) || !movedPaths.Add(moved.CurrentPath) ||
                     !group.Members.Contains(moved.CurrentPath, StringComparer.OrdinalIgnoreCase)))
                 throw new InvalidDataException("分组数据无效。");
+        }
+        var desktopNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var icon in layout.DesktopIcons)
+        {
+            if (icon is null || string.IsNullOrWhiteSpace(icon.ParsingName) || !desktopNames.Add(icon.ParsingName) ||
+                string.IsNullOrWhiteSpace(icon.MonitorId) || !double.IsFinite(icon.X) || !double.IsFinite(icon.Y) ||
+                Math.Abs(icon.X) > 100000 || Math.Abs(icon.Y) > 100000)
+                throw new InvalidDataException("桌面图标布局数据无效。");
         }
         return layout;
     }

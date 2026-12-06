@@ -5,8 +5,9 @@ namespace DeskContainer.App;
 internal static class Program
 {
     [STAThread]
-    private static int Main()
+    private static int Main(string[] args)
     {
+        if (DesktopTakeoverWatch.TryRun(args, out int watcherExit)) return watcherExit;
         using var instance = new Mutex(true, @"Local\DeskContainer.App", out bool first);
         if (!first) return 0;
         try

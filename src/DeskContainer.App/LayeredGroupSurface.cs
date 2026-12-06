@@ -14,7 +14,7 @@ internal sealed class LayeredGroupSurface : IDisposable
     private (int Left, int Right)[] _outer = [], _inner = [];
 
     public bool Render(nint window, int width, int height, int radius, int border, int transparency,
-        uint dpi, bool light, Action<nint> drawBackground, Action<nint, bool> drawContent)
+        uint dpi, bool light, Action<nint> drawBackground, Action<nint, bool> drawContent, bool transparentInput = false)
     {
         if (_background is null || _geometry.Width != width || _geometry.Height != height)
         {
@@ -31,7 +31,7 @@ internal sealed class LayeredGroupSurface : IDisposable
         }
 
         drawBackground(_background.Dc);
-        int shadowOpacity = (int)Math.Round(255 * GroupAppearanceSettings.GetTextShadowOpacity(transparency));
+        int shadowOpacity = transparentInput ? 0 : (int)Math.Round(255 * GroupAppearanceSettings.GetTextShadowOpacity(transparency));
         if (transparency == 0)
         {
             ClearShadowBuffers();
@@ -70,7 +70,7 @@ internal sealed class LayeredGroupSurface : IDisposable
         }
 
         // User32 routes through alpha-zero pixels. Reserve the smallest nonzero value for hit testing.
-        int backgroundAlpha = Math.Max(1, GroupAppearanceSettings.GetBackgroundAlpha(transparency));
+        int backgroundAlpha = transparentInput ? 0 : Math.Max(1, GroupAppearanceSettings.GetBackgroundAlpha(transparency));
         Span<uint> pixels = _background.Pixels;
         for (int y = 0; y < height; y++)
         {

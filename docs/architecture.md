@@ -42,6 +42,9 @@ flowchart LR
 双击按系统默认方式打开，右键可打开、查看属性、移回桌面（或解除引用）、转移到其他分组。`GroupItemCatalog` 缓存由 Windows 提取的名称和图标。
 
 窗口坐标和尺寸继续按显示器工作区存为 DIP。松手后保存窗口位置和尺寸。启动和“恢复布局”以保存的成员顺序重建组内网格。Windows 层的 Explorer 定位接口由 Shell 探针继续使用。
+
+全桌面图标自绘和生命周期交接见 [ADR 0001 桌面图标接管与布局恢复](adr/0001-desktop-icon-takeover.md) 和 [实现设计](desktop-icon-takeover.md)。
+
 ### Explorer 与显示器变化
 
 隐藏的顶层消息窗口接收 `TaskbarCreated` 通知。通知到达时重新注册托盘图标并检查 Shell 会话，确认视图失效后释放旧 COM 对象，等待 Explorer 就绪并重新查询图标。系统也可能因主显示器 DPI 变化发送该通知，处理过程应允许重复执行。 [Win32 任务栏通知](https://learn.microsoft.com/en-us/windows/win32/shell/taskbar#taskbar-creation-notification)

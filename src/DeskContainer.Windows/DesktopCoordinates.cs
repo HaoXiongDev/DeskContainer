@@ -38,7 +38,7 @@ public static unsafe partial class DesktopCoordinates
         return 1;
     }
 
-    private static nint IconWindow(nint view)
+    internal static nint IconWindow(nint view)
     {
         nint icons = Win32.FindWindowEx(view, 0, "SysListView32", null);
         if (icons == 0) throw new InvalidOperationException("无法定位桌面图标坐标窗口。");

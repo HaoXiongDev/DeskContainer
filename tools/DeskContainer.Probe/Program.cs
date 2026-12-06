@@ -45,6 +45,7 @@ internal static class Program
 
     private static int Run(string[] args)
     {
+        if (VisibilityRecoveryProbe.TryRun(args, out int fixtureExitCode)) return fixtureExitCode;
         ProbeOptions options = ProbeOptions.Parse(args);
         if (options.ShowHelp)
         {
@@ -66,6 +67,7 @@ internal static class Program
         return options.Mode switch
         {
             ProbeMode.Read => RunRead(session),
+            ProbeMode.ViewState => RunViewState(session),
             ProbeMode.Write => RunWrite(session, options),
             ProbeMode.VerifyBlock => RunVerifyBlock(session, options),
             ProbeMode.VerifyMissing => RunVerifyMissing(session, options),
@@ -81,6 +83,20 @@ internal static class Program
         DesktopSnapshot selected = session.ReadSnapshot(DesktopItemScope.Selected);
         PrintSnapshot("selected", selected);
 
+        return ExitSuccess;
+    }
+
+    private static int RunViewState(DesktopShellSession session)
+    {
+        if (session.ReadIconViewState() is not { } state)
+        {
+            Console.Error.WriteLine("The desktop icon view changed or was unavailable. Reconnect and retry.");
+            return ExitUsageOrPrecondition;
+        }
+
+        Console.WriteLine($"Explorer PID: {state.ExplorerProcessId}; session: {state.SessionId}; started: {state.ExplorerStartTimeUtc:O}");
+        Console.WriteLine($"Shell view: 0x{state.ViewWindow:X}; visible: {state.ViewVisible}");
+        Console.WriteLine($"Icon list: 0x{state.IconWindow:X}; visible: {state.IconWindowVisible}");
         return ExitSuccess;
     }
 
@@ -428,6 +444,7 @@ internal static class Program
     private enum ProbeMode
     {
         Read,
+        ViewState,
         Write,
         VerifyBlock,
         VerifyMissing,
@@ -467,6 +484,10 @@ internal static class Program
                     case "-h":
                         help = true;
                         break;
+                    case "--view-state":
+                        if (args.Length != 1) throw new ArgumentException("--view-state must be used by itself.");
+                        mode = ProbeMode.ViewState;
+                        break;
                     case "--write":
                         mode = ProbeMode.Write;
                         break;
@@ -495,14 +516,14 @@ internal static class Program
                 return new ProbeOptions { ShowHelp = true };
             }
 
-            if (mode == ProbeMode.Read)
+            if (mode is ProbeMode.Read or ProbeMode.ViewState)
             {
                 if (item is not null || x is not null || y is not null)
                 {
                     throw new ArgumentException("--item/--x/--y require --write or --verify-block.");
                 }
 
-                return new ProbeOptions();
+                return new ProbeOptions { Mode = mode };
             }
 
             if (string.IsNullOrWhiteSpace(item))
@@ -534,6 +555,9 @@ internal static class Program
         {
             Console.WriteLine("Usage:");
             Console.WriteLine("  DeskContainer.Probe                        Read-only: enumerate all and selected desktop items.");
+            Console.WriteLine("  DeskContainer.Probe --view-state           Read-only: inspect the current Explorer icon view.");
+            Console.WriteLine("  DeskContainer.Probe --verify-visibility-recovery");
+            Console.WriteLine("                                             Verify recovery using a disposable probe window.");
             Console.WriteLine("  DeskContainer.Probe --write --item <name> --x <n> --y <n>");
             Console.WriteLine("                                             Move one test shortcut, print readback, then restore it.");
             Console.WriteLine("  DeskContainer.Probe --verify-block --item <name> --x <n> --y <n>");

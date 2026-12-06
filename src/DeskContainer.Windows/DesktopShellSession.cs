@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using DeskContainer.Windows.Interop;
 
 namespace DeskContainer.Windows;
@@ -273,6 +275,48 @@ public sealed class DesktopShellSession : IDisposable
 
     /// <summary>The Shell view window, valid only for this session's Explorer instance.</summary>
     public nint ViewWindowHandle { get { EnsureUsable(); return _viewWindow; } }
+
+    /// <summary>Returns null if the desktop view cannot be observed while Explorer is changing.</summary>
+    public DesktopIconViewState? ReadIconViewState()
+    {
+        EnsureUsable();
+        nint view = _viewWindow;
+        uint threadId = NativeMethods.GetWindowThreadProcessId(view, out uint processId);
+        if (threadId == 0) return null;
+
+        try
+        {
+            using var process = Process.GetProcessById((int)processId);
+            DateTime startTime = process.StartTime.ToUniversalTime();
+            int sessionId = process.SessionId;
+            nint icons = DesktopCoordinates.IconWindow(view);
+            bool viewVisible = Win32.IsWindowVisible(view) != 0;
+            bool iconsVisible = Win32.IsWindowVisible(icons) != 0;
+
+            // Explorer can recreate the view or list while the observation is in progress.
+            if (process.HasExited ||
+                NativeMethods.GetWindowThreadProcessId(view, out uint viewOwner) != threadId || viewOwner != processId ||
+                NativeMethods.GetWindowThreadProcessId(icons, out uint iconOwner) == 0 || iconOwner != processId ||
+                DesktopCoordinates.IconWindow(view) != icons)
+                return null;
+
+            return new(sessionId, (int)processId, startTime, view, icons, viewVisible, iconsVisible);
+        }
+        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or Win32Exception)
+        {
+            return null;
+        }
+    }
+
+    public double? ReadIconSizeDip()
+    {
+        EnsureUsable();
+        if (_folderView is not IFolderView2 view || view.GetViewModeAndIconSize(out _, out int size) < 0 || size <= 0)
+            return null;
+
+        uint dpi = Win32.GetDpiForWindow(_viewWindow);
+        return size * 96d / (dpi == 0 ? 96u : dpi);
+    }
 
     /// <summary>
     /// Positions desktop items with one IFolderView::SelectAndPositionItems(SVSI_POSITIONITEM)

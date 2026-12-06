@@ -8,7 +8,8 @@ internal sealed partial class ApplicationHost
     public DesktopItemVisual? FindVisual(string name) => _catalog.Find(name);
 
     private Task RefreshItems(bool reload = false) =>
-        _catalog.Refresh(_layout.Groups.SelectMany(group => group.Members), reload);
+        _catalog.Refresh(_layout.Groups.SelectMany(group => VisibleMembers(group))
+            .Concat(_takeoverRead?.Items.Keys.AsEnumerable() ?? []), reload, _desktopIconSize);
 
     private async Task RestoreLayout()
     {
@@ -63,6 +64,13 @@ internal sealed partial class ApplicationHost
         var target = _layout.Groups.FirstOrDefault(group => group.Id == targetId);
         if (target is null) return;
 
+        if (_takeoverActive && _takeoverRead is { } read)
+        {
+            var droppedDesktopItems = paths.Where(read.Items.ContainsKey).ToArray();
+            if (droppedDesktopItems.Length == 0) throw new InvalidOperationException("请拖入当前桌面上的图标。");
+            await AddMembers(targetId, droppedDesktopItems);
+            return;
+        }
         if (target.MoveShortcutsOnDrop)
         {
             var snapshot = LayoutStore.Copy(_layout);
@@ -138,6 +146,11 @@ internal sealed partial class ApplicationHost
     public (GroupWindow? Group, bool Desktop) FindItemDropTarget(
         GroupWindow source, string name, Win32.Point screenPoint)
     {
+        if (UseTakeoverLayout)
+        {
+            var hit = TakeoverDropTarget(screenPoint);
+            return hit.Group == source && source.Group.IsMovedItem(name) ? default : hit;
+        }
         nint window = Win32.WindowFromPoint(screenPoint);
         if (window == 0) return default;
         nint root = Win32.GetAncestor(window, 2);
@@ -160,6 +173,11 @@ internal sealed partial class ApplicationHost
             !source.Group.Members.Contains(name, StringComparer.OrdinalIgnoreCase)) return;
 
         var (destination, desktop) = FindItemDropTarget(source, name, screenPoint);
+        if (_takeoverActive && !source.Group.IsMovedItem(name))
+        {
+            if (desktop || destination is not null) RunOperation(() => MoveTakeoverIcon(name, destination, screenPoint));
+            return;
+        }
         if (destination is not null)
         {
             if (source.Group.IsMovedItem(name))
@@ -195,6 +213,13 @@ internal sealed partial class ApplicationHost
                 desktopPath = restoredPath;
                 summary = result.Summary;
                 notify = result.HasIssues || result.HasRenames;
+                if (_takeoverActive)
+                {
+                    await RefreshTakeover();
+                    if (_takeoverRead?.Items.ContainsKey(desktopPath) == true) await MoveTakeoverIcon(desktopPath, null, screenPoint);
+                    SetStatus(summary, notify: notify);
+                    return;
+                }
             }
             else
             {
@@ -323,6 +348,7 @@ internal sealed partial class ApplicationHost
 
     private void OpenItem(string name, bool properties) => RunOperation(async () =>
     {
+        if ((_takeoverRequested || UseTakeoverLayout) && !TakeoverCanInteract) return;
         await _shell.Invoke(() =>
         {
             DesktopShellItem.Invoke(name, Handle, properties);
