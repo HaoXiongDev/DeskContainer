@@ -121,14 +121,12 @@ public sealed class LegacyAndReferenceTests
     }
 
     [Fact]
-    public void DropEffectPolicy_PreventsSourceDeletionInMoveMode()
+    public void DropEffectPolicy_NeverReturnsMoveForGroupReferences()
     {
         uint explorerAllowed = DropEffectPolicy.Copy | DropEffectPolicy.Move | DropEffectPolicy.Link;
 
-        Assert.Equal(DropEffectPolicy.Link, DropEffectPolicy.HoverEffect(explorerAllowed, moveMode: false));
-        Assert.Equal(DropEffectPolicy.Link, DropEffectPolicy.DropResultEffect(explorerAllowed, moveMode: false));
-
-        Assert.Equal(DropEffectPolicy.Move, DropEffectPolicy.HoverEffect(explorerAllowed, moveMode: true));
-        Assert.Equal(DropEffectPolicy.None, DropEffectPolicy.DropResultEffect(explorerAllowed, moveMode: true));
+        Assert.Equal(DropEffectPolicy.Link, DropEffectPolicy.Effect(explorerAllowed));
+        Assert.Equal(DropEffectPolicy.Copy, DropEffectPolicy.Effect(DropEffectPolicy.Copy | DropEffectPolicy.Move));
+        Assert.Equal(DropEffectPolicy.None, DropEffectPolicy.Effect(DropEffectPolicy.Move));
     }
 }

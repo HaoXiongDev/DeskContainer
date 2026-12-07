@@ -11,16 +11,8 @@ internal static class DropEffectPolicy
     public const uint Move = 2;
     public const uint Link = 4;
 
-    public static uint HoverEffect(uint allowed, bool moveMode) =>
-        moveMode
-            ? ((allowed & Move) != 0 ? Move : (allowed & Copy) != 0 ? Copy : allowed & Link)
-            : ((allowed & Link) != 0 ? Link : allowed & Copy);
-
-    // In move mode, DeskContainer performs the file move itself after Drop returns.
-    // Returning DROPEFFECT_NONE (paired with CFSTR_PERFORMEDDROPEFFECT = DROPEFFECT_NONE)
-    // guarantees the drag source (Explorer) will never also move or delete the source file.
-    public static uint DropResultEffect(uint allowed, bool moveMode) =>
-        moveMode ? None : HoverEffect(allowed, moveMode: false);
+    // Report a reference or copy effect. A move effect would let the source remove its item.
+    public static uint Effect(uint allowed) => (allowed & Link) != 0 ? Link : allowed & Copy;
 }
 
 [GeneratedComInterface]
@@ -38,12 +30,10 @@ internal sealed partial class FileDropTarget : IFileDropTarget, IDisposable
 {
     private readonly nint _window;
     private readonly Func<bool> _canDrop;
-    private readonly Func<bool> _isMoveMode;
     private readonly Action<string[]> _drop;
     private readonly Action<bool> _highlight;
     private readonly SynchronizationContext _context;
     private readonly ushort _shellIdListFormat;
-    private readonly ushort _performedDropEffectFormat;
     private bool _hasDrop;
     private bool _hasShellIdList;
     private bool _supported;
@@ -63,18 +53,15 @@ internal sealed partial class FileDropTarget : IFileDropTarget, IDisposable
     public unsafe FileDropTarget(
         nint window,
         Func<bool> canDrop,
-        Func<bool> isMoveMode,
         Action<string[]> drop,
         Action<bool> highlight)
     {
         _window = window;
         _canDrop = canDrop;
-        _isMoveMode = isMoveMode;
         _drop = drop;
         _highlight = highlight;
         _context = SynchronizationContext.Current ?? throw new InvalidOperationException("文件拖放目标必须在窗口线程创建。");
         _shellIdListFormat = (ushort)RegisterClipboardFormat("Shell IDList Array");
-        _performedDropEffectFormat = (ushort)RegisterClipboardFormat("Performed DropEffect");
         void* pointer = ComInterfaceMarshaller<IFileDropTarget>.ConvertToUnmanaged(this);
         try
         {
@@ -107,7 +94,7 @@ internal sealed partial class FileDropTarget : IFileDropTarget, IDisposable
     {
         try
         {
-            effect = _supported && _canDrop() ? DropEffectPolicy.HoverEffect(effect, _isMoveMode()) : 0;
+            effect = _supported && _canDrop() ? DropEffectPolicy.Effect(effect) : DropEffectPolicy.None;
             _highlight(effect != 0);
             return 0;
         }
@@ -127,8 +114,7 @@ internal sealed partial class FileDropTarget : IFileDropTarget, IDisposable
     {
         try
         {
-            bool moveMode = _isMoveMode();
-            uint hoverEffect = _supported && _canDrop() ? DropEffectPolicy.HoverEffect(effect, moveMode) : 0;
+            uint hoverEffect = _supported && _canDrop() ? DropEffectPolicy.Effect(effect) : DropEffectPolicy.None;
             _highlight(false);
             if (hoverEffect == 0) { effect = 0; return 0; }
 
@@ -145,13 +131,10 @@ internal sealed partial class FileDropTarget : IFileDropTarget, IDisposable
                 }
             }
 
-            if (moveMode)
-                SetPerformedDropEffectNone(data);
-
-            effect = DropEffectPolicy.DropResultEffect(effect, moveMode);
+            effect = paths.Length > 0 ? hoverEffect : DropEffectPolicy.None;
             if (paths.Length > 0)
             {
-                // Process membership or physical move after returning from the source application's OLE drag loop.
+                // Commit membership after returning from the source application's OLE drag loop.
                 _context.Post(_ => _drop(paths), null);
             }
             return 0;
@@ -204,19 +187,6 @@ internal sealed partial class FileDropTarget : IFileDropTarget, IDisposable
             return true;
         }
         finally { ReleaseStgMedium(ref medium); }
-    }
-
-    private unsafe void SetPerformedDropEffectNone(nint data)
-    {
-        if (_performedDropEffectFormat == 0) return;
-        nint handle = DesktopStorage.CreatePerformedDropEffectHandle(DropEffectPolicy.None);
-        if (handle == 0) return;
-
-        var format = CreateFormat(_performedDropEffectFormat);
-        var medium = new Medium { Type = 1, Handle = handle };
-        var setData = (delegate* unmanaged[Stdcall]<nint, Format*, Medium*, int, int>)(*(nint**)data)[7];
-        int hr = setData(data, &format, &medium, 1);
-        if (hr < 0) DesktopStorage.FreeGlobal(handle);
     }
 
     private static int Fail(Exception exception, ref uint effect)

@@ -786,7 +786,7 @@ internal sealed class GroupShortcutMover
         }
     }
 
-    private string? ResolveExistingZoneFolder(DesktopGroup group)
+    internal string? ResolveExistingZoneFolder(DesktopGroup group)
     {
         if (!string.IsNullOrWhiteSpace(group.FolderPath) && Directory.Exists(group.FolderPath))
             return group.FolderPath;

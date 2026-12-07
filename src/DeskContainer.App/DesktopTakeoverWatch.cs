@@ -13,7 +13,7 @@ internal sealed class DesktopTakeoverWatch(Process process, EventWaitHandle rest
 
     public bool HasExited => process.HasExited;
 
-    public static async Task<DesktopTakeoverWatch> Start(DesktopIconViewState view)
+    public static async Task<DesktopTakeoverWatch> Start(DesktopIconViewState view, string dataDirectory)
     {
         using var owner = Process.GetCurrentProcess();
         string eventPrefix = @"Local\DeskContainer.DesktopTakeover." + Guid.NewGuid().ToString("N");
@@ -28,7 +28,7 @@ internal sealed class DesktopTakeoverWatch(Process process, EventWaitHandle rest
             foreach (string arg in new[] { WatchSwitch, owner.Id.ToString(CultureInfo.InvariantCulture),
                 owner.StartTime.ToUniversalTime().Ticks.ToString(CultureInfo.InvariantCulture),
                 view.ViewWindow.ToString(CultureInfo.InvariantCulture), view.ExplorerProcessId.ToString(CultureInfo.InvariantCulture),
-                view.ExplorerStartTimeUtc.Ticks.ToString(CultureInfo.InvariantCulture), eventPrefix })
+                view.ExplorerStartTimeUtc.Ticks.ToString(CultureInfo.InvariantCulture), eventPrefix, dataDirectory })
                 info.ArgumentList.Add(arg);
             var child = Process.Start(info) ?? throw new InvalidOperationException("无法启动桌面图标恢复进程。");
             watch = new(child, restore);
@@ -65,19 +65,23 @@ internal sealed class DesktopTakeoverWatch(Process process, EventWaitHandle rest
         process.Dispose();
     }
 
-    public static bool RecoverPending(nint currentView, int sessionId)
+    public static bool RecoverPending(DesktopIconViewState view)
     {
-        string path = RecordPath(sessionId);
         using var gate = new Mutex(false, LockName);
         if (!Enter(gate)) return false;
-        try { return new WindowVisibilityRecovery(path).Restore(currentView); }
+        try
+        {
+            return new WindowVisibilityRecovery(RecordPath(view.SessionId)).Restore(view.ViewWindow) &&
+                new DesktopGroupClip(view.SessionId).Restore(view);
+        }
         finally { gate.ReleaseMutex(); }
     }
 
     public static bool TryRun(string[] args, out int exitCode)
     {
         exitCode = 1;
-        if (args is not [WatchSwitch, var ownerId, var ownerStarted, var viewHandle, var explorerId, var explorerStarted, var prefix])
+        if (args is not [WatchSwitch, var ownerId, var ownerStarted, var viewHandle, var explorerId, var explorerStarted,
+                var prefix, var dataDirectory])
             return false;
 
         try
@@ -96,28 +100,21 @@ internal sealed class DesktopTakeoverWatch(Process process, EventWaitHandle rest
                 string path = RecordPath(self.SessionId);
                 Directory.CreateDirectory(Path.GetDirectoryName(path)!);
                 var recovery = new WindowVisibilityRecovery(path);
+                var groupClip = new DesktopGroupClip(self.SessionId);
                 using var session = DesktopShellSession.Open();
                 var view = session.ReadIconViewState();
                 if (view is not { } state || state.ViewWindow != nint.Parse(viewHandle, CultureInfo.InvariantCulture) ||
                     state.ExplorerProcessId != int.Parse(explorerId, CultureInfo.InvariantCulture) ||
                     state.ExplorerStartTimeUtc.Ticks != long.Parse(explorerStarted, CultureInfo.InvariantCulture) ||
-                    !recovery.Restore(state.ViewWindow) || ownerExit.WaitOne(0) || restore.WaitOne(0) ||
-                    session.ReadIconViewState() is not { } baseline || WindowVisibilityState.Read(state.ViewWindow) is not { } visibility)
+                    !recovery.Restore(state.ViewWindow) || !groupClip.Restore(state) || ownerExit.WaitOne(0) || restore.WaitOne(0) ||
+                    session.ReadIconViewState() is not { } baseline)
                     return true;
 
-                bool hidden = false;
+                bool ran = false;
                 bool restored;
-                try
-                {
-                    hidden = !baseline.IconWindowVisible || recovery.Hide(visibility);
-                    if (hidden)
-                    {
-                        ready.Set();
-                        WaitHandle.WaitAny([restore, ownerExit]);
-                    }
-                }
-                finally { restored = RestoreCurrent(recovery); }
-                exitCode = hidden && restored ? 0 : 1;
+                try { ran = groupClip.Run(session, baseline, new LayoutStore(dataDirectory), ownerExit, restore, ready); }
+                finally { restored = RestoreCurrent(groupClip); }
+                exitCode = ran && restored ? 0 : 1;
             }
             finally { gate.ReleaseMutex(); }
         }
@@ -125,12 +122,12 @@ internal sealed class DesktopTakeoverWatch(Process process, EventWaitHandle rest
         return true;
     }
 
-    private static bool RestoreCurrent(WindowVisibilityRecovery recovery)
+    private static bool RestoreCurrent(DesktopGroupClip recovery)
     {
         try
         {
             using var session = DesktopShellSession.Open();
-            return recovery.Restore(session.ReadIconViewState()?.ViewWindow ?? 0);
+            return recovery.Restore(session.ReadIconViewState());
         }
         catch (DesktopShellException) { return false; }
     }

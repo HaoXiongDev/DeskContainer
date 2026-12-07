@@ -18,7 +18,7 @@ public sealed partial class SettingsWindow : Window
     private readonly string _configPath;
     private readonly string _layoutPath;
     private readonly nint _desktopOwner;
-    private readonly Dictionary<Guid, (TextBox Name, ToggleSwitch Move, GroupPreferences Initial)> _editors = [];
+    private readonly Dictionary<Guid, (TextBox Name, GroupPreferences Initial)> _editors = [];
     private readonly UISettings _systemColors = new();
     private GroupTheme _theme;
     private bool _previewReady;
@@ -83,7 +83,7 @@ public sealed partial class SettingsWindow : Window
             var groups = new Dictionary<Guid, GroupPreferences>(current.Groups);
             foreach (var (id, editor) in _editors)
             {
-                var updated = new GroupPreferences(editor.Name.Text.Trim(), editor.Move.IsOn);
+                var updated = editor.Initial with { Title = editor.Name.Text.Trim() };
                 if (updated != editor.Initial) groups[id] = updated;
             }
             AppSettingsStore.Save(_configPath, new AppSettings
@@ -107,13 +107,12 @@ public sealed partial class SettingsWindow : Window
                 {
                     WidthDip = ReadInteger(GroupWidth),
                     HeightDip = ReadInteger(GroupHeight),
-                    MoveShortcutsOnDrop = MoveOnDrop.IsOn,
                 },
             });
             foreach (var id in _editors.Keys.ToArray())
             {
                 var editor = _editors[id];
-                _editors[id] = (editor.Name, editor.Move, new(editor.Name.Text.Trim(), editor.Move.IsOn));
+                _editors[id] = (editor.Name, editor.Initial with { Title = editor.Name.Text.Trim() });
             }
             ShowStatus("设置已保存", "", InfoBarSeverity.Success);
         }
@@ -145,7 +144,6 @@ public sealed partial class SettingsWindow : Window
         CornerStyle.SelectedIndex = (int)appearance.CornerStyle;
         BackgroundTransparency.Value = GroupAppearanceSettings.ClampBackgroundTransparency(appearance.BackgroundTransparency);
         UpdateTransparencyPreview();
-        MoveOnDrop.IsOn = settings.NewGroup.MoveShortcutsOnDrop;
     }
 
     private void OnThemeChanged(object sender, SelectionChangedEventArgs args)
@@ -256,14 +254,10 @@ public sealed partial class SettingsWindow : Window
             foreach (var group in groups)
             {
                 settings.Groups.TryGetValue(group.Id, out var preferences);
-                var original = preferences ?? new GroupPreferences(group.Title, group.MoveShortcutsOnDrop);
+                var original = preferences ?? new GroupPreferences(group.Title);
                 var editor = new TextBox { Header = "分组名称", Text = original.Title, MaxLength = 128 };
-                var move = new ToggleSwitch { Header = "拖入时移动文件", IsOn = original.MoveShortcutsOnDrop };
-                var row = new StackPanel { Spacing = 6 };
-                row.Children.Add(editor);
-                row.Children.Add(move);
-                GroupEditors.Children.Add(row);
-                _editors.Add(group.Id, (editor, move, original));
+                GroupEditors.Children.Add(editor);
+                _editors.Add(group.Id, (editor, original));
             }
             if (groups.Count == 0) GroupEditors.Children.Add(new TextBlock { Text = "暂无分组" });
         }

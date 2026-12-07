@@ -13,7 +13,7 @@ namespace DeskContainer.Windows;
 /// and not screen pixels. The App layer is responsible for monitor/DPI conversion in a later
 /// stage.
 /// </summary>
-public sealed class DesktopShellSession : IDisposable
+public sealed partial class DesktopShellSession : IDisposable
 {
     private readonly int _threadId;
     private readonly long _desktopWindowHandle;

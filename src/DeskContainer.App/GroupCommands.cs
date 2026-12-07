@@ -8,8 +8,7 @@ internal sealed partial class ApplicationHost
     public DesktopItemVisual? FindVisual(string name) => _catalog.Find(name);
 
     private Task RefreshItems(bool reload = false) =>
-        _catalog.Refresh(_layout.Groups.SelectMany(group => VisibleMembers(group))
-            .Concat(_takeoverRead?.Items.Keys.AsEnumerable() ?? []), reload, _desktopIconSize);
+        _catalog.Refresh(_layout.Groups.SelectMany(group => VisibleMembers(group)), reload, _desktopIconSize);
 
     private async Task RestoreLayout()
     {
@@ -61,72 +60,15 @@ internal sealed partial class ApplicationHost
 
     public void AddDroppedFiles(Guid targetId, string[] paths) => RunOperation(async () =>
     {
-        var target = _layout.Groups.FirstOrDefault(group => group.Id == targetId);
-        if (target is null) return;
-
-        if (_takeoverActive && _takeoverRead is { } read)
-        {
-            var droppedDesktopItems = paths.Where(read.Items.ContainsKey).ToArray();
-            if (droppedDesktopItems.Length == 0) throw new InvalidOperationException("请拖入当前桌面上的图标。");
-            await AddMembers(targetId, droppedDesktopItems);
-            return;
-        }
-        if (target.MoveShortcutsOnDrop)
-        {
-            var snapshot = LayoutStore.Copy(_layout);
-            var result = await Task.Run(() => _mover.MoveIntoGroup(snapshot, targetId, paths));
-            ApplyCommittedLayout(result.Layout);
-            await RefreshItems();
-            SetStatus(result.Summary, notify: result.HasIssues || result.HasRenames);
-            return;
-        }
-
-        string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        string[] allowed = GroupStoragePaths.FilterOutSystemDesktopIcons(paths, userProfile, out int blockedSystemCount);
-        if (allowed.Length == 0)
-            throw new InvalidOperationException("系统图标不支持加入分组。");
-
-        var dropped = allowed.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var names = await _shell.Invoke(session => session.ReadSnapshot().Items
-            .Where(item => dropped.Contains(item.ParsingName)).Select(item => item.ParsingName).ToArray());
-        if (names.Length != dropped.Count)
-            throw new InvalidOperationException("请拖入当前桌面已有的文件、文件夹或快捷方式。");
-        if (names.Length > 0)
-        {
-            await AddMembers(targetId, names);
-            if (blockedSystemCount > 0)
-                SetStatus($"已加入 {names.Length} 项（已拦截 {blockedSystemCount} 个系统图标）。", notify: true);
-        }
+        if (_layout.Groups.Any(group => group.Id == targetId)) await AddMembers(targetId, paths);
     });
 
-    private void OpenGroupFolder(GroupWindow target) => RunOperation(async () =>
+    private void OpenLegacyFolder(string path) => RunOperation(async () =>
     {
-        string folder;
-        if (string.IsNullOrWhiteSpace(target.Group.FolderPath))
-        {
-            var next = LayoutStore.Copy(_layout);
-            var group = next.Groups.Single(item => item.Id == target.Group.Id);
-            folder = _mover.EnsureGroupFolder(group, next);
-            if (!ReadOnly) Commit(next);
-        }
-        else
-        {
-            folder = _mover.EnsureGroupFolder(target.Group, _layout);
-        }
-
+        if (!Directory.Exists(path)) throw new DirectoryNotFoundException("旧版分区目录已不存在。");
         await _shell.Invoke(() =>
         {
-            DesktopShellItem.Invoke(folder, Handle, properties: false);
-            return true;
-        });
-    }, allowReadOnly: true);
-
-    private void OpenStorageRoot() => RunOperation(async () =>
-    {
-        Directory.CreateDirectory(_mover.StorageRoot);
-        await _shell.Invoke(() =>
-        {
-            DesktopShellItem.Invoke(_mover.StorageRoot, Handle, properties: false);
+            DesktopShellItem.Invoke(path, Handle, properties: false);
             return true;
         });
     }, allowReadOnly: true);
@@ -146,25 +88,10 @@ internal sealed partial class ApplicationHost
     public (GroupWindow? Group, bool Desktop) FindItemDropTarget(
         GroupWindow source, string name, Win32.Point screenPoint)
     {
-        if (UseTakeoverLayout)
-        {
-            var hit = TakeoverDropTarget(screenPoint);
-            return hit.Group == source && source.Group.IsMovedItem(name) ? default : hit;
-        }
-        nint window = Win32.WindowFromPoint(screenPoint);
-        if (window == 0) return default;
-        nint root = Win32.GetAncestor(window, 2);
-        foreach (var group in _groups)
-        {
-            if (group.Handle != root) continue;
-            if (group == source) return default;
-            if (!source.Group.IsMovedItem(name) &&
-                GroupStoragePaths.IsSystemDesktopIcon(name, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)))
-                return default;
-            return (group, false);
-        }
-
-        return (null, root != 0 && root == _desktopRoot);
+        nint root = Win32.GetAncestor(Win32.WindowFromPoint(screenPoint), 2);
+        var group = _groups.FirstOrDefault(target => target.Handle == root);
+        if (group is not null && source.Group.IsMovedItem(name)) return default;
+        return (group, root != 0 && root == _desktopRoot);
     }
 
     public void DropItem(GroupWindow source, string name, Win32.Point screenPoint)
@@ -173,116 +100,18 @@ internal sealed partial class ApplicationHost
             !source.Group.Members.Contains(name, StringComparer.OrdinalIgnoreCase)) return;
 
         var (destination, desktop) = FindItemDropTarget(source, name, screenPoint);
-        if (_takeoverActive && !source.Group.IsMovedItem(name))
+        if (source.Group.IsMovedItem(name))
         {
-            if (desktop || destination is not null) RunOperation(() => MoveTakeoverIcon(name, destination, screenPoint));
+            if (desktop) RestoreGroupItems(source, [name]);
             return;
         }
-        if (destination is not null)
-        {
-            if (source.Group.IsMovedItem(name))
-                TransferMovedItem(source, destination, name);
-            else
-                RunOperation(() => AddMembers(destination.Group.Id, [name]));
-        }
-        else if (desktop)
-        {
-            DropItemOnDesktop(source, name, screenPoint);
-        }
-    }
-
-    private void DropItemOnDesktop(GroupWindow target, string name, Win32.Point screenPoint)
-    {
-        RunOperation(async () =>
-        {
-            string desktopPath = name;
-            string summary = "已将图标移出分组。";
-            bool notify = false;
-            if (target.Group.IsMovedItem(name))
-            {
-                var snapshot = LayoutStore.Copy(_layout);
-                var result = await Task.Run(() => _mover.RestoreItems(snapshot, target.Group.Id, [name]));
-                ApplyCommittedLayout(result.Layout);
-                await RefreshItems();
-                var restored = result.Items.FirstOrDefault(item => item.Outcome == MoveItemOutcome.Succeeded);
-                if (restored?.ActualPath is not { } restoredPath)
-                {
-                    SetStatus(result.Summary, notify: true);
-                    return;
-                }
-                desktopPath = restoredPath;
-                summary = result.Summary;
-                notify = result.HasIssues || result.HasRenames;
-                if (_takeoverActive)
-                {
-                    await RefreshTakeover();
-                    if (_takeoverRead?.Items.ContainsKey(desktopPath) == true) await MoveTakeoverIcon(desktopPath, null, screenPoint);
-                    SetStatus(summary, notify: notify);
-                    return;
-                }
-            }
-            else
-            {
-                var next = LayoutStore.Copy(_layout);
-                next.Groups.Single(group => group.Id == target.Group.Id).Members
-                    .RemoveAll(member => string.Equals(member, name, StringComparison.OrdinalIgnoreCase));
-                Commit(next);
-                await RefreshItems();
-            }
-
-            try
-            {
-                string? warning = await PositionDroppedDesktopItem(desktopPath, screenPoint);
-                if (warning is not null) { summary += " " + warning; notify = true; }
-            }
-            catch (Exception exception)
-            {
-                AppLog.Write("WARN", "拖出项目已移回桌面，但图标定位失败。", exception);
-                summary += " 文件已回到桌面，图标位置由 Explorer 安排。";
-                notify = true;
-                _resetShell |= exception is DesktopShellException;
-            }
-            SetStatus(summary, notify);
-        });
-    }
-
-    private async Task<string?> PositionDroppedDesktopItem(string path, Win32.Point screenPoint)
-    {
-        // Shell notifications can arrive after the file and layout have been committed.
-        for (int attempt = 0; attempt < 20; attempt++)
-        {
-            var result = await _shell.Invoke<DesktopMoveResult?>(session =>
-            {
-                if (!session.ReadSnapshot().Items.Any(item =>
-                    string.Equals(item.ParsingName, path, StringComparison.OrdinalIgnoreCase))) return null;
-                var point = DesktopCoordinates.ScreenToView(session.ViewWindowHandle, screenPoint);
-                return session.MoveItems([new DesktopMoveRequest(path, point.X, point.Y)]);
-            });
-            if (result is not null)
-            {
-                if (result.AutoArrangeEnabled) return "桌面已开启自动排列，图标位置由 Explorer 安排。";
-                var item = result.Items.Single();
-                return item.ReachedRequestedPosition || item.Status == DesktopMoveItemStatus.MovedToDifferentPosition
-                    ? null : "文件已回到桌面，图标未能定位到松开位置。";
-            }
-            await Task.Delay(50);
-        }
-        return "文件已回到桌面，Explorer 尚未显示该图标。";
+        if (desktop || destination is not null) RunOperation(() => MoveTakeoverIcon(name, destination, screenPoint));
     }
 
     private void UndoLastMoveIn(Guid? groupId = null) => RunOperation(async () =>
     {
         var snapshot = LayoutStore.Copy(_layout);
         var result = await Task.Run(() => _mover.UndoLastMoveIn(snapshot, groupId));
-        ApplyCommittedLayout(result.Layout);
-        await RefreshItems();
-        SetStatus(result.Summary, notify: result.HasIssues || result.HasRenames);
-    });
-
-    private void TransferMovedItem(GroupWindow source, GroupWindow destination, string currentPath) => RunOperation(async () =>
-    {
-        var snapshot = LayoutStore.Copy(_layout);
-        var result = await Task.Run(() => _mover.TransferMovedItems(snapshot, source.Group.Id, destination.Group.Id, [currentPath]));
         ApplyCommittedLayout(result.Layout);
         await RefreshItems();
         SetStatus(result.Summary, notify: result.HasIssues || result.HasRenames);
@@ -348,7 +177,7 @@ internal sealed partial class ApplicationHost
 
     private void OpenItem(string name, bool properties) => RunOperation(async () =>
     {
-        if ((_takeoverRequested || UseTakeoverLayout) && !TakeoverCanInteract) return;
+        if ((_takeoverRequested || _takeoverRead is not null) && !TakeoverCanInteract) return;
         await _shell.Invoke(() =>
         {
             DesktopShellItem.Invoke(name, Handle, properties);
@@ -358,9 +187,8 @@ internal sealed partial class ApplicationHost
 
     private void RemoveGroup(GroupWindow target) => RunOperation(async () =>
     {
-        bool hasZoneEntries = !string.IsNullOrWhiteSpace(target.Group.FolderPath) &&
-                              Directory.Exists(target.Group.FolderPath) &&
-                              Directory.EnumerateFileSystemEntries(target.Group.FolderPath)
+        bool hasZoneEntries = _mover.ResolveExistingZoneFolder(target.Group) is { } folder &&
+                              Directory.EnumerateFileSystemEntries(folder)
                                   .Any(entry => !GroupStoragePaths.IsStagingArtifact(entry));
 
         if (target.Group.MovedItems.Count > 0 || hasZoneEntries)

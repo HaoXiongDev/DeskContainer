@@ -46,6 +46,7 @@ internal static class Program
     private static int Run(string[] args)
     {
         if (VisibilityRecoveryProbe.TryRun(args, out int fixtureExitCode)) return fixtureExitCode;
+        if (args is [IconClippingProbe.Switch]) return IconClippingProbe.Run();
         ProbeOptions options = ProbeOptions.Parse(args);
         if (options.ShowHelp)
         {
@@ -558,6 +559,7 @@ internal static class Program
             Console.WriteLine("  DeskContainer.Probe --view-state           Read-only: inspect the current Explorer icon view.");
             Console.WriteLine("  DeskContainer.Probe --verify-visibility-recovery");
             Console.WriteLine("                                             Verify recovery using a disposable probe window.");
+            Console.WriteLine("  DeskContainer.Probe --verify-icon-clipping Verify clipping and keyboard selection on a disposable list view.");
             Console.WriteLine("  DeskContainer.Probe --write --item <name> --x <n> --y <n>");
             Console.WriteLine("                                             Move one test shortcut, print readback, then restore it.");
             Console.WriteLine("  DeskContainer.Probe --verify-block --item <name> --x <n> --y <n>");

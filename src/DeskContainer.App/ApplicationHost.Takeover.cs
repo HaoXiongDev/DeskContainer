@@ -8,7 +8,6 @@ internal sealed partial class ApplicationHost
     private sealed record TakeoverRead(DesktopIconViewState View, Dictionary<string, TakeoverDesktopItem> Items,
         HashSet<string> Stored, bool Complete);
 
-    private readonly List<DesktopIconLayer> _desktopLayers = [];
     private TakeoverRead? _takeoverRead;
     private DesktopTakeoverWatch? _takeoverWatch;
     private bool _takeoverRequested, _takeoverActive;
@@ -18,7 +17,6 @@ internal sealed partial class ApplicationHost
     private HashSet<string>? _dismissedMissing;
     private string DismissedMissingPath => Path.Combine(_store.DataDirectory, "desktop-missing.txt");
 
-    public bool UseTakeoverLayout => _takeoverRead is not null;
     private bool TakeoverCanInteract => _takeoverActive && _takeoverWatch is { HasExited: false } &&
         _takeoverRead is { } read && Win32.IsWindow(read.View.IconWindow) != 0;
 
@@ -73,30 +71,13 @@ internal sealed partial class ApplicationHost
         left.ViewWindow == right.ViewWindow && left.IconWindow == right.IconWindow && left.SessionId == right.SessionId &&
         left.ExplorerProcessId == right.ExplorerProcessId && left.ExplorerStartTimeUtc == right.ExplorerStartTimeUtc;
 
-    private void ToggleTakeover()
+    private void ReconnectDesktop() => RunOperation(async () =>
     {
-        RunOperation(async () =>
-        {
-            if (_takeoverRequested || _takeoverRead is not null)
-            {
-                await StopTakeover();
-                SetStatus("已交还原生桌面图标。");
-                return;
-            }
-            _takeoverRequested = true;
-            try
-            {
-                await RefreshTakeover();
-                if (!_takeoverActive) throw new InvalidOperationException("Explorer 桌面尚未就绪，请稍后再试。");
-                SetStatus("已接管桌面图标。可从托盘交还 Explorer。");
-            }
-            catch
-            {
-                await StopTakeover();
-                throw;
-            }
-        }, allowReadOnly: _takeoverRequested || _takeoverRead is not null);
-    }
+        await _shell.Reset();
+        await ConnectShell();
+        await RefreshTakeover();
+        if (_takeoverActive) SetStatus("已连接桌面，分组图标已刷新。");
+    });
 
     private void PauseTakeover()
     {
@@ -105,7 +86,6 @@ internal sealed partial class ApplicationHost
         _takeoverGeneration++;
         _nextTakeoverRead = 0;
         _previousMissing.Clear();
-        foreach (var layer in _desktopLayers) layer.CancelDrag();
         foreach (var group in _groups) group.CancelManipulation();
     }
 
@@ -119,7 +99,7 @@ internal sealed partial class ApplicationHost
         if (!restored)
         {
             bool recovered = await _shell.Invoke(session => session.ReadIconViewState() is { } view &&
-                DesktopTakeoverWatch.RecoverPending(view.ViewWindow, view.SessionId));
+                DesktopTakeoverWatch.RecoverPending(view));
             if (!recovered) throw new InvalidOperationException("Explorer 尚未恢复，桌面图标恢复记录已保留。");
         }
     }
@@ -134,7 +114,6 @@ internal sealed partial class ApplicationHost
             if (_takeoverWatch is null)
             {
                 _takeoverRead = null;
-                ClearDesktopLayers();
                 foreach (var group in _groups) group.RefreshMembers();
             }
         }
@@ -172,14 +151,7 @@ internal sealed partial class ApplicationHost
 
         var previous = _takeoverRead;
         bool changedView = previous is null || !SameView(read.View, previous.View);
-        if (_takeoverActive && !changedView && read.View.IconWindowVisible)
-        {
-            await StopTakeover();
-            SetStatus("Explorer 的图标已重新显示，已退出桌面接管。");
-            return;
-        }
-        if (changedView || _takeoverWatch is { HasExited: true } ||
-            !_takeoverActive && read.View.IconWindowVisible && _takeoverWatch is not null)
+        if (changedView || _takeoverWatch is { HasExited: true })
         {
             _takeoverActive = false;
             await ReleaseTakeoverWatch();
@@ -187,7 +159,6 @@ internal sealed partial class ApplicationHost
         }
         var next = LayoutStore.Copy(_layout);
         bool changed = ApplyTakeoverRenames(next, read);
-        changed |= DesktopTakeoverLayout.Reconcile(next, read.Items, item => InitialPlacement(next, item));
         bool refreshScene = !_takeoverActive || changed || changedView || previous is null || !SameItems(previous, read);
         if (changed) _store.Save(next);
         _renames.Clear();
@@ -198,18 +169,13 @@ internal sealed partial class ApplicationHost
             foreach (var group in _groups) group.RefreshMembers();
             await RefreshItems();
             if (generation != _takeoverGeneration || _closing) return;
-            if (!RenderDesktopLayers(refresh: true)) throw new InvalidOperationException("无法呈现自绘桌面图标。");
         }
 
         _desktopRoot = Win32.GetAncestor(read.View.ViewWindow, 2);
         PlaceGroupsAboveDesktop();
         if (refreshScene) foreach (var group in _groups) Win32.UpdateWindow(group.Handle);
-        if (_desktopLayers.Any(layer => layer.HasItems && Win32.IsWindowVisible(layer.Handle) == 0))
-            throw new InvalidOperationException("无法把自绘图标层放到桌面可见位置。");
-        if (_takeoverWatch is null) _takeoverWatch = await DesktopTakeoverWatch.Start(read.View);
+        if (_takeoverWatch is null) _takeoverWatch = await DesktopTakeoverWatch.Start(read.View, _store.DataDirectory);
         if (generation != _takeoverGeneration || _closing) return;
-        if (Win32.IsWindowVisible(read.View.IconWindow) != 0)
-            throw new InvalidOperationException("Explorer 仍在显示原生图标，桌面接管未完成。");
         _takeoverActive = true;
         _nextTakeoverRead = Environment.TickCount64 + 3000;
         await ReviewMissing(read, force: false);
@@ -249,131 +215,26 @@ internal sealed partial class ApplicationHost
         return changed;
     }
 
-    private bool RenderDesktopLayers(bool refresh = false)
+    private DesktopIconPlacement InitialPlacement(TakeoverDesktopItem item)
     {
-        if (_takeoverRead is not { } read) return true;
-        foreach (var monitor in _monitors.Where(monitor => monitor.WorkArea.Width > 0 && monitor.WorkArea.Height > 0))
-            if (!_desktopLayers.Any(layer => layer.Monitor.Id == monitor.Id)) _desktopLayers.Add(new(this, monitor));
-        var cells = _desktopLayers.ToDictionary(layer => layer.Monitor.Id, _ => new List<DesktopIconCell>(), StringComparer.OrdinalIgnoreCase);
-        var grouped = _layout.Groups.SelectMany(group => VisibleMembers(group)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var item in read.Items.Values)
-        {
-            if (grouped.Contains(item.Name)) continue;
-            var stored = DesktopTakeoverLayout.Find(_layout, item.Name);
-            var placement = stored is not null && DesktopTakeoverLayout.SameIdentity(stored, item) ? stored : InitialPlacement(_layout, item);
-            var monitor = MonitorById(placement.MonitorId);
-            if (!cells.TryGetValue(monitor.Id, out var target)) continue;
-            var metrics = GetItemGridMetrics(monitor.Dpi);
-            var preferred = PlacementCell(placement, monitor, metrics);
-            target.Add(new(item.Name, FindFreeCell(preferred, monitor.WorkArea, target.Select(cell => cell.Bounds).ToArray())));
-        }
-
-        bool rendered = true;
-        foreach (var layer in _desktopLayers) rendered &= layer.Update(cells[layer.Monitor.Id], refresh);
-        return rendered;
-    }
-
-    private void ClearDesktopLayers()
-    {
-        foreach (var layer in _desktopLayers) layer.Dispose();
-        _desktopLayers.Clear();
-    }
-
-    private DesktopMonitor MonitorById(string id) => _monitors.FirstOrDefault(m => m.Id == id) ??
-        _monitors.FirstOrDefault(m => m.Primary) ?? _monitors[0];
-
-    private DesktopMonitor MonitorAt(Win32.Point point) => _monitors.FirstOrDefault(m =>
-        point.X >= m.WorkArea.Left && point.X < m.WorkArea.Right && point.Y >= m.WorkArea.Top && point.Y < m.WorkArea.Bottom) ?? MonitorById("");
-
-    private DesktopIconPlacement InitialPlacement(DesktopLayout layout, TakeoverDesktopItem item)
-    {
-        var monitor = item.Position is { } position ? MonitorAt(position) : MonitorById("");
-        var metrics = GetItemGridMetrics(monitor.Dpi);
-        int x = item.Position is { } origin ? origin.X - monitor.WorkArea.Left - (metrics.CellWidth - metrics.IconSize) / 2 : 0;
-        int y = item.Position is { } screen ? screen.Y - monitor.WorkArea.Top : 0;
-        return PlaceLooseIcon(layout, item, monitor, metrics, x, y);
-    }
-
-    private static DesktopIconPlacement PlaceLooseIcon(DesktopLayout layout, TakeoverDesktopItem item, DesktopMonitor monitor,
-        GroupItemGrid.Metrics metrics, int x, int y)
-    {
-        x = Math.Clamp(x, 0, Math.Max(0, monitor.WorkArea.Width - metrics.CellWidth));
-        y = Math.Clamp(y, 0, Math.Max(0, monitor.WorkArea.Height - metrics.CellHeight));
-        var grouped = layout.Groups.SelectMany(group => group.Members).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var occupied = layout.DesktopIcons.Where(icon => icon.MonitorId == monitor.Id && !grouped.Contains(icon.ParsingName) &&
-            !StringComparer.OrdinalIgnoreCase.Equals(icon.ParsingName, item.Name)).Select(icon => PlacementCell(icon, monitor, metrics)).ToArray();
-        var cell = FindFreeCell(new(x, y, metrics.CellWidth, metrics.CellHeight), monitor.WorkArea, occupied);
-        return new(item.Name, monitor.Id, cell.Left * 96d / monitor.Dpi, cell.Top * 96d / monitor.Dpi, item.Identity);
-    }
-
-    private static int DeviceOffset(double value, uint dpi, int maximum) =>
-        Math.Clamp((int)Math.Round(value * dpi / 96d), 0, Math.Max(0, maximum));
-
-    private static Win32.Rect PlacementCell(DesktopIconPlacement placement, DesktopMonitor monitor, GroupItemGrid.Metrics metrics) =>
-        new(DeviceOffset(placement.X, monitor.Dpi, monitor.WorkArea.Width - metrics.CellWidth),
-            DeviceOffset(placement.Y, monitor.Dpi, monitor.WorkArea.Height - metrics.CellHeight), metrics.CellWidth, metrics.CellHeight);
-
-    internal static Win32.Rect FindFreeCell(Win32.Rect preferred, Win32.Rect area, IReadOnlyList<Win32.Rect> occupied)
-    {
-        if (!Overlaps(preferred)) return preferred;
-        var nearest = preferred;
-        long distance = long.MaxValue;
-        for (int x = 0; x + preferred.Width <= area.Width; x += preferred.Width)
-            for (int y = 0; y + preferred.Height <= area.Height; y += preferred.Height)
-            {
-                var candidate = new Win32.Rect(x, y, preferred.Width, preferred.Height);
-                long dx = x - preferred.Left, dy = y - preferred.Top;
-                long currentDistance = dx * dx + dy * dy;
-                if (currentDistance >= distance || Overlaps(candidate)) continue;
-                nearest = candidate;
-                distance = currentDistance;
-            }
-        return nearest;
-
-        bool Overlaps(Win32.Rect cell) => occupied.Any(rect => cell.Left < rect.Right && cell.Right > rect.Left &&
-            cell.Top < rect.Bottom && cell.Bottom > rect.Top);
-    }
-
-    private void StoreLooseIcon(DesktopLayout next, TakeoverDesktopItem item, Win32.Point point)
-    {
-        var monitor = MonitorAt(point);
-        var metrics = GetItemGridMetrics(monitor.Dpi);
-        int x = point.X - monitor.WorkArea.Left - metrics.CellWidth / 2;
-        int y = point.Y - monitor.WorkArea.Top - metrics.IconSize / 2;
-        DesktopTakeoverLayout.Put(next, PlaceLooseIcon(next, item, monitor, metrics, x, y));
-    }
-
-    private (GroupWindow? Group, bool Desktop) TakeoverDropTarget(Win32.Point point)
-    {
-        nint root = Win32.GetAncestor(Win32.WindowFromPoint(point), 2);
-        var group = _groups.FirstOrDefault(group => group.Handle == root);
-        return (group, root != 0 && (root == _desktopRoot || _desktopLayers.Any(layer => layer.Handle == root)));
-    }
-
-    public void DropLooseIcon(string name, Win32.Point point)
-    {
-        if (!CanEdit || _takeoverRead?.Items.ContainsKey(name) != true) return;
-        var (target, desktop) = TakeoverDropTarget(point);
-        if (target is null && !desktop) return;
-        RunOperation(() => MoveTakeoverIcon(name, target, point));
+        var point = item.Position ?? default;
+        var monitor = _monitors.FirstOrDefault(m => point.X >= m.WorkArea.Left && point.X < m.WorkArea.Right &&
+            point.Y >= m.WorkArea.Top && point.Y < m.WorkArea.Bottom) ?? _monitors.FirstOrDefault(m => m.Primary) ?? _monitors[0];
+        return new(item.Name, monitor.Id, (point.X - monitor.WorkArea.Left) * 96d / monitor.Dpi,
+            (point.Y - monitor.WorkArea.Top) * 96d / monitor.Dpi, item.Identity);
     }
 
     private Task MoveTakeoverIcon(string name, GroupWindow? target, Win32.Point point)
     {
-        if (!TakeoverCanInteract || _takeoverRead is not { } read || !read.Items.TryGetValue(name, out var item))
-            return Task.CompletedTask;
         string? before = target?.MemberAt(point);
         var next = LayoutStore.Copy(_layout);
         var group = next.Groups.FirstOrDefault(group => group.Id == target?.Group.Id);
         if (group is not null && string.Equals(before, name, StringComparison.OrdinalIgnoreCase)) return Task.CompletedTask;
         foreach (var source in next.Groups) source.Members.RemoveAll(member => StringComparer.OrdinalIgnoreCase.Equals(member, name));
-        if (group is null) StoreLooseIcon(next, item, point);
-        else
+        if (group is not null)
         {
             int index = before is null ? -1 : group.Members.FindIndex(member => StringComparer.OrdinalIgnoreCase.Equals(member, before));
             group.Members.Insert(index < 0 ? group.Members.Count : index, name);
-            if (DesktopTakeoverLayout.Find(next, name) is not { } stored || !DesktopTakeoverLayout.SameIdentity(stored, item))
-                DesktopTakeoverLayout.Put(next, InitialPlacement(next, item));
         }
         Commit(next);
         return Task.CompletedTask;
@@ -386,9 +247,6 @@ internal sealed partial class ApplicationHost
             foreach (string name in group.Members)
                 if (!MemberExists(group, name, read))
                     result[name] = group.IsMovedItem(name) ? $"{group.Title} · 分区：{group.FolderPath}" : group.Title;
-        foreach (var icon in _layout.DesktopIcons)
-            if (!read.Items.TryGetValue(icon.ParsingName, out var item) || !DesktopTakeoverLayout.SameIdentity(icon, item))
-                result.TryAdd(icon.ParsingName, "桌面");
         return result;
     }
 

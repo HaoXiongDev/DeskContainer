@@ -42,7 +42,7 @@ public sealed class GroupAppearanceSettings
     public bool IsLight() => Theme == GroupTheme.Light || (Theme == GroupTheme.System && IsSystemLight());
 }
 
-public sealed record GroupPreferences(string Title, bool MoveShortcutsOnDrop);
+public sealed record GroupPreferences(string Title);
 
 internal sealed class SettingsLayout
 {
@@ -54,7 +54,6 @@ internal sealed class SettingsGroupEntry
 {
     public Guid Id { get; init; }
     public string Title { get; init; } = "";
-    public bool MoveShortcutsOnDrop { get; init; }
 }
 
 public sealed class GroupSnapSettings
@@ -71,7 +70,6 @@ public sealed class NewGroupSettings
     public int WidthDip { get; init; } = 420;
     public int HeightDip { get; init; } = 340;
     public GroupCornerStyle CornerStyle { get; init; } = GroupCornerStyle.Square;
-    public bool MoveShortcutsOnDrop { get; init; } = true;
 }
 
 [JsonSourceGenerationOptions(WriteIndented = true, PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
@@ -123,7 +121,6 @@ public static class AppSettingsStore
             {
                 Id = group.Id,
                 Title = group.Title,
-                MoveShortcutsOnDrop = group.MoveShortcutsOnDrop,
             }).ToArray();
         }
         catch (FileNotFoundException) { return []; }

@@ -18,11 +18,11 @@ public sealed class AppSettingsTests
         Assert.Null(notice);
         Assert.True(settings.GroupSnap.Enabled);
         Assert.Equal(6, settings.GroupSnap.GapDip);
-        Assert.True(settings.NewGroup.MoveShortcutsOnDrop);
         string path = Path.Combine(workspace.Root, AppSettingsStore.FileName);
         using var document = JsonDocument.Parse(File.ReadAllText(path));
         Assert.Equal(16, document.RootElement.GetProperty("groupSnap").GetProperty("releaseDistanceDip").GetInt32());
         Assert.Equal("Square", document.RootElement.GetProperty("newGroup").GetProperty("cornerStyle").GetString());
+        Assert.False(document.RootElement.GetProperty("newGroup").TryGetProperty("moveShortcutsOnDrop", out _));
     }
 
     [Fact]
@@ -47,7 +47,6 @@ public sealed class AppSettingsTests
         Assert.Equal(340, settings.NewGroup.HeightDip);
         Assert.Equal(GroupCornerStyle.Rounded, settings.NewGroup.CornerStyle);
         Assert.Equal(GroupCornerStyle.Rounded, settings.ResolveAppearance().CornerStyle);
-        Assert.False(settings.NewGroup.MoveShortcutsOnDrop);
         Assert.Equal(json, File.ReadAllText(path));
 
         var snap = new GroupSnap([new(100, 100, 200, 180)], [new("main", new(0, 0, 1000, 800), 96, true)],
@@ -65,7 +64,7 @@ public sealed class AppSettingsTests
         AppSettingsStore.Save(path, new AppSettings
         {
             Appearance = new() { Theme = GroupTheme.Dark, CornerStyle = GroupCornerStyle.Rounded, BackgroundTransparency = 75 },
-            Groups = { [id] = new("项目资料", false) },
+            Groups = { [id] = new("项目资料") },
         });
         var settings = AppSettingsStore.LoadOrCreate(workspace.Root, out var notice);
         Assert.Null(notice);
@@ -73,7 +72,7 @@ public sealed class AppSettingsTests
         Assert.Equal(75, settings.ResolveAppearance().BackgroundTransparency);
         Assert.Equal(75,
             GroupAppearanceSettings.ClampBackgroundTransparency(settings.ResolveAppearance().BackgroundTransparency));
-        Assert.Equal(new GroupPreferences("项目资料", false), settings.Groups[id]);
+        Assert.Equal(new GroupPreferences("项目资料"), settings.Groups[id]);
     }
 
     [Fact]

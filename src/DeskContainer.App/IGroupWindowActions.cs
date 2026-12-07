@@ -6,7 +6,6 @@ namespace DeskContainer.App;
 internal interface IGroupWindowActions
 {
     bool CanEdit { get; }
-    bool UseTakeoverLayout { get; }
     IReadOnlyList<string> VisibleMembers(DesktopGroup group);
     bool CanDragItem(GroupWindow group, string name);
     (GroupWindow? Group, bool Desktop) FindItemDropTarget(GroupWindow source, string name, Win32.Point screenPoint);

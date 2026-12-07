@@ -65,7 +65,7 @@ internal sealed class GroupWindow : IDisposable
         try
         {
             UpdateWindowRegion();
-            _dropTarget = new FileDropTarget(Handle, () => _actions.CanEdit, () => !_actions.UseTakeoverLayout && Group.MoveShortcutsOnDrop,
+            _dropTarget = new FileDropTarget(Handle, () => _actions.CanEdit,
                 files => _actions.AddDroppedFiles(Group.Id, files), HighlightDrop);
         }
         catch { _window.Dispose(); throw; }
@@ -434,15 +434,9 @@ internal sealed class GroupWindow : IDisposable
 
         void DrawContent(nint dc, bool textMask)
         {
-            string text = dropHighlight
-                ? (!_actions.UseTakeoverLayout && (_itemDropHighlight || Group.MoveShortcutsOnDrop) ? "松开以移入" : "松开以加入")
-                : Group.Title;
-            bool showMoveBadge = !dropHighlight && !_actions.UseTakeoverLayout && Group.MoveShortcutsOnDrop;
-            int titleRightMargin = showMoveBadge ? 114 : 78;
+            string text = dropHighlight ? "松开以加入" : Group.Title;
             uint foreground = textMask ? 0xFFFFFFu : palette.Text;
-            DrawLabel(dc, text, new(Scale(12), 0, rect.Width - Scale(titleRightMargin), header), 14, 600, foreground);
-            if (showMoveBadge)
-                DrawLabel(dc, "移入", new(rect.Width - Scale(104), 0, rect.Width - Scale(62), header), 11, 600, textMask ? foreground : palette.AccentText);
+            DrawLabel(dc, text, new(Scale(12), 0, rect.Width - Scale(78), header), 14, 600, foreground);
             DrawLabel(dc, _visibleMembers.Count.ToString(), new(rect.Width - Scale(62), 0, rect.Width - Scale(34), header), 11, 400,
                 textMask ? foreground : palette.SecondaryText);
             DrawLabel(dc, "···", new(rect.Width - Scale(35), 0, rect.Width - Scale(9), header), 18, 600, foreground);

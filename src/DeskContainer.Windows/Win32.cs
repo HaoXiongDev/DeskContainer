@@ -163,9 +163,25 @@ public static unsafe partial class Win32
     [LibraryImport("dwmapi.dll")] public static partial int DwmSetWindowAttribute(nint hwnd, uint attribute, in uint value, uint size);
     [LibraryImport("gdi32.dll")] public static partial int CombineRgn(nint target, nint one, nint two, int mode);
     [LibraryImport("user32.dll")] public static partial int SetWindowRgn(nint hwnd, nint region, int redraw);
+    [LibraryImport("user32.dll")] public static partial int GetWindowRgn(nint hwnd, nint region);
+    [LibraryImport("comctl32.dll")] private static partial int InitCommonControlsEx(in CommonControls controls);
     [LibraryImport("gdi32.dll")] private static partial int FillRgn(nint dc, nint region, nint brush);
     [LibraryImport("msimg32.dll")] private static partial int GradientFill(nint dc, GradientVertex* vertices,
         uint vertexCount, GradientRectangle* mesh, uint meshCount, uint mode);
+
+    public static bool InitializeListViewControls()
+    {
+        const uint listViewClasses = 1;
+        var controls = new CommonControls((uint)sizeof(CommonControls), listViewClasses);
+        return InitCommonControlsEx(in controls) != 0;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private readonly struct CommonControls(uint size, uint classes)
+    {
+        public readonly uint Size = size;
+        public readonly uint Classes = classes;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private readonly struct GradientVertex(int x, int y, uint color)

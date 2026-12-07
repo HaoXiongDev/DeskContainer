@@ -25,6 +25,7 @@ public sealed class DesktopGroup
     public double Height { get; set; } = 340;
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public GroupCornerStyle CornerStyle { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool MoveShortcutsOnDrop { get; set; }
     public string FolderPath { get; set; } = "";
     public List<string> Members { get; set; } = [];

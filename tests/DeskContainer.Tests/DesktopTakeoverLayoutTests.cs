@@ -1,3 +1,4 @@
+using System.Text.Json;
 using DeskContainer.App;
 using DeskContainer.Core;
 using Xunit;
@@ -7,6 +8,33 @@ namespace DeskContainer.Tests;
 public sealed class DesktopTakeoverLayoutTests
 {
     private static readonly DesktopIconIdentity Identity = new(7, 42);
+
+    [Fact]
+    public void RetiredModePreferenceDoesNotChangeTheExistingGroup()
+    {
+        using var workspace = new TestWorkspace();
+        string path = Path.Combine(workspace.DataDirectory, "layout.json");
+        File.WriteAllText(path, """
+            {
+              "schemaVersion": 2,
+              "groupOnlyDrawingEnabled": false,
+              "groups": [{
+                "id": "9057588c-9236-4f52-a767-ec6b8116812b",
+                "title": "Existing group",
+                "moveShortcutsOnDrop": true,
+                "members": ["shortcut.lnk"]
+              }]
+            }
+            """);
+        var layout = workspace.LayoutStore.Load();
+        Assert.False(workspace.LayoutStore.ReadOnly);
+        Assert.Equal(["shortcut.lnk"], layout.Groups.Single().Members);
+        workspace.LayoutStore.Save(layout);
+
+        using var saved = JsonDocument.Parse(File.ReadAllText(path));
+        Assert.False(saved.RootElement.TryGetProperty("groupOnlyDrawingEnabled", out _));
+        Assert.Equal(["shortcut.lnk"], workspace.LayoutStore.Load().Groups.Single().Members);
+    }
 
     [Fact]
     public void VersionTwoKeepsLegacyOrderStorageAndLooseCoordinates()
@@ -29,7 +57,7 @@ public sealed class DesktopTakeoverLayoutTests
     }
 
     [Fact]
-    public void MissingAndReplacedItemsKeepTheOldReferenceUntilUserDecides()
+    public void AReplacementAtTheSamePathDoesNotMatchTheStoredIdentity()
     {
         var layout = TestWorkspace.CreateLayoutWithGroup(out var group, moveShortcutsOnDrop: false);
         group.Members = ["before", "recorded", "after"];
@@ -37,27 +65,9 @@ public sealed class DesktopTakeoverLayoutTests
         DesktopTakeoverLayout.Put(layout, recorded);
         var replacement = new TakeoverDesktopItem("recorded", null, new(7, 43));
 
-        Assert.False(DesktopTakeoverLayout.Reconcile(layout, new Dictionary<string, TakeoverDesktopItem>(),
-            _ => throw new InvalidOperationException()));
-        Assert.False(DesktopTakeoverLayout.Reconcile(layout, new Dictionary<string, TakeoverDesktopItem> { ["recorded"] = replacement },
-            _ => throw new InvalidOperationException()));
         Assert.False(DesktopTakeoverLayout.SameIdentity(recorded, replacement));
         Assert.Equal(["before", "recorded", "after"], group.Members);
         Assert.Equal(recorded, layout.DesktopIcons.Single());
     }
 
-    [Fact]
-    public void AConfirmedRenameRetainsTheOriginalSlotAndPosition()
-    {
-        var layout = TestWorkspace.CreateLayoutWithGroup(out var group, moveShortcutsOnDrop: false);
-        group.Members = ["before", "old", "after"];
-        var original = new DesktopIconPlacement("old", "DISPLAY1", 12, 34, Identity);
-        DesktopTakeoverLayout.Put(layout, original);
-        var renamed = new TakeoverDesktopItem("new", null, Identity);
-
-        Assert.True(DesktopTakeoverLayout.Reconcile(layout, new Dictionary<string, TakeoverDesktopItem> { ["new"] = renamed },
-            _ => throw new InvalidOperationException()));
-        Assert.Equal(["before", "new", "after"], group.Members);
-        Assert.Equal(original with { ParsingName = "new" }, layout.DesktopIcons.Single());
-    }
 }

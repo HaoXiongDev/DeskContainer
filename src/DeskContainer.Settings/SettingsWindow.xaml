@@ -163,14 +163,6 @@
                                            SpinButtonPlacementMode="Inline" AcceptsExpression="False" />
                             </StackPanel>
                         </Border>
-                        <Border Padding="22" CornerRadius="12" BorderThickness="1"
-                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
-                            <StackPanel Spacing="16">
-                                <TextBlock Text="文件拖入" Style="{StaticResource SubtitleTextBlockStyle}" />
-                                <ToggleSwitch x:Name="MoveOnDrop" Header="拖入时将文件移动到分区目录" />
-                            </StackPanel>
-                        </Border>
                     </StackPanel>
                 </StackPanel>
             </ScrollViewer>
