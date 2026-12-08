@@ -24,8 +24,6 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
     private bool _light;
     private DateTime _settingsWriteTime;
     private readonly LayoutStore _store;
-    private readonly MoveJournalStore _journalStore;
-    private readonly GroupShortcutMover _mover;
     private readonly OleApartment _ole = new();
     private DesktopChangeSubscription _changes;
     private MouseClickSubscription? _mouseClicks;
@@ -43,7 +41,6 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
     public bool ReadOnly => _store.ReadOnly;
     public bool CanEdit => !Busy && !ReadOnly && !_closing &&
         ((!_takeoverRequested && _takeoverRead is null) || TakeoverCanInteract);
-    public bool CanMoveShortcuts => CanEdit && !_mover.JournalReadOnly;
 
     public ApplicationHost(LayoutStore? store = null, AppSettings? settings = null)
     {
@@ -52,8 +49,6 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         _light = _appearance.IsLight();
         _settingsWriteTime = File.GetLastWriteTimeUtc(Path.Combine(AppContext.BaseDirectory, AppSettingsStore.FileName));
         _store = store ?? new LayoutStore();
-        _journalStore = new MoveJournalStore(_store.DataDirectory);
-        _mover = new GroupShortcutMover(_store, _journalStore);
         _catalog = new GroupItemCatalog(_shell);
         _window = new NativeWindow("DeskContainer", 0, 0x80, new(0, 0, 0, 0), 0, Procedure);
         _context = new WindowSynchronizationContext(Handle);
@@ -65,8 +60,6 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
     public void Run(string? settingsNotice = null)
     {
         _layout = _store.Load();
-        var recovery = _mover.RecoverOnStartup(_layout);
-        _layout = recovery.Layout;
         if (!ReadOnly) ApplyGroupPreferences(_settings);
         _monitors = DesktopCoordinates.GetMonitors();
         RebuildGroups();
@@ -83,9 +76,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                 if (_takeoverRequested) await RefreshTakeover();
             }
             finally { await RefreshItems(); }
-            if (recovery.SummaryMessage is not null)
-                SetStatus(recovery.SummaryMessage, notify: recovery.NeedsAttention);
-            else if (_store.Notice is not null || settingsNotice is null)
+            if (_store.Notice is not null || settingsNotice is null)
                 SetStatus(_store.Notice ?? (_takeoverActive ? "已恢复组内单独绘制。" :
                     _groups.Count == 0 ? "右键托盘图标创建分组。" : "分组已加载。"));
         }, allowReadOnly: true);
@@ -128,10 +119,9 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                 return 0;
             case 0x8004:
                 if (DesktopChangeSubscription.ReadRename(wp, lp) is { } rename &&
-                    !IsInternalGroupStoragePath(rename.OldName) &&
-                    !IsInternalGroupStoragePath(rename.NewName) &&
                     (DesktopTakeoverLayout.Find(_layout, rename.OldName) is not null ||
-                     _layout.Groups.Any(group => group.Members.Contains(rename.OldName, StringComparer.OrdinalIgnoreCase)) ||
+                     _layout.Groups.Any(group => DesktopTakeoverLayout.ReferenceMembers(group)
+                         .Contains(rename.OldName, StringComparer.OrdinalIgnoreCase)) ||
                      _renames.Any(pending => string.Equals(pending.NewName, rename.OldName, StringComparison.OrdinalIgnoreCase))))
                     _renames.Add(rename);
                 return 0;
@@ -336,6 +326,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         var next = LayoutStore.Copy(_layout);
         foreach (var rename in _renames)
         {
+            if (next.Groups.Any(group => group.IsMovedItem(rename.NewName))) continue;
             if (DesktopTakeoverLayout.Find(next, rename.OldName) is { } placement &&
                 DesktopTakeoverLayout.Find(next, rename.NewName) is null)
             {
@@ -344,7 +335,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
             }
             foreach (var group in next.Groups)
                 for (int index = 0; index < group.Members.Count; index++)
-                    if (string.Equals(group.Members[index], rename.OldName, StringComparison.OrdinalIgnoreCase))
+                    if (!group.IsMovedItem(rename.OldName) && string.Equals(group.Members[index], rename.OldName, StringComparison.OrdinalIgnoreCase))
                         group.Members[index] = rename.NewName;
         }
         var identities = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -390,7 +381,8 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
     {
         var monitor = MonitorFor(group);
         double scale = monitor.Dpi / 96d;
-        var minimum = GetItemGridMetrics(monitor.Dpi).MinimumSize(group.Members.Count, value => (int)Math.Round(value * scale));
+        var minimum = GetItemGridMetrics(monitor.Dpi).MinimumSize(DesktopTakeoverLayout.ReferenceMembers(group).Count(),
+            value => (int)Math.Round(value * scale));
         int width = Math.Min(monitor.WorkArea.Width, Math.Max(minimum.X, (int)Math.Round(group.Width * scale)));
         int height = Math.Min(monitor.WorkArea.Height, Math.Max(minimum.Y, (int)Math.Round(group.Height * scale)));
         int x = monitor.WorkArea.Left + (int)Math.Round(group.X * scale);
@@ -476,7 +468,6 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                 actions.Add(id, action);
             }
             bool editable = CanEdit;
-            bool canMove = editable && !_mover.JournalReadOnly;
             if (item is not null)
             {
                 Item("打开", () => OpenItem(item), !Busy);
@@ -486,10 +477,6 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                 {
                     foreach (var other in _groups)
                         Item($"加入“{other.Group.Title}”", () => RunOperation(() => AddMembers(other.Group.Id, [item])), editable);
-                }
-                else if (target.Group.IsMovedItem(item))
-                {
-                    Item("移回桌面", () => RestoreGroupItems(target, [item]), canMove);
                 }
                 else
                 {
@@ -502,17 +489,10 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
             {
                 Win32.AppendMenu(menu, 1, 0, Busy ? "正在处理桌面操作…" : _status);
                 Win32.AppendMenu(menu, 0x800, 0, null);
-                if (_mover.AttentionEntries.Count > 0)
-                {
-                    Item($"查看待处理恢复项（{_mover.AttentionEntries.Count}）", ShowAttentionItems, !Busy);
-                    Item("重新核对恢复记录", RetryRecovery, !Busy);
-                    Win32.AppendMenu(menu, 0x800, 0, null);
-                }
                 Item("创建分组", CreateGroup, editable);
                 if (!_takeoverActive) Item("重新连接桌面", ReconnectDesktop, !Busy && !ReadOnly);
                 if (_takeoverActive && _takeoverRead is not null)
                     Item("检查未找到的布局图标…", () => RunOperation(async () => await ReviewMissing(await ReadTakeover(), force: true)), editable);
-                if (Directory.Exists(_mover.StorageRoot)) Item("打开旧版存储目录", () => OpenLegacyFolder(_mover.StorageRoot), !Busy);
                 Item("设置…", OpenSettings);
                 Item("恢复布局", () => RunOperation(RestoreLayout, allowReadOnly: true), !Busy && _groups.Count > 0);
             }
@@ -520,26 +500,18 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
             {
                 Item($"加入选中的 {selected.Length} 项", () => RunOperation(() => AddMembers(target.Group.Id, selected)),
                     editable && selected.Length > 0);
-                var selectedMembers = target.Group.Members.Where(name =>
+                var selectedMembers = VisibleMembers(target.Group).Where(name =>
                     selected.Contains(name, StringComparer.OrdinalIgnoreCase) ||
                     string.Equals(name, target.SelectedItem, StringComparison.OrdinalIgnoreCase)).ToArray();
-                bool onlyMovedSelected = selectedMembers.Length > 0 && selectedMembers.All(target.Group.IsMovedItem);
-                bool hasMovedSelected = selectedMembers.Any(target.Group.IsMovedItem);
-                Item(onlyMovedSelected ? "将选中项移回桌面" : "从分组移出选中项",
-                    () => RemoveOrRestoreSelected(target, selectedMembers),
-                    (hasMovedSelected ? canMove : editable) && selectedMembers.Length > 0);
+                Item("从分组移出选中项", () => RemoveSelected(target, selectedMembers), editable && selectedMembers.Length > 0);
                 Win32.AppendMenu(menu, 0x800, 0, null);
-                var legacyFolder = _mover.ResolveExistingZoneFolder(target.Group);
-                if (legacyFolder is not null) Item("打开旧版分区目录", () => OpenLegacyFolder(legacyFolder), !Busy);
-                if (_mover.HasUndoableMoveIn(_layout, target.Group.Id))
-                    Item("撤销旧版移入", () => UndoLastMoveIn(target.Group.Id), canMove);
-                Item("紧凑包裹图标", () => RunOperation(() => CompactGroup(target)), editable && target.Group.Members.Count > 0);
-                Item("按名称排序", () => RunOperation(() => SortGroup(target)), editable && target.Group.Members.Count > 1);
+                int visibleCount = VisibleMembers(target.Group).Count;
+                Item("紧凑包裹图标", () => RunOperation(() => CompactGroup(target)), editable && visibleCount > 0);
+                Item("按名称排序", () => RunOperation(() => SortGroup(target)), editable && visibleCount > 1);
                 Win32.AppendMenu(menu, 0x800, 0, null);
                 Item("设置…", OpenSettings);
                 Win32.AppendMenu(menu, 0x800, 0, null);
-                Item("移除分组", () => RemoveGroup(target),
-                    (target.Group.MovedItems.Count > 0 || legacyFolder is not null) ? canMove : editable);
+                Item("移除分组", () => RemoveGroup(target), editable);
             }
             if (item is null)
             {
@@ -625,6 +597,8 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         var group = next.Groups.Single(group => group.Id == targetId);
         foreach (string member in allowed)
         {
+            foreach (var existing in next.Groups)
+                existing.MovedItems.RemoveAll(item => string.Equals(item.CurrentPath, member, StringComparison.OrdinalIgnoreCase));
             foreach (var other in next.Groups.Where(other => other.Id != group.Id)) other.Members.RemoveAll(existing => string.Equals(existing, member, StringComparison.OrdinalIgnoreCase));
             if (!group.Members.Contains(member, StringComparer.OrdinalIgnoreCase)) group.Members.Add(member);
             if (read.Items.TryGetValue(member, out var item) &&
@@ -665,9 +639,9 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                 continue;
             }
 
-            bool wasEmpty = window.Group.Members.Count == 0;
+            bool wasEmpty = !DesktopTakeoverLayout.ReferenceMembers(window.Group).Any();
             window.UpdateGroup(group);
-            if (wasEmpty && group.Members.Count > 0) EnsureGroupFitsItems(window);
+            if (wasEmpty && DesktopTakeoverLayout.ReferenceMembers(group).Any()) EnsureGroupFitsItems(window);
         }
 
         int existingCount = _groups.Count;
@@ -680,10 +654,6 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         }
         if (_groups.Count != existingCount) PlaceGroupsAboveDesktop();
     }
-
-    private bool IsInternalGroupStoragePath(string path) =>
-        GroupStoragePaths.IsUnderDirectory(path, _mover.StorageRoot) ||
-        GroupStoragePaths.IsUnderDirectory(path, GroupStoragePaths.GetGroupsRoot(_store.DataDirectory));
 
     private void SetStatus(string message, bool notify = false, Exception? exception = null)
     {

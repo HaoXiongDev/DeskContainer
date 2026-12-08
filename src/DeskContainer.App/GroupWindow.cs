@@ -18,7 +18,7 @@ internal sealed class GroupWindow : IDisposable
     private readonly LayeredGroupSurface _surface = new();
     private GroupAppearanceSettings _appearance;
     private int? _previewTransparency;
-    private bool _light, _presented;
+    private bool _light, _presented, _presentingBounds;
     private Win32.Rect _beforeDrag;
     private Win32.Point _pointerOrigin;
     private GroupSnap? _groupSnap;
@@ -38,7 +38,6 @@ internal sealed class GroupWindow : IDisposable
     private int _wheelDelta;
     private uint _dpi = 96;
     private uint _startDpi;
-    private (int Width, int Height, int Radius) _windowRegion;
     public DesktopGroup Group { get; private set; }
     public nint Handle => _window.Handle;
     public bool IsManipulating => _captured;
@@ -46,7 +45,7 @@ internal sealed class GroupWindow : IDisposable
     private int Scale(int value) => (int)Math.Round(value * _dpi / 96d);
     private Win32.Rect Client { get { Win32.GetClientRect(Handle, out var rectangle); return rectangle; } }
     public string? SelectedItem => _grid.Selected;
-    public Win32.Point MinimumSize => _grid.Layout.MinimumSize(Group.Members.Count, Scale);
+    public Win32.Point MinimumSize => _grid.Layout.MinimumSize(DesktopTakeoverLayout.ReferenceMembers(Group).Count(), Scale);
 
     public GroupWindow(IGroupWindowActions actions, nint owner, DesktopGroup group, Win32.Rect bounds,
         GroupAppearanceSettings appearance, bool light)
@@ -64,7 +63,6 @@ internal sealed class GroupWindow : IDisposable
         Win32.DwmSetWindowAttribute(Handle, 2, in disabledRendering, sizeof(uint));
         try
         {
-            UpdateWindowRegion();
             _dropTarget = new FileDropTarget(Handle, () => _actions.CanEdit,
                 files => _actions.AddDroppedFiles(Group.Id, files), HighlightDrop);
         }
@@ -75,7 +73,6 @@ internal sealed class GroupWindow : IDisposable
     {
         _appearance = appearance;
         _light = light;
-        UpdateWindowRegion();
         Invalidate();
     }
 
@@ -88,35 +85,18 @@ internal sealed class GroupWindow : IDisposable
 
     public void SetBounds(Win32.Rect bounds)
     {
-        const uint swpNoZOrder = 0x0004, swpNoActivate = 0x0010, swpNoCopyBits = 0x0100;
-        var client = Client;
-        bool resized = client.Width != bounds.Width || client.Height != bounds.Height;
-        uint flags = swpNoZOrder | swpNoActivate;
-        if (resized) flags |= swpNoCopyBits;
-        if (Win32.SetWindowPos(Handle, 0, bounds.Left, bounds.Top, bounds.Width, bounds.Height, flags) != 0 && resized)
-            Win32.UpdateWindow(Handle);
-    }
-
-    private void UpdateWindowRegion()
-    {
-        var client = Client;
-        if (client.Width <= 0 || client.Height <= 0) return;
-        int radius = Scale(_appearance.CornerStyle switch
+        var current = Bounds;
+        if (current.Equals(bounds)) return;
+        const uint noSize = 0x0001, noZOrder = 0x0004, noActivate = 0x0010;
+        if (current.Width == bounds.Width && current.Height == bounds.Height)
         {
-            GroupCornerStyle.Small => 4,
-            GroupCornerStyle.Rounded => 8,
-            _ => 0,
-        });
-        radius = Math.Min(radius, Math.Min(client.Width, client.Height) / 2);
-        (int Width, int Height, int Radius) next = radius == 0 ? default : (client.Width, client.Height, radius);
-        if (_windowRegion == next) return;
-        var previous = _windowRegion;
-        _windowRegion = next;
-        if (!Win32.SetRoundedWindowRegion(Handle, next.Width, next.Height, next.Radius))
-        {
-            _windowRegion = previous;
-            AppLog.Write("WARN", "无法更新分组窗口的圆角轮廓。");
+            Win32.SetWindowPos(Handle, 0, bounds.Left, bounds.Top, 0, 0, noSize | noZOrder | noActivate);
+            return;
         }
+        // Submit the new position, size and pixels together. Moving first briefly shifts the old frame.
+        _presentingBounds = true;
+        try { RenderFrame(bounds); }
+        finally { _presentingBounds = false; }
     }
 
     public Win32.Point FitGrid(Win32.Rect workArea) => _grid.Fit(_visibleMembers.Count, Client, workArea, Scale);
@@ -225,7 +205,7 @@ internal sealed class GroupWindow : IDisposable
             if (!_grid.TryScrollTo(client, Client, _visibleMembers.Count, Scale))
             {
                 _grid.Select(ItemAt(client));
-                if (_grid.Selected is { } item && _actions.CanDragItem(this, item))
+                if (_grid.Selected is { } item && _actions.CanEdit)
                 {
                     // Full mouse capture outside the window requires a foreground window.
                     Win32.SetForegroundWindow(Handle);
@@ -352,8 +332,8 @@ internal sealed class GroupWindow : IDisposable
 
     private void UpdateItemDragTarget(Win32.Point point)
     {
-        if (!_itemDragging || _dragItem is not { } item) return;
-        var (group, desktop) = _actions.FindItemDropTarget(this, item, point);
+        if (!_itemDragging || _dragItem is null) return;
+        var (group, desktop) = _actions.FindItemDropTarget(point);
         SetHoveredGroup(group);
         Win32.SetCursor(Win32.LoadCursor(0, group is not null || desktop ? 32646 : 32648));
     }
@@ -406,22 +386,29 @@ internal sealed class GroupWindow : IDisposable
         finally { Win32.EndPaint(Handle, in paint); }
     }
 
-    private bool RenderFrame()
+    private bool RenderFrame(Win32.Rect? placement = null)
     {
-        var rect = Client;
+        var bounds = placement ?? Bounds;
+        var rect = placement.HasValue ? new Win32.Rect(0, 0, bounds.Width, bounds.Height) : Client;
         if (rect.Width <= 0 || rect.Height <= 0) return false;
         int header = Scale(GroupItemGrid.HeaderHeight);
         int border = Scale(2);
+        int radius = Math.Min(Scale(_appearance.CornerStyle switch
+        {
+            GroupCornerStyle.Small => 4,
+            GroupCornerStyle.Rounded => 8,
+            _ => 0,
+        }), Math.Min(rect.Width, rect.Height) / 2);
         var inner = new Win32.Rect(border, border, rect.Width - 2 * border, rect.Height - 2 * border);
-        int innerRadius = Math.Max(0, _windowRegion.Radius - border);
+        int innerRadius = Math.Max(0, radius - border);
         bool active = _captured && _dragItem is null && (_dragHit != 2 || _groupSnap?.GlowEnabled == false);
         bool dropHighlight = _dropHighlight || _itemDropHighlight;
         var palette = GroupPalette.ForTheme(_light);
         uint borderColor = active || dropHighlight ? HighlightColor : palette.Border;
         uint headerColor = dropHighlight ? palette.DropHeader : palette.Header;
-        _presented = _surface.Render(Handle, rect.Width, rect.Height, _windowRegion.Radius, border,
+        _presented = _surface.Render(Handle, rect.Width, rect.Height, radius, border,
             GroupAppearanceSettings.ClampBackgroundTransparency(_previewTransparency ?? _appearance.BackgroundTransparency),
-            _dpi, _light, DrawBackground, DrawContent);
+            _dpi, _light, DrawBackground, DrawContent, placement.HasValue ? new Win32.Point(bounds.Left, bounds.Top) : null);
         return _presented;
 
         void DrawBackground(nint dc)
@@ -429,7 +416,7 @@ internal sealed class GroupWindow : IDisposable
             Fill(dc, rect, borderColor);
             Fill(dc, inner, palette.Body, innerRadius);
             Fill(dc, inner, headerColor, innerRadius, header);
-            PaintSnapGlow(dc, rect, inner, innerRadius, border, header, borderColor, headerColor, palette.Body);
+            PaintSnapGlow(dc, bounds, rect, inner, radius, innerRadius, border, header, borderColor, headerColor, palette.Body);
         }
 
         void DrawContent(nint dc, bool textMask)
@@ -444,7 +431,7 @@ internal sealed class GroupWindow : IDisposable
         }
     }
 
-    private void PaintSnapGlow(nint dc, Win32.Rect client, Win32.Rect inner, int innerRadius, int border, int header,
+    private void PaintSnapGlow(nint dc, Win32.Rect bounds, Win32.Rect client, Win32.Rect inner, int radius, int innerRadius, int border, int header,
         uint borderColor, uint headerColor, uint bodyColor)
     {
         long now = Environment.TickCount64;
@@ -452,7 +439,6 @@ internal sealed class GroupWindow : IDisposable
         var vertical = _verticalGlow.Sample(now);
         if (horizontal is null && vertical is null) return;
 
-        var bounds = Bounds;
         int depth = Scale(9);
         nint innerRegion = Win32.CreateRoundedClipRegion(dc, inner, innerRadius);
         if (innerRegion == 0) return;
@@ -485,7 +471,7 @@ internal sealed class GroupWindow : IDisposable
             int origin = vertical ? bounds.Top : bounds.Left;
             int overlapStart = Math.Clamp(edge.Start - origin, 0, length);
             int overlapEnd = Math.Clamp(edge.End - origin, 0, length);
-            int taper = Math.Max(1, Math.Min(Scale(16) + _windowRegion.Radius, length / 2));
+            int taper = Math.Max(1, Math.Min(Scale(16) + radius, length / 2));
             int tail = Math.Max(Scale(30), Math.Max(overlapStart, length - overlapEnd));
             int corner = Math.Min(border + innerRadius, length / 2);
             Span<int> stops = stackalloc int[]
@@ -633,18 +619,17 @@ internal sealed class GroupWindow : IDisposable
                 int cursor = hit switch { 10 or 11 => 32644, 12 or 15 => 32645, 13 or 17 => 32642, 14 or 16 => 32643, _ => 32512 };
                 Win32.SetCursor(Win32.LoadCursor(0, cursor));
                 return 1;
-            case 0x0005: UpdateWindowRegion(); Invalidate(); return 0;
+            case 0x0005: if (!_presentingBounds) Invalidate(); return 0;
             case 0x02E0:
                 _dpi = Math.Max(96u, (uint)(wp & 0xFFFF));
                 _grid.Layout = _actions.GetItemGridMetrics(_dpi);
-                if (_dragItem is not null) { UpdateWindowRegion(); Invalidate(); return 0; }
+                if (_dragItem is not null || _presentingBounds) { Invalidate(); return 0; }
                 if (!_captured) SetBounds(*(Win32.Rect*)lp);
                 else if (_dragHit == 2)
                 {
                     Win32.GetCursorPos(out var currentPointer);
                     UpdateManipulation(currentPointer);
                 }
-                UpdateWindowRegion();
                 Invalidate();
                 return 0;
             case 0x0205:
@@ -670,7 +655,6 @@ internal sealed class GroupWindow : IDisposable
     {
         if (Group.Title != group.Title) Win32.SetWindowText(Handle, group.Title);
         Group = group;
-        UpdateWindowRegion();
         RefreshMembers();
     }
     public void Dispose()

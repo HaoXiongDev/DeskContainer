@@ -7,8 +7,7 @@ internal interface IGroupWindowActions
 {
     bool CanEdit { get; }
     IReadOnlyList<string> VisibleMembers(DesktopGroup group);
-    bool CanDragItem(GroupWindow group, string name);
-    (GroupWindow? Group, bool Desktop) FindItemDropTarget(GroupWindow source, string name, Win32.Point screenPoint);
+    (GroupWindow? Group, bool Desktop) FindItemDropTarget(Win32.Point screenPoint);
     void DropItem(GroupWindow source, string name, Win32.Point screenPoint);
     DesktopItemVisual? FindVisual(string name);
     GroupItemGrid.Metrics GetItemGridMetrics(uint dpi);

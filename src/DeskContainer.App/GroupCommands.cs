@@ -63,115 +63,19 @@ internal sealed partial class ApplicationHost
         if (_layout.Groups.Any(group => group.Id == targetId)) await AddMembers(targetId, paths);
     });
 
-    private void OpenLegacyFolder(string path) => RunOperation(async () =>
-    {
-        if (!Directory.Exists(path)) throw new DirectoryNotFoundException("旧版分区目录已不存在。");
-        await _shell.Invoke(() =>
-        {
-            DesktopShellItem.Invoke(path, Handle, properties: false);
-            return true;
-        });
-    }, allowReadOnly: true);
-
-    private void RestoreGroupItems(GroupWindow target, string[] currentPaths) => RunOperation(async () =>
-    {
-        var snapshot = LayoutStore.Copy(_layout);
-        var result = await Task.Run(() => _mover.RestoreItems(snapshot, target.Group.Id, currentPaths));
-        ApplyCommittedLayout(result.Layout);
-        await RefreshItems();
-        SetStatus(result.Summary, notify: result.HasIssues || result.HasRenames);
-    });
-
-    public bool CanDragItem(GroupWindow group, string name) =>
-        CanEdit && (!group.Group.IsMovedItem(name) || !_mover.JournalReadOnly);
-
-    public (GroupWindow? Group, bool Desktop) FindItemDropTarget(
-        GroupWindow source, string name, Win32.Point screenPoint)
+    public (GroupWindow? Group, bool Desktop) FindItemDropTarget(Win32.Point screenPoint)
     {
         nint root = Win32.GetAncestor(Win32.WindowFromPoint(screenPoint), 2);
         var group = _groups.FirstOrDefault(target => target.Handle == root);
-        if (group is not null && source.Group.IsMovedItem(name)) return default;
         return (group, root != 0 && root == _desktopRoot);
     }
 
     public void DropItem(GroupWindow source, string name, Win32.Point screenPoint)
     {
-        if (!CanDragItem(source, name) ||
-            !source.Group.Members.Contains(name, StringComparer.OrdinalIgnoreCase)) return;
-
-        var (destination, desktop) = FindItemDropTarget(source, name, screenPoint);
-        if (source.Group.IsMovedItem(name))
-        {
-            if (desktop) RestoreGroupItems(source, [name]);
-            return;
-        }
+        if (!CanEdit || !VisibleMembers(source.Group).Contains(name, StringComparer.OrdinalIgnoreCase)) return;
+        var (destination, desktop) = FindItemDropTarget(screenPoint);
         if (desktop || destination is not null) RunOperation(() => MoveTakeoverIcon(name, destination, screenPoint));
     }
-
-    private void UndoLastMoveIn(Guid? groupId = null) => RunOperation(async () =>
-    {
-        var snapshot = LayoutStore.Copy(_layout);
-        var result = await Task.Run(() => _mover.UndoLastMoveIn(snapshot, groupId));
-        ApplyCommittedLayout(result.Layout);
-        await RefreshItems();
-        SetStatus(result.Summary, notify: result.HasIssues || result.HasRenames);
-    });
-
-    private void RemoveOrRestoreSelected(GroupWindow target, string[] selectedMembers)
-    {
-        var movedPaths = selectedMembers.Where(target.Group.IsMovedItem).ToArray();
-        var referencePaths = selectedMembers.Where(name => !target.Group.IsMovedItem(name)).ToArray();
-
-        if (movedPaths.Length == 0)
-        {
-            RemoveSelected(target, referencePaths);
-            return;
-        }
-
-        RunOperation(async () =>
-        {
-            var snapshot = LayoutStore.Copy(_layout);
-            var result = await Task.Run(() => _mover.RestoreItems(snapshot, target.Group.Id, movedPaths));
-            var finalLayout = result.Layout;
-
-            if (referencePaths.Length > 0)
-            {
-                var next = LayoutStore.Copy(finalLayout);
-                next.Groups.Single(group => group.Id == target.Group.Id)
-                    .Members.RemoveAll(member => referencePaths.Contains(member, StringComparer.OrdinalIgnoreCase));
-                _store.Save(next);
-                finalLayout = next;
-            }
-
-            ApplyCommittedLayout(finalLayout);
-            await RefreshItems();
-            SetStatus(result.Summary, notify: result.HasIssues || result.HasRenames);
-        });
-    }
-
-    private void ShowAttentionItems()
-    {
-        var entries = _mover.AttentionEntries;
-        if (entries.Count == 0)
-        {
-            SetStatus("当前没有待处理的恢复记录。");
-            return;
-        }
-
-        string details = string.Join(Environment.NewLine + Environment.NewLine,
-            entries.Select((entry, index) =>
-                $"{index + 1}. [{entry.Kind}] {entry.Issue}\n   源路径: {entry.SourcePath}\n   目标路径: {entry.TargetPath}"));
-        Win32.MessageBox(Handle, details, "DeskContainer · 待处理恢复项", 0x30);
-    }
-
-    private void RetryRecovery() => RunOperation(async () =>
-    {
-        var snapshot = LayoutStore.Copy(_layout);
-        var report = await Task.Run(() => _mover.RecoverOnStartup(snapshot));
-        ApplyCommittedLayout(report.Layout);
-        await RefreshItems();
-        SetStatus(report.SummaryMessage ?? "已重新核对恢复记录，当前无待处理异常。", notify: report.NeedsAttention);
-    }, allowReadOnly: true);
 
     public void OpenItem(string name) => OpenItem(name, properties: false);
 
@@ -187,30 +91,9 @@ internal sealed partial class ApplicationHost
 
     private void RemoveGroup(GroupWindow target) => RunOperation(async () =>
     {
-        bool hasZoneEntries = _mover.ResolveExistingZoneFolder(target.Group) is { } folder &&
-                              Directory.EnumerateFileSystemEntries(folder)
-                                  .Any(entry => !GroupStoragePaths.IsStagingArtifact(entry));
-
-        if (target.Group.MovedItems.Count > 0 || hasZoneEntries)
-        {
-            var snapshot = LayoutStore.Copy(_layout);
-            string[] movedPaths = target.Group.MovedItems.Select(item => item.CurrentPath).ToArray();
-            var result = await Task.Run(() => _mover.RestoreItems(snapshot, target.Group.Id, movedPaths, removeGroupIfEmpty: true));
-            ApplyCommittedLayout(result.Layout);
-            await RefreshItems();
-            SetStatus(
-                result.GroupRemoved
-                    ? result.Summary
-                    : $"部分项目移回失败，已保留分组：{result.Summary}",
-                notify: !result.GroupRemoved || result.HasIssues || result.HasRenames);
-            return;
-        }
-
         var next = LayoutStore.Copy(_layout);
-        var removedGroup = next.Groups.FirstOrDefault(group => group.Id == target.Group.Id);
         next.Groups.RemoveAll(group => group.Id == target.Group.Id);
         Commit(next);
-        if (removedGroup is not null) _mover.TryRecycleEmptyGroupFolder(removedGroup, out _);
         await RefreshItems();
         SetStatus("分组已移除，桌面项已保留。");
     });

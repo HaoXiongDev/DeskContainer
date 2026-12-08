@@ -7,6 +7,9 @@ internal sealed record TakeoverDesktopItem(string Name, Win32.Point? Position, D
 
 internal static class DesktopTakeoverLayout
 {
+    public static IEnumerable<string> ReferenceMembers(DesktopGroup group) =>
+        group.Members.Where(name => !group.IsMovedItem(name));
+
     public static bool SameIdentity(DesktopIconPlacement stored, TakeoverDesktopItem item) =>
         stored.Identity is null || item.Identity is null || stored.Identity == item.Identity;
 

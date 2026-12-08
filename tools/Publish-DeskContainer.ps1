@@ -2,7 +2,7 @@ param([string]$OutputDirectory)
 
 $repository = Split-Path -Parent $PSScriptRoot
 if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
-    $OutputDirectory = Join-Path $repository 'src/DeskContainer.App/bin/Release/net11.0-windows/win-x64/publish'
+    $OutputDirectory = Join-Path $repository 'artifacts/DeskContainer-win-x64'
 }
 $OutputDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
 

@@ -6,7 +6,7 @@ namespace DeskContainer.App;
 internal sealed partial class ApplicationHost
 {
     private sealed record TakeoverRead(DesktopIconViewState View, Dictionary<string, TakeoverDesktopItem> Items,
-        HashSet<string> Stored, bool Complete);
+        bool Complete);
 
     private TakeoverRead? _takeoverRead;
     private DesktopTakeoverWatch? _takeoverWatch;
@@ -20,20 +20,18 @@ internal sealed partial class ApplicationHost
     private bool TakeoverCanInteract => _takeoverActive && _takeoverWatch is { HasExited: false } &&
         _takeoverRead is { } read && Win32.IsWindow(read.View.IconWindow) != 0;
 
-    public IReadOnlyList<string> VisibleMembers(DesktopGroup group) => _takeoverRead is { } read
-        ? group.Members.Where(name => MemberExists(group, name, read)).ToArray()
-        : group.Members;
+    public IReadOnlyList<string> VisibleMembers(DesktopGroup group) =>
+        DesktopTakeoverLayout.ReferenceMembers(group)
+            .Where(name => _takeoverRead is not { } read || MemberExists(name, read)).ToArray();
 
-    private bool MemberExists(DesktopGroup group, string name, TakeoverRead read)
+    private bool MemberExists(string name, TakeoverRead read)
     {
-        if (group.IsMovedItem(name)) return read.Stored.Contains(name);
         if (!read.Items.TryGetValue(name, out var item)) return false;
         return DesktopTakeoverLayout.Find(_layout, name) is not { } stored || DesktopTakeoverLayout.SameIdentity(stored, item);
     }
 
     private Task<TakeoverRead> ReadTakeover()
     {
-        var moved = _layout.Groups.SelectMany(group => group.MovedItems).Select(item => item.CurrentPath).ToArray();
         return _shell.Invoke(session =>
         {
             if (session.ReadIconViewState() is not { } before)
@@ -53,17 +51,10 @@ internal sealed partial class ApplicationHost
                     DesktopStorage.TryReadFileId(name, out uint volume, out ulong index) && index != 0 ? new(volume, index) : null;
                 items.TryAdd(name, new(name, position, identity));
             }
-            var stored = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             bool complete = snapshot.Failures.All(failure => failure.ParsingName is not null);
-            foreach (string path in moved)
-            {
-                try { File.GetAttributes(path); stored.Add(path); }
-                catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) { }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { complete = false; }
-            }
             if (session.ReadIconViewState() is not { } after || !SameView(before, after))
                 throw new InvalidOperationException("Explorer 桌面视图已更换，请等待重新连接。");
-            return new TakeoverRead(after, items, stored, complete);
+            return new TakeoverRead(after, items, complete);
         });
     }
 
@@ -181,7 +172,7 @@ internal sealed partial class ApplicationHost
         await ReviewMissing(read, force: false);
     }
 
-    private static bool SameItems(TakeoverRead left, TakeoverRead right) => left.Stored.SetEquals(right.Stored) &&
+    private static bool SameItems(TakeoverRead left, TakeoverRead right) =>
         left.Items.Count == right.Items.Count && left.Items.All(pair => right.Items.TryGetValue(pair.Key, out var item) &&
             item.Identity == pair.Value.Identity);
 
@@ -244,9 +235,9 @@ internal sealed partial class ApplicationHost
     {
         var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var group in _layout.Groups)
-            foreach (string name in group.Members)
-                if (!MemberExists(group, name, read))
-                    result[name] = group.IsMovedItem(name) ? $"{group.Title} · 分区：{group.FolderPath}" : group.Title;
+            foreach (string name in DesktopTakeoverLayout.ReferenceMembers(group))
+                if (!MemberExists(name, read))
+                    result[name] = group.Title;
         return result;
     }
 
@@ -269,7 +260,7 @@ internal sealed partial class ApplicationHost
         int generation = _takeoverGeneration;
         string list = string.Join("\n", confirmed.Select(pair => $"{Path.GetFileName(pair.Key)} · {pair.Value}"));
         bool removeConfirmed = TaskDialogs.Confirm("DeskContainer · 未找到的图标",
-            $"有 {confirmed.Length} 个布局项目在对应桌面或分区未找到。",
+            $"有 {confirmed.Length} 个布局项目在当前桌面未找到。",
             "保留的项目重新出现时，会回到原分组或位置。", list, "保留记录", "从布局移除");
         if (!_takeoverActive || _closing || generation != _takeoverGeneration) return;
         if (!removeConfirmed)
@@ -285,11 +276,7 @@ internal sealed partial class ApplicationHost
         var remove = confirmed.Select(pair => pair.Key).Where(stillMissing.ContainsKey).ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (remove.Count == 0) return;
         var next = LayoutStore.Copy(_layout);
-        foreach (var group in next.Groups)
-        {
-            group.Members.RemoveAll(remove.Contains);
-            group.MovedItems.RemoveAll(item => remove.Contains(item.CurrentPath));
-        }
+        foreach (var group in next.Groups) group.Members.RemoveAll(remove.Contains);
         next.DesktopIcons.RemoveAll(item => remove.Contains(item.ParsingName));
         Commit(next);
         await RefreshItems();

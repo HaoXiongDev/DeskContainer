@@ -34,10 +34,6 @@ dotnet build DeskContainer.slnx -c Release
 dotnet test DeskContainer.slnx -c Release --no-build
 ```
 
-涉及 Native AOT、裁剪、序列化或 Windows 互操作时，再验证原生发布。
-
-```powershell
-dotnet publish src/DeskContainer.App/DeskContainer.App.csproj -c Release -r win-x64
-```
+每次完成代码修改后，按 [发布与打包](docs/publishing.md) 运行 `tools/Publish-DeskContainer.ps1`，将主程序和设置程序发布为 Windows x64 便携版。先正常关闭仍在运行的旧版主程序和设置程序，确认退出后直接覆盖发布到 `artifacts/DeskContainer-win-x64`。交付便携版目录，确认其中包含 `DeskContainer.exe` 和 `Settings/DeskContainer.Settings.exe`，并在最终回复中附上主程序路径供用户测试。
 
 涉及 Explorer、桌面图标或拖放时，在交互式 Windows 桌面验收受影响的路径。

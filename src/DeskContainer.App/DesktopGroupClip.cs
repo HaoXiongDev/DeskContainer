@@ -5,18 +5,20 @@ using DeskContainer.Windows;
 
 namespace DeskContainer.App;
 
-internal sealed record GroupClipRecord(WindowVisibilityState Window, string? Before, string After);
+internal sealed record GroupClipRecord(WindowVisibilityState Window, string? Before, string After, byte[]? OriginalRegion = null);
 
 [JsonSerializable(typeof(GroupClipRecord))]
 internal partial class GroupClipJsonContext : JsonSerializerContext;
 
 /// <summary>Applies group-only drawing to the native icon list. Only the recovery process writes its region.</summary>
-internal sealed class DesktopGroupClip(int sessionId)
+internal sealed class DesktopGroupClip(string recordPath)
 {
-    private readonly string _recordPath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DeskContainer",
-        $"desktop-group-clip-{sessionId}.json");
     private string? _applied;
+    private byte[]? _original;
+
+    public DesktopGroupClip(int sessionId) : this(Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DeskContainer",
+        $"desktop-group-clip-{sessionId}.json")) { }
 
     public bool Run(DesktopShellSession session, DesktopIconViewState view, LayoutStore store,
         WaitHandle ownerExit, EventWaitHandle restore, EventWaitHandle ready)
@@ -47,7 +49,7 @@ internal sealed class DesktopGroupClip(int sessionId)
             }
 
             if (restore.WaitOne(0) || ownerExit.WaitOne(0)) return !first;
-            if (session.ReadIconViewState() != current || !Update(current, holes)) return false;
+            if (session.ReadIconViewState() != current || !Update(current, holes)) continue;
             if (first)
             {
                 ready.Set();
@@ -62,7 +64,7 @@ internal sealed class DesktopGroupClip(int sessionId)
     {
         var identities = layout.DesktopIcons.Where(icon => icon.Identity is not null)
             .ToDictionary(icon => icon.ParsingName, icon => icon.Identity!.Value, StringComparer.OrdinalIgnoreCase);
-        return layout.Groups.SelectMany(group => group.Members.Where(name => !group.IsMovedItem(name)))
+        return layout.Groups.SelectMany(DesktopTakeoverLayout.ReferenceMembers)
             .Where(name => !identities.TryGetValue(name, out var stored) ||
                 DesktopStorage.TryReadFileId(name, out uint volume, out ulong index) && stored == new DesktopIconIdentity(volume, index))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -71,31 +73,42 @@ internal sealed class DesktopGroupClip(int sessionId)
     private static bool Overlaps(Win32.Rect one, Win32.Rect two) => one.Left < two.Right && two.Left < one.Right &&
         one.Top < two.Bottom && two.Top < one.Bottom;
 
-    private bool Update(DesktopIconViewState view, Win32.Rect[] holes)
+    internal bool Update(DesktopIconViewState view, IReadOnlyList<Win32.Rect> holes)
     {
         nint window = view.IconWindow;
         if (WindowVisibilityState.Read(window) is not { } state || state.ProcessId != view.ExplorerProcessId ||
-            state.ProcessStartTimeUtc != view.ExplorerStartTimeUtc || state.SessionId != view.SessionId ||
-            WindowDrawingRegion.ReadSignature(window) != _applied)
+            state.ProcessStartTimeUtc != view.ExplorerStartTimeUtc || state.SessionId != view.SessionId)
             return false;
 
-        using var next = WindowDrawingRegion.Create(window, holes);
-        if (next is null)
+        byte[]? current = WindowDrawingRegion.ReadData(window);
+        string? currentSignature = WindowDrawingRegion.SignatureOf(current);
+        if (_applied is not null && currentSignature != _applied)
+        {
+            // Another program replaced our region. Treat its new region as the baseline.
+            File.Delete(recordPath);
+            _applied = null;
+            _original = null;
+        }
+        byte[]? original = _applied is not null ? _original : current;
+        using var next = WindowDrawingRegion.Create(window, holes, original);
+        string? signature = next?.Signature();
+        if (signature is null || signature == WindowDrawingRegion.SignatureOf(original))
         {
             if (_applied is null) return true;
             if (!Restore(view)) return false;
             _applied = null;
+            _original = null;
             return true;
         }
-        string signature = next.Signature();
-        if (signature == _applied) return true;
+        if (signature == currentSignature) return true;
 
-        WriteRecord(new(state, _applied, signature));
-        if (WindowVisibilityState.Read(window) != state || WindowDrawingRegion.ReadSignature(window) != _applied ||
-            !next.Apply(window) || WindowDrawingRegion.ReadSignature(window) != signature)
+        WriteRecord(new(state, currentSignature, signature, original));
+        if (WindowVisibilityState.Read(window) != state || WindowDrawingRegion.ReadSignature(window) != currentSignature ||
+            !next!.Apply(window))
             return false;
         _applied = signature;
-        return true;
+        _original = original;
+        return WindowDrawingRegion.ReadSignature(window) == signature;
     }
 
     public bool Restore(DesktopIconViewState? view)
@@ -103,7 +116,7 @@ internal sealed class DesktopGroupClip(int sessionId)
         GroupClipRecord record;
         try
         {
-            using var stream = File.OpenRead(_recordPath);
+            using var stream = File.OpenRead(recordPath);
             record = JsonSerializer.Deserialize(stream, GroupClipJsonContext.Default.GroupClipRecord)
                 ?? throw new InvalidDataException("组内绘制恢复记录为空。");
         }
@@ -112,23 +125,26 @@ internal sealed class DesktopGroupClip(int sessionId)
         if (view is not { } actual || WindowVisibilityState.Read(actual.IconWindow) is not { } state) return false;
         if (state with { Visible = record.Window.Visible } == record.Window)
         {
-            string? signature = WindowDrawingRegion.ReadSignature(actual.IconWindow);
-            if (signature is not null && (signature == record.Before || signature == record.After))
+            nint window = actual.IconWindow;
+            string? signature = WindowDrawingRegion.ReadSignature(window);
+            string? originalSignature = WindowDrawingRegion.SignatureOf(record.OriginalRegion);
+            if (signature is not null && signature != originalSignature && (signature == record.Before || signature == record.After))
             {
-                if (WindowVisibilityState.Read(actual.IconWindow) != state ||
-                    WindowDrawingRegion.ReadSignature(actual.IconWindow) != signature ||
-                    Win32.SetWindowRgn(actual.IconWindow, 0, 1) == 0 ||
-                    WindowDrawingRegion.ReadSignature(actual.IconWindow) is not null)
+                using var original = record.OriginalRegion is { } data ? WindowDrawingRegion.FromData(data) : null;
+                if (WindowVisibilityState.Read(window) != state ||
+                    WindowDrawingRegion.ReadSignature(window) != signature ||
+                    (original is null ? Win32.SetWindowRgn(window, 0, 1) == 0 : !original.Apply(window)) ||
+                    WindowDrawingRegion.ReadSignature(window) != originalSignature)
                     return false;
             }
         }
-        File.Delete(_recordPath);
+        File.Delete(recordPath);
         return true;
     }
 
     private void WriteRecord(GroupClipRecord record)
     {
-        string temporary = _recordPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        string temporary = recordPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
@@ -136,7 +152,7 @@ internal sealed class DesktopGroupClip(int sessionId)
                 JsonSerializer.Serialize(stream, record, GroupClipJsonContext.Default.GroupClipRecord);
                 stream.Flush(flushToDisk: true);
             }
-            File.Move(temporary, _recordPath, overwrite: true);
+            File.Move(temporary, recordPath, overwrite: true);
         }
         finally { File.Delete(temporary); }
     }

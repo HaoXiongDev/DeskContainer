@@ -37,12 +37,18 @@ public sealed class DesktopTakeoverLayoutTests
     }
 
     [Fact]
-    public void VersionTwoKeepsLegacyOrderStorageAndLooseCoordinates()
+    public void VersionTwoPreservesLegacyRecordsWithoutTreatingThemAsDesktopReferences()
     {
         using var workspace = new TestWorkspace();
-        var layout = TestWorkspace.CreateLayoutWithGroup(out var group, moveShortcutsOnDrop: true);
-        group.Members = ["first", "stored"];
-        group.MovedItems = [new() { OriginalPath = "original", CurrentPath = "stored" }];
+        var layout = TestWorkspace.CreateLayoutWithGroup(out var group);
+        string partition = Path.Combine(workspace.Root, "Old partition");
+        Directory.CreateDirectory(partition);
+        string stored = Path.Combine(partition, "old.txt");
+        string original = Path.Combine(workspace.Root, "old.txt");
+        File.WriteAllText(stored, "legacy contents");
+        group.FolderPath = partition;
+        group.Members = ["first", stored];
+        group.MovedItems = [new() { OriginalPath = original, CurrentPath = stored }];
         workspace.LayoutStore.Save(layout);
 
         var updated = workspace.LayoutStore.Load();
@@ -51,15 +57,20 @@ public sealed class DesktopTakeoverLayoutTests
 
         var reloaded = workspace.LayoutStore.Load();
         Assert.Equal(DesktopLayout.CurrentSchemaVersion, reloaded.SchemaVersion);
-        Assert.Equal(["first", "stored"], reloaded.Groups.Single().Members);
-        Assert.Equal("original", reloaded.Groups.Single().MovedItems.Single().OriginalPath);
+        var reloadedGroup = reloaded.Groups.Single();
+        Assert.Equal(["first", stored], reloadedGroup.Members);
+        Assert.Equal(["first"], DesktopTakeoverLayout.ReferenceMembers(reloadedGroup));
+        Assert.Equal(partition, reloadedGroup.FolderPath);
+        Assert.Equal(original, reloadedGroup.MovedItems.Single().OriginalPath);
+        Assert.Equal("legacy contents", File.ReadAllText(stored));
+        Assert.False(File.Exists(original));
         Assert.Equal(new DesktopIconPlacement("loose", "DISPLAY1", 140, 90, Identity), reloaded.DesktopIcons.Single());
     }
 
     [Fact]
     public void AReplacementAtTheSamePathDoesNotMatchTheStoredIdentity()
     {
-        var layout = TestWorkspace.CreateLayoutWithGroup(out var group, moveShortcutsOnDrop: false);
+        var layout = TestWorkspace.CreateLayoutWithGroup(out var group);
         group.Members = ["before", "recorded", "after"];
         var recorded = new DesktopIconPlacement("recorded", "DISPLAY1", 12, 34, Identity);
         DesktopTakeoverLayout.Put(layout, recorded);

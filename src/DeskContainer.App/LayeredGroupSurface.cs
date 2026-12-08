@@ -14,7 +14,7 @@ internal sealed class LayeredGroupSurface : IDisposable
     private (int Left, int Right)[] _outer = [], _inner = [];
 
     public bool Render(nint window, int width, int height, int radius, int border, int transparency,
-        uint dpi, bool light, Action<nint> drawBackground, Action<nint, bool> drawContent, bool transparentInput = false)
+        uint dpi, bool light, Action<nint> drawBackground, Action<nint, bool> drawContent, Win32.Point? position = null)
     {
         if (_background is null || _geometry.Width != width || _geometry.Height != height)
         {
@@ -31,7 +31,7 @@ internal sealed class LayeredGroupSurface : IDisposable
         }
 
         drawBackground(_background.Dc);
-        int shadowOpacity = transparentInput ? 0 : (int)Math.Round(255 * GroupAppearanceSettings.GetTextShadowOpacity(transparency));
+        int shadowOpacity = (int)Math.Round(255 * GroupAppearanceSettings.GetTextShadowOpacity(transparency));
         if (transparency == 0)
         {
             ClearShadowBuffers();
@@ -70,7 +70,7 @@ internal sealed class LayeredGroupSurface : IDisposable
         }
 
         // User32 routes through alpha-zero pixels. Reserve the smallest nonzero value for hit testing.
-        int backgroundAlpha = transparentInput ? 0 : Math.Max(1, GroupAppearanceSettings.GetBackgroundAlpha(transparency));
+        int backgroundAlpha = Math.Max(1, GroupAppearanceSettings.GetBackgroundAlpha(transparency));
         Span<uint> pixels = _background.Pixels;
         for (int y = 0; y < height; y++)
         {
@@ -95,7 +95,7 @@ internal sealed class LayeredGroupSurface : IDisposable
                     x >= inner.Left && x < inner.Right ? backgroundAlpha : 255, shadowAlpha, light);
             }
         }
-        return Win32.PresentArgbWindow(window, _background.Dc, width, height);
+        return Win32.PresentArgbWindow(window, _background.Dc, width, height, position);
 
         (int Left, int Right)[] Shape(int inset, int rounding)
         {

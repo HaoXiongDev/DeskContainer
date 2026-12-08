@@ -7,7 +7,7 @@ namespace DeskContainer.Tests;
 public sealed class LegacyAndReferenceTests
 {
     [Fact]
-    public void LegacyV1Layout_WithoutMoveFields_LoadsWithDefaultOffAndCoexistsWithMovedItems()
+    public void LegacyV1Layout_WithoutMoveFields_LoadsAndSavesDesktopReferences()
     {
         using var ws = new TestWorkspace();
         string layoutPath = Path.Combine(ws.DataDirectory, "layout.json");
@@ -45,51 +45,19 @@ public sealed class LegacyAndReferenceTests
         Assert.Empty(group.MovedItems);
         Assert.Equal(2, group.Members.Count);
 
-        string lnk = ws.CreateLnk(ws.UserDesktop, "MovedApp.lnk");
-        group.MoveShortcutsOnDrop = true;
         group.CornerStyle = GroupCornerStyle.Rounded;
         ws.LayoutStore.Save(loaded);
 
-        var mover = ws.CreateMover();
-        var moveResult = mover.MoveIntoGroup(loaded, group.Id, [lnk]);
-        Assert.False(moveResult.HasIssues);
-
-        var reloaded = ws.LayoutStore.Load();
-        var reloadedGroup = reloaded.Groups[0];
-        Assert.True(reloadedGroup.MoveShortcutsOnDrop);
+        var reloadedGroup = ws.LayoutStore.Load().Groups.Single();
         Assert.Equal(GroupCornerStyle.Rounded, reloadedGroup.CornerStyle);
-        Assert.Equal(Path.Combine(ws.StorageRoot, "常用工具"), reloadedGroup.FolderPath);
-        Assert.Equal(3, reloadedGroup.Members.Count);
-        Assert.Single(reloadedGroup.MovedItems);
-        Assert.False(reloadedGroup.IsMovedItem(@"C:\Users\Demo\Desktop\RefOnly.lnk"));
-        Assert.True(reloadedGroup.IsMovedItem(moveResult.Items[0].ActualPath!));
+        Assert.Equal(group.Members, DesktopTakeoverLayout.ReferenceMembers(reloadedGroup));
     }
 
     [Fact]
-    public void EnsureGroupFolder_CreatesReadableZoneFoldersAndHandlesTitleConflicts()
+    public void LayoutStore_RecoversFromBackupAndProtectsNewerSchema()
     {
         using var ws = new TestWorkspace();
-        var layout = new DesktopLayout();
-        var group1 = new DesktopGroup { Id = Guid.NewGuid(), Title = "工作:文档", MoveShortcutsOnDrop = true };
-        var group2 = new DesktopGroup { Id = Guid.NewGuid(), Title = "工作:文档", MoveShortcutsOnDrop = true };
-        layout.Groups.Add(group1);
-        layout.Groups.Add(group2);
-
-        var mover = ws.CreateMover();
-        string folder1 = mover.EnsureGroupFolder(group1, layout);
-        string folder2 = mover.EnsureGroupFolder(group2, layout);
-
-        Assert.Equal(Path.Combine(ws.StorageRoot, "工作_文档"), folder1);
-        Assert.Equal(Path.Combine(ws.StorageRoot, "工作_文档 (2)"), folder2);
-        Assert.True(Directory.Exists(folder1));
-        Assert.True(Directory.Exists(folder2));
-    }
-
-    [Fact]
-    public void LayoutAndJournalStores_RecoverFromBackupAndProtectNewerSchema()
-    {
-        using var ws = new TestWorkspace();
-        var layout = TestWorkspace.CreateLayoutWithGroup(out var group, moveShortcutsOnDrop: true);
+        var layout = TestWorkspace.CreateLayoutWithGroup(out var group);
         ws.LayoutStore.Save(layout);
         group.Title = "已更新";
         ws.LayoutStore.Save(layout);
@@ -105,19 +73,6 @@ public sealed class LegacyAndReferenceTests
         futureStore.Load();
         Assert.True(futureStore.ReadOnly);
         Assert.Contains("更新版本", futureStore.Notice);
-
-        var journal = new MoveJournal { Entries = [new MoveJournalEntry { SourcePath = "a", TargetPath = "b", OriginalPath = "a" }] };
-        ws.JournalStore.Save(journal);
-        ws.JournalStore.Save(journal);
-        File.WriteAllText(ws.JournalStore.FilePath, "{ broken");
-        var recoveredJournal = ws.JournalStore.Load();
-        Assert.False(ws.JournalStore.ReadOnly);
-        Assert.Single(recoveredJournal.Entries);
-
-        File.WriteAllText(ws.JournalStore.FilePath, """{ "schemaVersion": 2, "entries": [] }""");
-        var futureJournalStore = new MoveJournalStore(ws.DataDirectory);
-        futureJournalStore.Load();
-        Assert.True(futureJournalStore.ReadOnly);
     }
 
     [Fact]

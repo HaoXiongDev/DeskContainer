@@ -37,7 +37,7 @@ flowchart LR
 
 连接 Explorer 后自动启用组内绘制。分组保存有序的 Shell 绝对解析名，DeskContainer 在组内绘制入组项，Explorer 绘制其余桌面。拖入、跨组和移出引用项只更新布局，原桌面路径和坐标保留。Explorer 的键盘导航仍可访问入组项。 [ADR 0003](adr/0003-group-only-desktop-takeover.md)
 
-双击按系统默认方式打开，右键可打开、查看属性、移出分组或转移到其他分组。旧版实体项目可从右键菜单移回桌面。`GroupItemCatalog` 缓存由 Windows 提取的名称和图标。
+双击按系统默认方式打开，右键可打开、查看属性、移出分组或转移到其他分组。`GroupItemCatalog` 缓存由 Windows 提取的名称和图标。
 
 窗口坐标和尺寸继续按显示器工作区存为 DIP。松手后保存窗口位置和尺寸。启动和“恢复布局”以保存的成员顺序重建组内网格。Windows 层的 Explorer 定位接口由 Shell 探针继续使用。
 
@@ -51,7 +51,7 @@ flowchart LR
 
 ## 数据与发布
 
-- 布局保存到 `%LOCALAPPDATA%\DeskContainer\layout.json`，包含 `schemaVersion`、分组 ID、标题、显示器标识、工作区内的分组矩形和有序成员标识。旧版分区的 `folderPath`、`movedItems` 和 `move-journal.json` 继续用于还原实体项目。实际文件仍保存在原分区目录，直到用户移回桌面。 [旧分区数据与恢复](copy-based-zone-storage.md)
+- 布局保存到 `%LOCALAPPDATA%\DeskContainer\layout.json`，包含 `schemaVersion`、分组 ID、标题、显示器标识、工作区内的分组矩形和有序成员标识。旧分区路径和移入记录仅作为历史数据随原有布局保存。旧分区文件可通过资源管理器访问。 [旧版分区存储](copy-based-zone-storage.md)
 - 使用 `System.Text.Json` 源生成。保存时先写同目录临时文件，再替换正式文件并保留上一份有效备份。加载失败时尝试读取备份。遇到高于当前程序可识别版本的布局时保留原文件，并提示用户。 [JSON 源生成文档](https://learn.microsoft.com/en-us/dotnet/standard/serialization/system-text-json/source-generation)
 - [`global.json`](../global.json) 严格锁定 SDK `11.0.100`。`App` 和 `Settings` 均启用 `PublishAot`，两个类库启用 AOT 兼容性分析。Win32 入口用 `LibraryImport`，适用的 COM 接口使用 `GeneratedComInterface`。`IShellWindows` 等 `IDispatch` 入口使用封装在 `Windows` 内的原生 ABI 绑定。 [Native AOT 发布与限制](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/) · [COM 源生成文档](https://learn.microsoft.com/en-us/dotnet/standard/native-interop/comwrappers-source-generation)
 

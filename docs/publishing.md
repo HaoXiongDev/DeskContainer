@@ -10,15 +10,7 @@ DeskContainer 发布 Windows x64 便携版，最低版本为 Windows 10 21H2（B
 .\tools\Publish-DeskContainer.ps1
 ```
 
-默认输出为 `src/DeskContainer.App/bin/Release/net11.0-windows/win-x64/publish/`。根目录包含 `DeskContainer.exe`，`Settings/` 内包含 `DeskContainer.Settings.exe` 和所需的 WinUI 文件。分发时保留整个目录结构，解压后运行 `DeskContainer.exe`，再从托盘打开设置。
-
-制作 ZIP 时，用 `-OutputDirectory` 发布到一个新的目录，避免把旧发行文件或运行产生的 `DeskContainer.config.json` 打进包里。例如，首次生成以下路径的发布包：
-
-```powershell
-$publish = '.\artifacts\DeskContainer-win-x64'
-.\tools\Publish-DeskContainer.ps1 -OutputDirectory $publish
-Compress-Archive -Path (Join-Path $publish '*') -DestinationPath "$publish.zip" -CompressionLevel Optimal
-```
+默认输出为 `artifacts/DeskContainer-win-x64/`。再次发布前，先正常关闭正在运行的旧版主程序和设置程序，退出后直接覆盖该目录的发布文件。根目录包含 `DeskContainer.exe`，`Settings/` 内包含 `DeskContainer.Settings.exe` 和所需的 WinUI 文件。测试时直接运行目录中的 `DeskContainer.exe`，再从托盘打开设置。可通过 `-OutputDirectory` 指定其他发布目录。
 
 ## 精简 Windows App SDK 依赖
 

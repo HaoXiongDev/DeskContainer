@@ -240,12 +240,16 @@ public static unsafe partial class Win32
         return CreateDibSection(dc, in header, 0, out bits, 0, 0);
     }
 
-    public static bool PresentArgbWindow(nint window, nint dc, int width, int height)
+    public static bool PresentArgbWindow(nint window, nint dc, int width, int height) =>
+        PresentArgbWindow(window, dc, width, height, position: null);
+
+    public static bool PresentArgbWindow(nint window, nint dc, int width, int height, Point? position)
     {
         var size = new Point(width, height);
+        var destination = position.GetValueOrDefault();
         Point origin = default;
         var blend = new LayerBlend { ConstantAlpha = 255, AlphaFormat = 1 };
-        return UpdateLayeredWindow(window, 0, null, &size, dc, &origin, 0, &blend, 2) != 0;
+        return UpdateLayeredWindow(window, 0, position.HasValue ? &destination : null, &size, dc, &origin, 0, &blend, 2) != 0;
     }
 
     public static void FillRoundedRect(nint dc, Rect bounds, int radius, nint brush, int? bottomClip)
