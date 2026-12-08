@@ -4,7 +4,7 @@ DeskContainer 使用 .NET 11 Native AOT、Win32 和 Windows Shell COM。`Core` �
 
 ## 项目技能
 
-项目级技能位于 `.agents/skills/`，从 dotnet/skills 的本地副本复制，保留了原始 `SKILL.md`、参考资料和 [MIT 许可](.agents/skills/LICENSE.dotnet-skills)。按改动选择匹配的技能。
+项目级技能位于 `.agents/skills/`。.NET 技能来自 dotnet/skills，UI 与动效技能来自 emilkowalski/skills。两套技能均保留原始 `SKILL.md`、配套文件及许可。按任务和技术栈选择匹配的技能。 [dotnet/skills 许可](.agents/skills/LICENSE.dotnet-skills) · [emilkowalski/skills 许可](.agents/skills/LICENSE.emilkowalski-skills)
 
 | 改动 | 技能 |
 | --- | --- |
@@ -16,6 +16,15 @@ DeskContainer 使用 .NET 11 Native AOT、Win32 和 Windows Shell COM。`Core` �
 | MSBuild 项目、导入和构建诊断 | `msbuild` |
 | 多项目共享构建配置 | `directory-build-organization` |
 | .NET 测试执行 | `run-tests` |
+
+## UI Design & Motion Policy
+
+设计或修改界面、拖放和动效时，按任务读取适用的项目技能。 [apple-design](.agents/skills/apple-design/SKILL.md) · [emil-design-eng](.agents/skills/emil-design-eng/SKILL.md) · [gestures](.agents/skills/gestures/SKILL.md) · [choreograph](.agents/skills/choreograph/SKILL.md)
+
+- 将技能中的设计原则转译为 Windows 原生实现。优先复用现有渲染和动效代码，按需使用 Win32、Direct2D、DirectComposition 或 Windows Composition。动效实现限定在原生技术栈内，简单效果沿用已有抽象。
+- 交互动效必须可平滑中断和重定向。新输入到来时，从画面当前呈现的状态继续，必要时继承当前速度。
+- 拖动时元素跟随指针并保留抓取偏移。释放后，再按交互需要执行吸附、惯性或弹簧动效。
+- 只在动效能提供交互反馈、保持空间连续性或表达状态变化时使用。协调多个元素的动效时，保持操作即时响应。
 
 ## C# 与 Native AOT
 
