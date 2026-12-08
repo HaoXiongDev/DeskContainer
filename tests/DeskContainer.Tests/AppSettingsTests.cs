@@ -17,6 +17,7 @@ public sealed class AppSettingsTests
 
         Assert.Null(notice);
         Assert.True(settings.GroupSnap.Enabled);
+        Assert.False(settings.Dock.Enabled);
         Assert.Equal(6, settings.GroupSnap.GapDip);
         string path = Path.Combine(workspace.Root, AppSettingsStore.FileName);
         using var document = JsonDocument.Parse(File.ReadAllText(path));
@@ -41,6 +42,8 @@ public sealed class AppSettingsTests
         var settings = AppSettingsStore.LoadOrCreate(workspace.Root, out string? notice);
 
         Assert.Null(notice);
+        Assert.False(settings.Dock.Enabled);
+        Assert.Contains(settings.Dock.ResolveItems(), item => item.Kind == DockItemKind.Explorer);
         Assert.Equal(12, settings.GroupSnap.GapDip);
         Assert.Equal(10, settings.GroupSnap.SnapDistanceDip);
         Assert.Equal(520, settings.NewGroup.WidthDip);
@@ -53,6 +56,28 @@ public sealed class AppSettingsTests
             settings.GroupSnap);
         var proposed = new Win32.Rect(311, 105, 160, 140);
         Assert.Equal(proposed, snap.Apply(proposed));
+    }
+
+    [Fact]
+    public void DockOrderAndAnExplicitlyEmptyDockRoundTrip()
+    {
+        using var workspace = new TestWorkspace();
+        string path = Path.Combine(workspace.Root, AppSettingsStore.FileName);
+        var items = new List<DockItem>
+        {
+            new(DockItemKind.ShellItem, @"C:\Apps\Editor.lnk"),
+            new(DockItemKind.Documents),
+        };
+        AppSettingsStore.Save(path, new AppSettings { Dock = new() { Enabled = true, AutoHide = true, Items = items } });
+        var configured = AppSettingsStore.LoadOrCreate(workspace.Root, out var notice);
+        Assert.Null(notice);
+        Assert.True(configured.Dock.Enabled);
+        Assert.True(configured.Dock.AutoHide);
+        Assert.Equal(items, configured.Dock.ResolveItems());
+
+        AppSettingsStore.Save(path, new AppSettings { Dock = configured.Dock with { Items = [] } });
+        Assert.Empty(AppSettingsStore.LoadOrCreate(workspace.Root, out notice).Dock.ResolveItems());
+        Assert.Null(notice);
     }
 
     [Fact]

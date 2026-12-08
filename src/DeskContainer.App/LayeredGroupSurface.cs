@@ -121,6 +121,37 @@ internal sealed class LayeredGroupSurface : IDisposable
         }
     }
 
+    internal static byte[] BuildCornerCoverage(int radius)
+    {
+        const int samples = 8;
+        var corner = new byte[radius * radius];
+        // Sample vertical positions and integrate the covered width of each pixel.
+        Span<double> boundaries = stackalloc double[samples];
+        for (int y = 0; y < radius; y++)
+        {
+            for (int sample = 0; sample < samples; sample++)
+            {
+                double distance = radius - y - (sample + 0.5) / samples;
+                boundaries[sample] = radius - Math.Sqrt(radius * (double)radius - distance * distance);
+            }
+            for (int x = 0; x < radius; x++)
+            {
+                double coverage = 0;
+                foreach (double boundary in boundaries) coverage += Math.Clamp(x + 1 - boundary, 0, 1);
+                corner[y * radius + x] = (byte)Math.Round(255 * coverage / samples);
+            }
+        }
+        return corner;
+    }
+
+    internal static uint BlendCoverage(uint body, int bodyCoverage, uint border, int borderCoverage)
+    {
+        return Channel(0) | Channel(8) | Channel(16) | Channel(24);
+
+        uint Channel(int shift) => (uint)(((body >> shift & 255) * bodyCoverage +
+            (border >> shift & 255) * borderCoverage + 127) / 255) << shift;
+    }
+
     internal static uint Composite(uint background, uint black, uint white, int backgroundAlpha,
         int shadowAlpha = 0, bool whiteShadow = false)
     {

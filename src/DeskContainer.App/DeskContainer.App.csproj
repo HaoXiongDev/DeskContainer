@@ -22,6 +22,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Update="resources\dock\*.ico;resources\dock\LICENSE.txt"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\DeskContainer.Core\DeskContainer.Core.csproj" />
     <ProjectReference Include="..\DeskContainer.Windows\DeskContainer.Windows.csproj" />
   </ItemGroup>

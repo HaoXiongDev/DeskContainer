@@ -66,6 +66,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         try { _mouseClicks = new MouseClickSubscription(Handle, MouseClickMessage); }
         catch (Win32Exception exception) { AppLog.Write("WARN", "无法注册分组外点击通知。", exception); }
         SetTray(0);
+        ApplyDockSettings(_settings.Dock);
         if (settingsNotice is not null) SetStatus(settingsNotice, notify: true);
         Win32.SetTimer(Handle, 1, 1000, 0);
         RunOperation(async () =>
@@ -97,11 +98,13 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
             _trayInstalled = false;
             SetTray(0);
             _resetShell = true;
+            _refreshDisplays = true;
             return 0;
         }
         switch (message)
         {
             case MouseClickMessage:
+                _dock?.OnOutsideClick(lp);
                 foreach (var group in _groups)
                     if (group.Handle != lp) group.ClearSelection();
                 return 0;
@@ -251,6 +254,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         try
         {
             _monitors = DesktopCoordinates.GetMonitors();
+            PlaceDock();
             RebuildGroups();
         }
         catch (Exception exception) { SetStatus(exception.Message, exception: exception); }
@@ -305,6 +309,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
             _appearance = settings.ResolveAppearance();
             _settingsWriteTime = writeTime;
             _light = _appearance.IsLight();
+            ApplyDockSettings(settings.Dock);
             foreach (var group in _groups) group.SetAppearance(_appearance, _light);
             return;
         }
@@ -696,6 +701,8 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         _mouseClicks?.Dispose();
         Win32.KillTimer(Handle, 1);
         _takeoverWatch?.Dispose();
+        _dock?.Dispose();
+        _dockComposition?.Dispose();
         _changes.Dispose();
         SetTray(2);
         foreach (var group in _groups) group.Dispose();

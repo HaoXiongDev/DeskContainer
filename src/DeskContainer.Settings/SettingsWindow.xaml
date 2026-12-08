@@ -18,6 +18,7 @@
             <NavigationViewItem x:Name="SnapTab" Content="分区吸附" Icon="Link" />
             <NavigationViewItem Content="新建分区" Icon="Add" Tag="newGroup" />
             <NavigationViewItem Content="管理分组" Tag="groups" />
+            <NavigationViewItem Content="Dock" Tag="dock" />
         </NavigationView.MenuItems>
         <Grid Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
             <Grid.RowDefinitions>
@@ -115,6 +116,18 @@
                                 </StackPanel>
                             </Border>
                         </Grid>
+                    </StackPanel>
+                    <StackPanel x:Name="DockPage" Visibility="Collapsed" Spacing="16">
+                        <TextBlock Text="Dock" Style="{StaticResource TitleTextBlockStyle}" />
+                        <Border Padding="22" CornerRadius="12" BorderThickness="1"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
+                            <StackPanel Spacing="16">
+                                <ToggleSwitch x:Name="DockEnabled" Header="在任务栏上方显示 Dock" Toggled="OnDockToggled" />
+                                <ToggleSwitch x:Name="DockAutoHide" Header="自动隐藏 Dock" />
+                                <TextBlock x:Name="DockHelp" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
                     <StackPanel x:Name="GroupManagementPage" Visibility="Collapsed" Spacing="16">
                         <TextBlock Text="管理分组" Style="{StaticResource TitleTextBlockStyle}" />

@@ -8,6 +8,7 @@ public sealed class AppSettings
     public GroupSnapSettings GroupSnap { get; init; } = new();
     public NewGroupSettings NewGroup { get; init; } = new();
     public GroupAppearanceSettings? Appearance { get; init; }
+    public DockSettings Dock { get; init; } = new();
     public Dictionary<Guid, GroupPreferences> Groups { get; init; } = [];
 
     public GroupAppearanceSettings ResolveAppearance() =>
@@ -81,6 +82,7 @@ internal partial class AppSettingsJsonContext : JsonSerializerContext;
 public static class AppSettingsStore
 {
     public const string FileName = "DeskContainer.config.json";
+    private const string WriteLockName = @"Local\DeskContainer.AppSettings";
 
     public static AppSettings LoadOrCreate(string directory, out string? notice)
     {
@@ -108,6 +110,26 @@ public static class AppSettingsStore
         Write(path, settings, overwrite: true);
     }
 
+    public static AppSettings Update(string path, Func<AppSettings, AppSettings> update)
+    {
+        using var gate = new Mutex(false, WriteLockName);
+        bool acquired;
+        try { acquired = gate.WaitOne(TimeSpan.FromSeconds(2)); }
+        catch (AbandonedMutexException) { acquired = true; }
+        if (!acquired) throw new IOException("无法保存配置，另一个设置操作尚未完成。");
+        try
+        {
+            AppSettings current;
+            try { current = Read(path); }
+            catch (FileNotFoundException) { current = new AppSettings(); }
+            catch (JsonException error) { throw new InvalidDataException("无法读取现有配置。", error); }
+            var updated = update(current);
+            Save(path, updated);
+            return updated;
+        }
+        finally { gate.ReleaseMutex(); }
+    }
+
     public static IReadOnlyList<DesktopGroup> ReadGroups(string path)
     {
         try
@@ -133,7 +155,7 @@ public static class AppSettingsStore
 
     private static AppSettings Read(string path)
     {
-        using var stream = File.OpenRead(path);
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
         var settings = JsonSerializer.Deserialize(stream, AppSettingsJsonContext.Default.AppSettings)
             ?? throw new InvalidDataException("配置文件应包含一个 JSON 对象。");
 
@@ -159,6 +181,10 @@ public static class AppSettingsStore
             throw new InvalidDataException("外观设置无效，背景透明度应为 0 至 100%。");
         if (settings.Groups.Any(pair => pair.Key == Guid.Empty || string.IsNullOrWhiteSpace(pair.Value?.Title)))
             throw new InvalidDataException("分组名称不能为空。");
+        if (settings.Dock.Items is { } items && (items.Count > DockSettings.MaximumItems ||
+                items.Any(item => item is null || !Enum.IsDefined(item.Kind) ||
+                    (item.Kind == DockItemKind.ShellItem && string.IsNullOrWhiteSpace(item.Target)))))
+            throw new InvalidDataException("Dock 项目配置无效。");
     }
 
     private static void CreateDefaultFile(string path)

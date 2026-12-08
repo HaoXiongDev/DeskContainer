@@ -66,6 +66,7 @@ public sealed partial class SettingsWindow : Window
         SnapPage.Visibility = ReferenceEquals(args.SelectedItem, SnapTab) ? Visibility.Visible : Visibility.Collapsed;
         GroupPage.Visibility = page == "newGroup" ? Visibility.Visible : Visibility.Collapsed;
         GroupManagementPage.Visibility = page == "groups" ? Visibility.Visible : Visibility.Collapsed;
+        DockPage.Visibility = page == "dock" ? Visibility.Visible : Visibility.Collapsed;
         ContentScroll.ChangeView(null, 0, null, disableAnimation: true);
     }
 
@@ -79,35 +80,43 @@ public sealed partial class SettingsWindow : Window
     {
         try
         {
-            var current = AppSettingsStore.LoadOrCreate(Path.GetDirectoryName(_configPath)!, out _);
-            var groups = new Dictionary<Guid, GroupPreferences>(current.Groups);
-            foreach (var (id, editor) in _editors)
+            AppSettingsStore.Update(_configPath, current =>
             {
-                var updated = editor.Initial with { Title = editor.Name.Text.Trim() };
-                if (updated != editor.Initial) groups[id] = updated;
-            }
-            AppSettingsStore.Save(_configPath, new AppSettings
-            {
-                Appearance = new GroupAppearanceSettings
+                var groups = new Dictionary<Guid, GroupPreferences>(current.Groups);
+                foreach (var (id, editor) in _editors)
                 {
-                    Theme = (GroupTheme)ThemeChoice.SelectedIndex,
-                    CornerStyle = (GroupCornerStyle)CornerStyle.SelectedIndex,
-                    BackgroundTransparency = (int)BackgroundTransparency.Value,
-                },
-                Groups = groups,
-                GroupSnap = new GroupSnapSettings
+                    var updated = editor.Initial with { Title = editor.Name.Text.Trim() };
+                    if (updated != editor.Initial) groups[id] = updated;
+                }
+                return new AppSettings
                 {
-                    Enabled = SnapEnabled.IsOn,
-                    GlowEnabled = GlowEnabled.IsOn,
-                    GapDip = ReadInteger(SnapGap),
-                    SnapDistanceDip = ReadInteger(SnapDistance),
-                    ReleaseDistanceDip = ReadInteger(ReleaseDistance),
-                },
-                NewGroup = new NewGroupSettings
-                {
-                    WidthDip = ReadInteger(GroupWidth),
-                    HeightDip = ReadInteger(GroupHeight),
-                },
+                    Appearance = new GroupAppearanceSettings
+                    {
+                        Theme = (GroupTheme)ThemeChoice.SelectedIndex,
+                        CornerStyle = (GroupCornerStyle)CornerStyle.SelectedIndex,
+                        BackgroundTransparency = (int)BackgroundTransparency.Value,
+                    },
+                    Groups = groups,
+                    Dock = DockSettings.IsSupported ? current.Dock with
+                    {
+                        Enabled = DockEnabled.IsOn,
+                        AutoHide = DockAutoHide.IsOn,
+                    } : current.Dock,
+                    GroupSnap = new GroupSnapSettings
+                    {
+                        Enabled = SnapEnabled.IsOn,
+                        GlowEnabled = GlowEnabled.IsOn,
+                        GapDip = ReadInteger(SnapGap),
+                        SnapDistanceDip = ReadInteger(SnapDistance),
+                        ReleaseDistanceDip = ReadInteger(ReleaseDistance),
+                    },
+                    NewGroup = new NewGroupSettings
+                    {
+                        WidthDip = ReadInteger(GroupWidth),
+                        HeightDip = ReadInteger(GroupHeight),
+                        CornerStyle = current.NewGroup.CornerStyle,
+                    },
+                };
             });
             foreach (var id in _editors.Keys.ToArray())
             {
@@ -132,6 +141,13 @@ public sealed partial class SettingsWindow : Window
 
     private void Display(AppSettings settings)
     {
+        DockEnabled.IsEnabled = DockSettings.IsSupported;
+        DockEnabled.IsOn = DockSettings.IsSupported && settings.Dock.Enabled;
+        DockAutoHide.IsOn = settings.Dock.AutoHide;
+        DockAutoHide.IsEnabled = DockEnabled.IsOn;
+        DockHelp.Text = DockSettings.IsSupported
+            ? "从资源管理器拖入应用、文件或文件夹以固定。开启自动隐藏后，把鼠标移到任务栏正上方的 Dock 位置即可唤出。"
+            : "Dock 需要 Windows 11。";
         SnapEnabled.IsOn = settings.GroupSnap.Enabled;
         GlowEnabled.IsOn = settings.GroupSnap.GlowEnabled;
         SnapGap.Value = settings.GroupSnap.GapDip;
@@ -144,6 +160,11 @@ public sealed partial class SettingsWindow : Window
         CornerStyle.SelectedIndex = (int)appearance.CornerStyle;
         BackgroundTransparency.Value = GroupAppearanceSettings.ClampBackgroundTransparency(appearance.BackgroundTransparency);
         UpdateTransparencyPreview();
+    }
+
+    private void OnDockToggled(object sender, RoutedEventArgs args)
+    {
+        if (DockAutoHide is not null) DockAutoHide.IsEnabled = DockSettings.IsSupported && DockEnabled.IsOn;
     }
 
     private void OnThemeChanged(object sender, SelectionChangedEventArgs args)
