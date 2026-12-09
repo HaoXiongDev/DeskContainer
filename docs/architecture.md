@@ -1,72 +1,55 @@
 # DeskContainer 架构设计
 
-DeskContainer 是面向 Windows 10 和 Windows 11 的桌面图标整理工具。首版采用 **C#、.NET 11 Native AOT、Win32 和 Windows Shell COM**，在当前用户的交互式会话中运行一个托盘进程。Explorer 继续管理真实桌面项，DeskContainer 在分组窗口中显示这些项目的引用。窗口位置和组内网格独立于 Explorer。
+DeskContainer 在 Windows 交互会话中管理桌面分组，并在 Windows 11 上提供可选 Dock。主程序使用 .NET Native AOT、Win32 和 Windows Shell COM，设置界面由独立的 WinUI 3 进程提供。
 
-首个可用版本支持从托盘创建分组、将选中的桌面图标加入分组、拖动分组和保存或恢复布局。设置界面采用独立的 WinUI 3 进程。 [WinUI 窗口模型](https://learn.microsoft.com/en-us/windows/apps/develop/ui/windowing-overview) · [Windows App SDK 的 Native AOT 支持](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/release-notes/windows-app-sdk-1-6#native-aot-support)
-
-## 开源项目参考
-
-| 项目 | 源码中的做法 | DeskContainer 的决定 |
-| --- | --- | --- |
-| PowerToys FancyZones | 运行时负责窗口布局和拖动时的覆盖层，编辑器负责配置。已应用布局按工作区记录。 | 采用同样的职责边界。布局计算放在 `Core`，窗口和应用流程放在 `App`，配置界面通过应用层读写布局。 [架构文档](https://github.com/microsoft/PowerToys/blob/main/doc/devdocs/modules/fancyzones.md#architecture-overview) · [AppliedLayouts.cpp](https://github.com/microsoft/PowerToys/blob/main/src/modules/fancyzones/FancyZonesLib/FancyZonesData/AppliedLayouts.cpp) |
-| Lively Wallpaper | 桌面宿主与 WinUI 界面各自承担职责。宿主收到 `TaskbarCreated` 后比较 Explorer 进程 ID，再决定是否重建桌面集成。 | 托盘和桌面窗口拥有独立的生命周期处理。首版把 `TaskbarCreated` 当作重新检查 Shell 的信号，桌面分组采用本进程的 Win32 窗口。 [WinDesktopCore.cs](https://github.com/lively-community/lively/blob/25a0a5f4ed1988ff42117d3a17feb321062237fe/src/Lively/Lively/Core/WinDesktopCore.cs#L1100-L1125) · [WinUI 项目](https://github.com/lively-community/lively/blob/25a0a5f4ed1988ff42117d3a17feb321062237fe/src/Lively/Lively.UI.WinUI/Lively.UI.WinUI.csproj) |
-| DeskKeeper | 通过 `IFolderView` 读取图标位置并成批提交目标坐标，同时处理自动排列和坐标转换。 | 采用公开 Shell 接口的调用路线，互操作声明由 `LibraryImport`、`ComWrappers` 和源生成 COM 绑定实现。 [Desktop.cs](https://github.com/VenzyProgramming/DeskKeeper/blob/6b31ad3a457375241d108079954156004ecf308d/src/Desktop.cs) · [微软 COM 源生成文档](https://learn.microsoft.com/en-us/dotnet/standard/native-interop/comwrappers-source-generation) |
-
-## 项目边界
+## 项目依赖与职责
 
 ```mermaid
 flowchart LR
-    App[DeskContainer.App] --> Core[DeskContainer.Core]
-    Settings[DeskContainer.Settings] --> Core
-    App --> Windows[DeskContainer.Windows]
-    Windows --> Shell[Win32 与 Explorer Shell]
+    App["App · 应用宿主和窗口"] --> Core["Core · 模型和计算"]
+    App --> Windows["Windows · 原生适配"]
+    Settings["Settings · 设置界面"] --> Core
+    Settings --> Windows
+    Windows --> OS["Win32 与 Explorer Shell"]
 ```
 
-| 项目 | 职责 |
-| --- | --- |
-| [`DeskContainer.App`](../src/DeskContainer.App/DeskContainer.App.csproj) | 应用入口、单实例、托盘、消息循环、分组窗口和命令编排。负责读取和保存布局文件，协调 `Core` 计算与 `Windows` 执行。 |
-| [`DeskContainer.Settings`](../src/DeskContainer.Settings/DeskContainer.Settings.csproj) | WinUI 3 设置界面，负责编辑分组吸附和新建分组的默认值。托盘通过独立进程打开设置窗口。 |
-| [`DeskContainer.Core`](../src/DeskContainer.Core/DeskContainer.Core.csproj) | 分组及成员顺序、矩形与网格计算、布局数据模型。计算接收普通数据并返回目标位置，可脱离桌面环境验证。 |
-| [`DeskContainer.Windows`](../src/DeskContainer.Windows/DeskContainer.Windows.csproj) | Win32 原生声明、Shell COM 生命周期、桌面项查询和定位、显示器枚举及坐标转换。COM 指针、PIDL 和窗口句柄的原生生命周期由本模块的对应封装管理。 |
+| 层 | 职责 | 源码位置 |
+| --- | --- | --- |
+| **Core** | 定义分组、Dock、配置和布局的数据模型。计算窗口位置、显示器工作区内的恢复位置、网格、碰撞、吸附、图标排序及裁剪区域。Dock 的图标尺寸、悬停放大目标、插入槽位和文件夹预览位置也在这里计算。像素混合和文字阴影使用数组与数值。 | [Layout](../src/DeskContainer.Core/Layout) · [Dock](../src/DeskContainer.Core/Dock) · [Rendering](../src/DeskContainer.Core/Rendering) · [Configuration](../src/DeskContainer.Core/Configuration) |
+| **Windows** | 封装 HWND、窗口消息、Z 顺序、显示器和系统外观。管理 Shell COM、桌面快照、OLE 拖放、Explorer 绘制区域的应用和恢复，以及 GDI 位图和 DirectComposition 资源。 | [Windowing](../src/DeskContainer.Windows/Windowing) · [Shell](../src/DeskContainer.Windows/Shell) · [Rendering](../src/DeskContainer.Windows/Rendering) · [Interop](../src/DeskContainer.Windows/Interop) |
+| **App** | 启动单实例托盘进程及 UI 消息循环，创建和管理分组与 Dock 窗口。把原生输入转换成 Core 能消费的数据，提交布局，调用 Windows 更新桌面和窗口。负责输入状态、动画推进、设置刷新、Explorer 重连及恢复子进程。 | [Host](../src/DeskContainer.App/Host) · [Groups](../src/DeskContainer.App/Groups) · [Dock](../src/DeskContainer.App/Dock) · [Desktop](../src/DeskContainer.App/Desktop) · [Infrastructure](../src/DeskContainer.App/Infrastructure) |
+| **Settings** | 展示并编辑外观、吸附、分组名称、Dock 和新建分组默认值。复用 Core 的配置模型、验证和存储，通过 Windows 提供的窗口消息做透明度预览。 | [SettingsWindow.xaml](../src/DeskContainer.Settings/SettingsWindow.xaml) · [SettingsWindow.xaml.cs](../src/DeskContainer.Settings/SettingsWindow.xaml.cs) |
 
-`App` 引用另外两个项目，`Core` 与 `Windows` 各自独立。主 STA 负责窗口消息循环，Shell STA 负责桌面枚举、图标提取和系统打开操作。Shell 对象在 Shell STA 创建、使用和释放。界面通过窗口同步上下文接收读取结果。
+Core 和 Windows 独立编译。App 在 [LayoutCoordinates](../src/DeskContainer.App/Infrastructure/LayoutCoordinates.cs) 转换布局坐标与 Win32 类型。Core 的公开能力以输入数据、计算结果和少量随一次交互保存的状态为契约，例如 `GroupSnap` 保存吸附与脱离状态。`IGroupWindowActions` 负责把分组窗口的事件交给应用宿主。 [GroupSnap](../src/DeskContainer.Core/Layout/GroupSnap.cs) · [IGroupWindowActions](../src/DeskContainer.App/Groups/IGroupWindowActions.cs)
 
-## 桌面集成
+## 主要运行路径
 
-分组窗体使用组内网格。拖动时只改变窗口坐标，图标按窗口内的坐标绘制。拖动边框时按窗内宽度重新计算列数，多出的行可用滚轮或滚动条查看。`GroupGrid` 计算行、列和索引，`GroupItemGrid` 使用同一网格绘制内容并判断点击位置。`GroupWindow` 通过 `IGroupWindowActions` 调用应用命令。
+### 分组拖动、网格和持久化
 
-连接 Explorer 后自动启用组内绘制。分组保存有序的 Shell 绝对解析名，DeskContainer 在组内绘制入组项，Explorer 绘制其余桌面。拖入、跨组和移出引用项只更新布局，原桌面路径和坐标保留。Explorer 的键盘导航仍可访问入组项。 [ADR 0003](adr/0003-group-only-desktop-takeover.md)
+1. App 从 Windows 枚举显示器，取得工作区与 DPI。分组拖动和缩放时，Core 根据抓取偏移、目标 DPI、相邻分组矩形与吸附设置计算目标矩形。
+2. App 应用窗口位置并驱动吸附反馈。组内绘制、点击和滚动使用同一套 Core 网格几何，窗口层持有当前选中项和首个可见行。
+3. 松手后，Core 把窗口矩形换算为相对工作区的 DIP。App 保存布局，再更新已提交的窗口状态。显示器缺失时，恢复计算按主显示器可见区域临时放置分组。 [GroupPlacement](../src/DeskContainer.Core/Layout/GroupPlacement.cs) · [GroupGrid](../src/DeskContainer.Core/Layout/GroupGrid.cs) · [GroupCommands](../src/DeskContainer.App/Groups/GroupCommands.cs)
 
-双击按系统默认方式打开，右键可打开、查看属性、移出分组或转移到其他分组。`GroupItemCatalog` 缓存由 Windows 提取的名称和图标。
+### Shell 拖放、桌面裁剪和恢复
 
-窗口坐标和尺寸继续按显示器工作区存为 DIP。松手后保存窗口位置和尺寸。启动和“恢复布局”以保存的成员顺序重建组内网格。Windows 层的 Explorer 定位接口由 Shell 探针继续使用。
+1. Windows 的 OLE 拖放适配器读取 Shell ID 列表或文件路径，通过应用提供的策略选择拖放效果。App 验证桌面快照中存在该项，再调用 Core 更新分组引用及顺序。组内排序、跨组移动和移出提交的是布局引用，Explorer 继续管理实际桌面文件。
+2. App 的恢复子进程读取已提交的布局与 Explorer 图标边界，并向 Core 提供文件身份信息。Core 计算要扣除的图标矩形。入组范围与散落图标或未识别项目重叠时，保留对应范围的原生绘制。
+3. Windows 在当前图标窗口上应用区域，并记录恢复所需的原区域与状态。恢复子进程监听正常退出请求和宿主进程退出。Explorer 重建后，宿主重新检查视图、重建 Shell 会话并接上新的恢复流程。 [FileDropTarget](../src/DeskContainer.Windows/Shell/FileDropTarget.cs) · [DesktopTakeoverLayout](../src/DeskContainer.Core/Layout/DesktopTakeoverLayout.cs) · [DesktopTakeoverWatch](../src/DeskContainer.App/Desktop/DesktopTakeoverWatch.cs) · [DesktopIconClip](../src/DeskContainer.Windows/Shell/DesktopIconClip.cs) · [桌面接管 ADR](adr/0003-group-only-desktop-takeover.md)
 
-独立恢复进程负责设置和归还裁剪区域，退出或强杀时让 Explorer 恢复绘制。新版启动时也能处理旧版全量接管留下的恢复记录。 [组内裁剪与恢复](adr/0002-desktop-group-only-rendering.md)
+主 STA 处理窗口和 OLE 消息。独立 Shell STA 创建、使用和释放主进程的 Shell 会话，负责枚举、图标提取和系统打开操作。恢复进程在自己的 STA 持有独立会话。 [ShellDispatcher](../src/DeskContainer.App/Desktop/ShellDispatcher.cs) · [Program](../src/DeskContainer.App/Program.cs)
 
-### Explorer 与显示器变化
+### Dock 布局和渲染
 
-隐藏的顶层消息窗口接收 `TaskbarCreated` 通知。通知到达时重新注册托盘图标并检查 Shell 会话，确认视图失效后释放旧 COM 对象，等待 Explorer 就绪并重新查询图标。系统也可能因主显示器 DPI 变化发送该通知，处理过程应允许重复执行。 [Win32 任务栏通知](https://learn.microsoft.com/en-us/windows/win32/shell/taskbar#taskbar-creation-notification)
+App 持有 Dock 窗口、鼠标捕获、文件夹展开状态和弹簧动画。每帧用 Core 计算的图标中心、目标尺寸和文件夹卡片位置推进动画，再通过 Windows 的位图与合成接口画到窗口。拖动时用稳定槽位计算插入索引，提交排序时合并拖动期间新增的固定项。 [DockLayout](../src/DeskContainer.Core/Dock/DockLayout.cs) · [DockSettings](../src/DeskContainer.Core/Dock/DockSettings.cs) · [DockWindow](../src/DeskContainer.App/Dock/DockWindow.cs) · [DockComposition](../src/DeskContainer.Windows/Rendering/DockComposition.cs)
 
-显示器变化时重新读取工作区和 DPI。原显示器缺失时，将分组窗体临时放到主屏可见范围，并保留保存的显示器标识。分组按当前显示器 DPI 重建窗内网格。
+分组与 Dock 的具体绘制顺序在 App 的窗口渲染代码里。它们共享 Core 的像素混合计算，原生位图由 Windows 层分配和释放。 [PixelCompositing](../src/DeskContainer.Core/Rendering/PixelCompositing.cs) · [LayeredBitmaps](../src/DeskContainer.Windows/Rendering/LayeredBitmaps.cs)
 
-## 数据与发布
+## 数据、兼容与验证
 
-- 布局保存到 `%LOCALAPPDATA%\DeskContainer\layout.json`，包含 `schemaVersion`、分组 ID、标题、显示器标识、工作区内的分组矩形和有序成员标识。旧分区路径和移入记录仅作为历史数据随原有布局保存。旧分区文件可通过资源管理器访问。 [旧版分区存储](copy-based-zone-storage.md)
-- 使用 `System.Text.Json` 源生成。保存时先写同目录临时文件，再替换正式文件并保留上一份有效备份。加载失败时尝试读取备份。遇到高于当前程序可识别版本的布局时保留原文件，并提示用户。 [JSON 源生成文档](https://learn.microsoft.com/en-us/dotnet/standard/serialization/system-text-json/source-generation)
-- [`global.json`](../global.json) 严格锁定 SDK `11.0.100`。`App` 和 `Settings` 均启用 `PublishAot`，两个类库启用 AOT 兼容性分析。Win32 入口用 `LibraryImport`，适用的 COM 接口使用 `GeneratedComInterface`。`IShellWindows` 等 `IDispatch` 入口使用封装在 `Windows` 内的原生 ABI 绑定。 [Native AOT 发布与限制](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/) · [COM 源生成文档](https://learn.microsoft.com/en-us/dotnet/standard/native-interop/comwrappers-source-generation)
+- App 将布局保存到 `%LOCALAPPDATA%\DeskContainer\layout.json`。布局包含版本、分组 ID、显示器、DIP 矩形和有序成员引用。文件通过同目录临时文件提交，保留有效备份及高版本只读保护。旧版实体移入记录继续随布局保存。 [LayoutStore](../src/DeskContainer.App/Infrastructure/LayoutStore.cs) · [旧版分区存储](copy-based-zone-storage.md)
+- 主程序与设置程序通过 `AppSettingsStore` 共享便携目录中的 `DeskContainer.config.json`。配置更新在命名互斥量下读取、修改并替换文件。布局、配置和恢复记录使用源生成 JSON。 [AppSettingsStore](../src/DeskContainer.Core/Configuration/AppSettings.cs) · [DesktopIconClip](../src/DeskContainer.Windows/Shell/DesktopIconClip.cs)
+- Release 构建与测试覆盖配置和旧布局兼容、分组吸附与网格、裁剪区域恢复及 Dock 布局等路径。完整便携版包含主程序和独立设置程序。系统版本矩阵及发布方式见 [发布与打包](publishing.md)。
 
-在仓库根目录执行 Release 构建和原生发布。桌面验收使用包含独立设置程序的完整发布产物。打包步骤和依赖选择见 [发布与打包](publishing.md)。
+## 设计背景
 
-```powershell
-dotnet build DeskContainer.slnx -c Release
-.\tools\Publish-DeskContainer.ps1
-```
-
-## 实施顺序与验收
-
-| 阶段 | 完成条件 |
-| --- | --- |
-| 1. Shell 互操作 | 发布 `win-x64` 原型，在 Windows 10 和 Windows 11 的交互式桌面上，用测试快捷方式完成读取、移动、读回、恢复。覆盖自动排列和网格对齐。已在 Windows 11 build 26300 用 Native AOT 产物实测读取、选中、批量定位、读回和恢复；自动排列开启阻止、网格关闭状态和 Windows 10 矩阵仍待验证。详见[阶段 1 验证报告](stage1-shell-interop.md)。 |
-| 2. 可拖动分组 | 创建分组并加入桌面项，验证鼠标释放后分组位置、组内点击和 Shell 打开，以及原桌面项的位置。 |
-| 3. 布局恢复 | 验证旧版布局加载、窗口位置和成员顺序恢复、显示器切换和备份恢复。 |
-首版的兼容性基线为 Windows 10 21H2（Build 19044），验证矩阵包含 Windows 10 LTSC 2021、Windows 10 22H2 和 Windows 11 25H2。Windows 10 22H2 家庭版和专业版的兼容性以项目对实际 AOT 产物的验收结果为准。 [Windows 版本与内部版本号](https://learn.microsoft.com/en-us/windows/release-health/supported-versions-windows-client) · [.NET 支持的 Windows 版本](https://learn.microsoft.com/en-us/dotnet/core/install/windows#supported-versions)
+分组布局和配置界面的职责划分参考了 PowerToys FancyZones，Explorer 重连参考了 Lively Wallpaper 的任务栏重建处理。Shell 定位原型及交互桌面验收记录见 [阶段 1 Shell 互操作](stage1-shell-interop.md) 和 [组内裁剪 ADR](adr/0002-desktop-group-only-rendering.md)。

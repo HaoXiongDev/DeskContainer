@@ -7,6 +7,23 @@ namespace DeskContainer.Tests;
 
 public sealed class DesktopTakeoverLayoutTests
 {
+    [Fact]
+    public void ClipLeavesOverlappingUngroupedAndUnidentifiedIconsVisible()
+    {
+        DesktopIconArea[] icons =
+        [
+            new("grouped", new(0, 0, 20, 20)),
+            new("ungrouped", new(19, 0, 20, 20)),
+            new("paired", new(40, 0, 20, 20)),
+            new("neighbor", new(45, 0, 20, 20)),
+            new("unresolved", new(70, 0, 20, 20)),
+            new(null, new(72, 0, 10, 10)),
+        ];
+        var grouped = new HashSet<string>(["GROUPED", "PAIRED", "NEIGHBOR", "UNRESOLVED"], StringComparer.OrdinalIgnoreCase);
+
+        Assert.Equal([icons[2].Bounds, icons[3].Bounds], DesktopTakeoverLayout.ClipAreas(icons, grouped));
+    }
+
     private static readonly DesktopIconIdentity Identity = new(7, 42);
 
     [Fact]
@@ -74,7 +91,7 @@ public sealed class DesktopTakeoverLayoutTests
         group.Members = ["before", "recorded", "after"];
         var recorded = new DesktopIconPlacement("recorded", "DISPLAY1", 12, 34, Identity);
         DesktopTakeoverLayout.Put(layout, recorded);
-        var replacement = new TakeoverDesktopItem("recorded", null, new(7, 43));
+        var replacement = new DesktopIconIdentity(7, 43);
 
         Assert.False(DesktopTakeoverLayout.SameIdentity(recorded, replacement));
         Assert.Equal(["before", "recorded", "after"], group.Members);

@@ -27,6 +27,14 @@ internal static unsafe class IconClippingProbe
 
     public static int Run()
     {
+        // Keep the fixture and the region readback in the same physical pixel space.
+        nint previous = Win32.SetThreadDpiAwarenessContext((nint)(-4));
+        try { return Verify(); }
+        finally { if (previous != 0) Win32.SetThreadDpiAwarenessContext(previous); }
+    }
+
+    private static int Verify()
+    {
         if (!Win32.InitializeListViewControls())
             throw new InvalidOperationException("Could not initialize the test list view control.");
 

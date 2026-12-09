@@ -1,7 +1,6 @@
 using System.Text.Json;
 using DeskContainer.App;
 using DeskContainer.Core;
-using DeskContainer.Windows;
 using Xunit;
 
 namespace DeskContainer.Tests;
@@ -54,7 +53,7 @@ public sealed class AppSettingsTests
 
         var snap = new GroupSnap([new(100, 100, 200, 180)], [new("main", new(0, 0, 1000, 800), 96, true)],
             settings.GroupSnap);
-        var proposed = new Win32.Rect(311, 105, 160, 140);
+        var proposed = new LayoutRect(311, 105, 160, 140);
         Assert.Equal(proposed, snap.Apply(proposed));
     }
 
@@ -103,10 +102,10 @@ public sealed class AppSettingsTests
     [Fact]
     public void TransparencyOnlyAffectsBackgroundCoverage()
     {
-        uint backdrop = LayeredGroupSurface.Composite(0x80FF00, 0, 0xFFFFFF, 128);
+        uint backdrop = PixelCompositing.Composite(0x80FF00, 0, 0xFFFFFF, 128);
         Assert.Equal(0x80408000u, backdrop);
-        Assert.Equal(0xFF906030u, LayeredGroupSurface.Composite(0x80FF00, 0x906030, 0x906030, 30));
-        Assert.Equal(0x80402010u, LayeredGroupSurface.Composite(0x80FF00, 0x402010, 0xBF9F8F, 0));
+        Assert.Equal(0xFF906030u, PixelCompositing.Composite(0x80FF00, 0x906030, 0x906030, 30));
+        Assert.Equal(0x80402010u, PixelCompositing.Composite(0x80FF00, 0x402010, 0xBF9F8F, 0));
     }
 
     [Theory]
@@ -144,9 +143,9 @@ public sealed class AppSettingsTests
     [Fact]
     public void ShadowCompositesUnderContentWithThemeSpecificColor()
     {
-        Assert.Equal(0xA0000000u, LayeredGroupSurface.Composite(0, 0, 0xFFFFFF, 0, 160));
-        Assert.Equal(0xA0A0A0A0u, LayeredGroupSurface.Composite(0, 0, 0xFFFFFF, 0, 160, true));
-        Assert.Equal(0xFF906030u, LayeredGroupSurface.Composite(0, 0x906030, 0x906030, 0, 242, true));
+        Assert.Equal(0xA0000000u, PixelCompositing.Composite(0, 0, 0xFFFFFF, 0, 160));
+        Assert.Equal(0xA0A0A0A0u, PixelCompositing.Composite(0, 0, 0xFFFFFF, 0, 160, true));
+        Assert.Equal(0xFF906030u, PixelCompositing.Composite(0, 0x906030, 0x906030, 0, 242, true));
         Assert.Equal(0, GroupAppearanceSettings.GetBackgroundAlpha(100));
     }
 

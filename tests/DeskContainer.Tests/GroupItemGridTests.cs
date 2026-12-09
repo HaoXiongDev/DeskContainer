@@ -1,4 +1,5 @@
 using DeskContainer.App;
+using DeskContainer.Core;
 using DeskContainer.Windows;
 using Xunit;
 
@@ -19,14 +20,14 @@ public sealed class GroupItemGridTests
         Win32.Rect viewport = new(0, 0, 900, 400);
         string[] members = ["first item", "second item"];
 
-        Assert.Equal(expectedPixels, metrics.IconSize);
-        Assert.True(metrics.CellWidth > expectedPixels);
-        Assert.True(metrics.CellHeight > expectedPixels + 2 * font.LineHeight);
+        Assert.Equal(expectedPixels, metrics.Geometry.IconSize);
+        Assert.True(metrics.Geometry.CellWidth > expectedPixels);
+        Assert.True(metrics.Geometry.CellHeight > expectedPixels + 2 * font.LineHeight);
 
         var size = grid.Fit(members.Length, viewport, viewport, Scale);
         Win32.Rect fitted = new(0, 0, size.X, size.Y);
-        Win32.Point second = new(Scale(4) + metrics.CellWidth + metrics.CellWidth / 2,
-            Scale(GroupItemGrid.HeaderHeight + 4) + metrics.CellHeight - 1);
+        Win32.Point second = new(Scale(4) + metrics.Geometry.CellWidth + metrics.Geometry.CellWidth / 2,
+            Scale(GroupGridLayout.HeaderHeight + 4) + metrics.Geometry.CellHeight - 1);
         Assert.Equal(members[1], grid.Hit(second, fitted, members, Scale));
     }
 }

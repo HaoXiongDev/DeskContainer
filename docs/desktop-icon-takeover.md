@@ -20,7 +20,7 @@ DeskContainer 接管桌面图标的显示、布局和交互。桌面上的散落
 
 ## 布局文件与图标清单
 
-扩展现有的 `layout.json`，在同一次保存中提交分组布局和散落图标位置。现有布局已经保存分组的 ID、标题、所在显示器、区域矩形和有序的 `Members`。升级格式版本时，保留旧布局的分组顺序、成员顺序、分区路径和实体移入记录，并沿用布局备份及高版本只读保护。[现有布局模型](../src/DeskContainer.Core/Layout.cs) · [布局读写](../src/DeskContainer.App/LayoutStore.cs)
+扩展现有的 `layout.json`，在同一次保存中提交分组布局和散落图标位置。现有布局已经保存分组的 ID、标题、所在显示器、区域矩形和有序的 `Members`。升级格式版本时，保留旧布局的分组顺序、成员顺序、分区路径和实体移入记录，并沿用布局备份及高版本只读保护。[现有布局模型](../src/DeskContainer.Core/Layout/Layout.cs) · [布局读写](../src/DeskContainer.App/Infrastructure/LayoutStore.cs)
 
 | 数据 | 保存内容 |
 | --- | --- |
@@ -34,7 +34,7 @@ DeskContainer 接管桌面图标的显示、布局和交互。桌面上的散落
 
 ## 读取不到图标时
 
-在桌面成功枚举之前，保留原有布局。桌面枚举失败、视图失效或某些项目的身份读取失败时，继续使用最近一次可靠的清单作为只读画面，等重新枚举。图标图片提取失败时可绘制通用图标，项目仍保留其位置和名称。快捷方式文件还在但打开目标失败时，继续显示快捷方式，并在打开时反馈结果。[现有快照的逐项失败信息](../src/DeskContainer.Windows/DesktopSnapshot.cs)
+在桌面成功枚举之前，保留原有布局。桌面枚举失败、视图失效或某些项目的身份读取失败时，继续使用最近一次可靠的清单作为只读画面，等重新枚举。图标图片提取失败时可绘制通用图标，项目仍保留其位置和名称。快捷方式文件还在但打开目标失败时，继续显示快捷方式，并在打开时反馈结果。[现有快照的逐项失败信息](../src/DeskContainer.Windows/Shell/DesktopSnapshot.cs)
 
 有可用清单时，先跳过当前找不到的项目。完整枚举及复核都确认某项目已离开该来源后，标记为缺失，并保留它的分组、成员顺序或散落坐标。盒内剩余图标保持相对顺序并紧凑排列。后续确认原项目重新出现时，它按保存的顺序或坐标恢复。散落坐标已被占用时，为恢复项找一个相邻空位。
 
@@ -60,7 +60,7 @@ DeskContainer 接管桌面图标的显示、布局和交互。桌面上的散落
 ## Explorer 崩溃与重建
 
 1. 桌面视图失效时，取消尚未提交的拖动，暂停拖放、Shell 操作和布局变更。屏幕可以保留最后一帧自绘画面供查看。
-2. 释放旧 Shell 会话，等可用的新桌面视图出现。`TaskbarCreated` 是触发核对的信号，主屏 DPI 变化也可能发出此消息。比较进程身份和重新取得的视图，确认是否发生替换。[当前重连逻辑](../src/DeskContainer.App/ApplicationHost.cs#L95) · [任务栏创建通知](https://learn.microsoft.com/en-us/windows/win32/shell/taskbar#taskbar-creation-notification)
+2. 释放旧 Shell 会话，等可用的新桌面视图出现。`TaskbarCreated` 是触发核对的信号，主屏 DPI 变化也可能发出此消息。比较进程身份和重新取得的视图，确认是否发生替换。[当前重连逻辑](../src/DeskContainer.App/Host/ApplicationHost.cs#L94) · [任务栏创建通知](https://learn.microsoft.com/en-us/windows/win32/shell/taskbar#taskbar-creation-notification)
 3. 通过新会话重新枚举项目，按已保存的布局生成首帧。只有新视图可用、自绘画面已准备好且接管仍启用时，才为新视图记录原始状态、重新隐藏原生层并恢复交互。
 4. 重连、枚举或绘制失败时，保持暂停或退出接管，由 Explorer 管理新桌面。旧恢复记录只适用于旧视图。
 

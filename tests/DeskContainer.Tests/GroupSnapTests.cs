@@ -1,19 +1,19 @@
 using DeskContainer.App;
-using DeskContainer.Windows;
+using DeskContainer.Core;
 using Xunit;
 
 namespace DeskContainer.Tests;
 
 public sealed class GroupSnapTests
 {
-    private static readonly DesktopMonitor Primary = new("primary", new(0, 0, 1000, 800), 96, true);
+    private static readonly LayoutMonitor Primary = new("primary", new(0, 0, 1000, 800), 96, true);
 
     [Fact]
     public void AdjacentGroupsKeepGapAndAlignTopEdges()
     {
         var snap = new GroupSnap([new(100, 100, 200, 180)], [Primary], new());
 
-        Assert.Equal(new Win32.Rect(306, 100, 160, 140), snap.Apply(new(311, 105, 160, 140)));
+        Assert.Equal(new LayoutRect(306, 100, 160, 140), snap.Apply(new(311, 105, 160, 140)));
     }
 
     [Fact]
@@ -21,7 +21,7 @@ public sealed class GroupSnapTests
     {
         var snap = new GroupSnap([new(100, 115, 200, 180), new(90, 15, 400, 79)], [Primary], new());
 
-        Assert.Equal(new Win32.Rect(306, 100, 160, 140), snap.Apply(new(311, 105, 160, 140)));
+        Assert.Equal(new LayoutRect(306, 100, 160, 140), snap.Apply(new(311, 105, 160, 140)));
     }
 
     [Fact]
@@ -38,18 +38,18 @@ public sealed class GroupSnapTests
     [Fact]
     public void DestinationMonitorDpiScalesGapAndThreshold()
     {
-        var secondary = new DesktopMonitor("secondary", new(1000, 0, 1000, 800), 144, false);
+        var secondary = new LayoutMonitor("secondary", new(1000, 0, 1000, 800), 144, false);
         var snap = new GroupSnap([new(1100, 100, 200, 180)], [Primary, secondary], new());
 
-        Assert.Equal(new Win32.Rect(1309, 100, 160, 140), snap.Apply(new(1322, 105, 160, 140)));
+        Assert.Equal(new LayoutRect(1309, 100, 160, 140), snap.Apply(new(1322, 105, 160, 140)));
     }
 
     [Fact]
     public void DistantAndOffscreenEdgesDoNotAttractTheWindow()
     {
         var snap = new GroupSnap([new(100, 100, 200, 180), new(600, 100, 192, 180)], [Primary], new());
-        var distant = new Win32.Rect(309, 400, 160, 140);
-        var nearScreenEdge = new Win32.Rect(793, 140, 205, 140);
+        var distant = new LayoutRect(309, 400, 160, 140);
+        var nearScreenEdge = new LayoutRect(793, 140, 205, 140);
 
         Assert.Equal(distant, snap.Apply(distant));
         Assert.Equal(nearScreenEdge, snap.Apply(nearScreenEdge));
@@ -85,7 +85,7 @@ public sealed class GroupSnapTests
         var snap = new GroupSnap([new(100, 100, 200, 180)], [Primary], new());
 
         var aligned = Apply(108);
-        Assert.Equal(new Win32.Rect(100, 286, 200, 140), aligned);
+        Assert.Equal(new LayoutRect(100, 286, 200, 140), aligned);
         Assert.Equal(new SnapGlow(0, new EdgeGlow(GlowSide.Top, 100, 300, 100, Snapped: true)),
             snap.GetGlow(aligned).Vertical);
         Assert.Equal(100, Apply(116).Left);
@@ -93,7 +93,7 @@ public sealed class GroupSnapTests
         Assert.Equal(111, Apply(111).Left);
         Assert.Equal(100, Apply(109).Left);
 
-        Win32.Rect Apply(int left) => snap.ApplyResize(new(left, 286, 300 - left, 140), GlowSide.Left, null, 140, 100);
+        LayoutRect Apply(int left) => snap.ApplyResize(new(left, 286, 300 - left, 140), GlowSide.Left, null, 140, 100);
     }
 
     [Fact]
@@ -101,7 +101,7 @@ public sealed class GroupSnapTests
     {
         var snap = new GroupSnap([new(100, 100, 200, 180)], [Primary], new());
 
-        Assert.Equal(new Win32.Rect(306, 100, 160, 180),
+        Assert.Equal(new LayoutRect(306, 100, 160, 180),
             snap.ApplyResize(new(306, 100, 160, 173), null, GlowSide.Bottom, 140, 100));
     }
 
@@ -110,7 +110,7 @@ public sealed class GroupSnapTests
     {
         var snap = new GroupSnap([new(100, 100, 200, 180), new(306, 0, 200, 94)], [Primary], new());
 
-        Assert.Equal(new Win32.Rect(306, 100, 194, 160),
+        Assert.Equal(new LayoutRect(306, 100, 194, 160),
             snap.ApplyResize(new(312, 106, 188, 154), GlowSide.Left, GlowSide.Top, 140, 100));
     }
 
@@ -118,8 +118,8 @@ public sealed class GroupSnapTests
     public void ResizingDoesNotAlignWithDistantGroupsOrShrinkBelowMinimumSize()
     {
         var snap = new GroupSnap([new(100, 100, 130, 180)], [Primary], new());
-        var tooNarrow = new Win32.Rect(90, 286, 140, 140);
-        var distant = new Win32.Rect(108, 350, 160, 140);
+        var tooNarrow = new LayoutRect(90, 286, 140, 140);
+        var distant = new LayoutRect(108, 350, 160, 140);
 
         Assert.Equal(tooNarrow, snap.ApplyResize(tooNarrow, GlowSide.Left, null, 140, 100));
         Assert.Equal(distant, snap.ApplyResize(distant, GlowSide.Left, null, 140, 100));
@@ -128,8 +128,8 @@ public sealed class GroupSnapTests
     [Fact]
     public void ResizeAlignmentUsesMonitorDpiAndHonorsDisabledSnapping()
     {
-        var secondary = new DesktopMonitor("secondary", new(1000, 0, 1000, 800), 144, false);
-        var raw = new Win32.Rect(1114, 289, 236, 140);
+        var secondary = new LayoutMonitor("secondary", new(1000, 0, 1000, 800), 144, false);
+        var raw = new LayoutRect(1114, 289, 236, 140);
         var snap = new GroupSnap([new(1100, 100, 250, 180)], [Primary, secondary], new());
         var disabled = new GroupSnap([new(1100, 100, 250, 180)], [Primary, secondary], new() { Enabled = false });
 

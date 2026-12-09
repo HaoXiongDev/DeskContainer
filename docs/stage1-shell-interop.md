@@ -20,7 +20,7 @@
 
 | 文件 | 作用 |
 | --- | --- |
-| [`DesktopShellSession.cs`](../src/DeskContainer.Windows/DesktopShellSession.cs) | 公开 API：`Open`、`ReadSnapshot`、`MoveItems`、`Dispose`；STA 亲和检查与 COM 生命周期 |
+| [`DesktopShellSession.cs`](../src/DeskContainer.Windows/Shell/DesktopShellSession.cs) | 公开 API：`Open`、`ReadSnapshot`、`MoveItems`、`Dispose`；STA 亲和检查与 COM 生命周期 |
 | [`Interop/ComInterfaces.cs`](../src/DeskContainer.Windows/Interop/ComInterfaces.cs) | `GeneratedComInterface` + `PreserveSig` 的 `IServiceProvider`、`IOleWindow`、`IShellBrowser`、`IFolderView`、`IEnumIDList` |
 | [`Interop/ShellWindows.cs`](../src/DeskContainer.Windows/Interop/ShellWindows.cs) | `IShellWindows` 原生 vtable（`FindWindowSW` 为槽位 15） |
 | [`Interop/NativeMethods.cs`](../src/DeskContainer.Windows/Interop/NativeMethods.cs) | `LibraryImport` 入口、IID/CLSID、`SVGIO`/`SVSI`/`SIGDN` 常量 |

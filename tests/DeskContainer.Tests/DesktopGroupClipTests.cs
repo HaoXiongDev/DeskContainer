@@ -14,7 +14,7 @@ public sealed class DesktopGroupClipTests
         using var fixture = new IconWindow();
         fixture.SetRegion(280);
         string? original = WindowDrawingRegion.ReadSignature(fixture.Handle);
-        var clip = new DesktopGroupClip(record);
+        var clip = new DesktopIconClip(record);
 
         Assert.True(clip.Update(fixture.View, [fixture.Hole(30)]));
         Assert.False(fixture.DrawsAt(35));
@@ -26,7 +26,7 @@ public sealed class DesktopGroupClipTests
         Assert.False(fixture.DrawsAt(75));
         Assert.False(fixture.DrawsAt(300));
 
-        Assert.True(new DesktopGroupClip(record).Restore(fixture.View));
+        Assert.True(new DesktopIconClip(record).Restore(fixture.View));
         Assert.Equal(original, WindowDrawingRegion.ReadSignature(fixture.Handle));
         Assert.False(File.Exists(record));
     }
@@ -38,7 +38,7 @@ public sealed class DesktopGroupClipTests
         string record = Path.Combine(workspace.DataDirectory, "clip.json");
         using var fixture = new IconWindow();
         fixture.SetRegion(280);
-        var clip = new DesktopGroupClip(record);
+        var clip = new DesktopIconClip(record);
         Assert.True(clip.Update(fixture.View, [fixture.Hole(30)]));
 
         fixture.SetRegion(250);

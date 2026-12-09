@@ -97,7 +97,7 @@ public sealed partial class SettingsWindow : Window
                         BackgroundTransparency = (int)BackgroundTransparency.Value,
                     },
                     Groups = groups,
-                    Dock = DockSettings.IsSupported ? current.Dock with
+                    Dock = DockPlatform.IsSupported ? current.Dock with
                     {
                         Enabled = DockEnabled.IsOn,
                         AutoHide = DockAutoHide.IsOn,
@@ -141,11 +141,11 @@ public sealed partial class SettingsWindow : Window
 
     private void Display(AppSettings settings)
     {
-        DockEnabled.IsEnabled = DockSettings.IsSupported;
-        DockEnabled.IsOn = DockSettings.IsSupported && settings.Dock.Enabled;
+        DockEnabled.IsEnabled = DockPlatform.IsSupported;
+        DockEnabled.IsOn = DockPlatform.IsSupported && settings.Dock.Enabled;
         DockAutoHide.IsOn = settings.Dock.AutoHide;
         DockAutoHide.IsEnabled = DockEnabled.IsOn;
-        DockHelp.Text = DockSettings.IsSupported
+        DockHelp.Text = DockPlatform.IsSupported
             ? "从资源管理器拖入应用、文件或文件夹以固定。开启自动隐藏后，把鼠标移到任务栏正上方的 Dock 位置即可唤出。"
             : "Dock 需要 Windows 11。";
         SnapEnabled.IsOn = settings.GroupSnap.Enabled;
@@ -164,7 +164,7 @@ public sealed partial class SettingsWindow : Window
 
     private void OnDockToggled(object sender, RoutedEventArgs args)
     {
-        if (DockAutoHide is not null) DockAutoHide.IsEnabled = DockSettings.IsSupported && DockEnabled.IsOn;
+        if (DockAutoHide is not null) DockAutoHide.IsEnabled = DockPlatform.IsSupported && DockEnabled.IsOn;
     }
 
     private void OnThemeChanged(object sender, SelectionChangedEventArgs args)
@@ -176,7 +176,7 @@ public sealed partial class SettingsWindow : Window
 
     private void ApplyTheme()
     {
-        Navigation.RequestedTheme = new GroupAppearanceSettings { Theme = _theme }.IsLight()
+        Navigation.RequestedTheme = new GroupAppearanceSettings { Theme = _theme }.IsLight(DesktopAppearance.IsSystemLight)
             ? ElementTheme.Light : ElementTheme.Dark;
         UpdateTransparencyPreview();
     }
@@ -194,7 +194,7 @@ public sealed partial class SettingsWindow : Window
     private void PostPreview(nuint value)
     {
         if (_desktopOwner != 0)
-            Win32.PostMessage(_desktopOwner, GroupAppearanceSettings.TransparencyPreviewMessage, value, Environment.ProcessId);
+            Win32.PostMessage(_desktopOwner, DesktopAppearance.TransparencyPreviewMessage, value, Environment.ProcessId);
     }
 
     private void UpdateTransparencyPreview()
