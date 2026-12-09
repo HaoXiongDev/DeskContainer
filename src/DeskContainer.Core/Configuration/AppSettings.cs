@@ -8,7 +8,6 @@ public sealed class AppSettings
     public GroupSnapSettings GroupSnap { get; init; } = new();
     public NewGroupSettings NewGroup { get; init; } = new();
     public GroupAppearanceSettings? Appearance { get; init; }
-    public DockSettings Dock { get; init; } = new();
     public Dictionary<Guid, GroupPreferences> Groups { get; init; } = [];
 
     public GroupAppearanceSettings ResolveAppearance() =>
@@ -176,10 +175,6 @@ public static class AppSettingsStore
             throw new InvalidDataException("外观设置无效，背景透明度应为 0 至 100%。");
         if (settings.Groups.Any(pair => pair.Key == Guid.Empty || string.IsNullOrWhiteSpace(pair.Value?.Title)))
             throw new InvalidDataException("分组名称不能为空。");
-        if (settings.Dock.Items is { } items && (items.Count > DockSettings.MaximumItems ||
-                items.Any(item => item is null || !Enum.IsDefined(item.Kind) ||
-                    (item.Kind == DockItemKind.ShellItem && string.IsNullOrWhiteSpace(item.Target)))))
-            throw new InvalidDataException("Dock 项目配置无效。");
     }
 
     private static void CreateDefaultFile(string path)

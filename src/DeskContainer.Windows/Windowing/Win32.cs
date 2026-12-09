@@ -100,7 +100,6 @@ public static unsafe partial class Win32
     [LibraryImport("user32.dll")] public static partial int ScreenToClient(nint hwnd, ref Point point);
     [LibraryImport("user32.dll")] public static partial nint GetWindow(nint hwnd, uint command);
     [LibraryImport("user32.dll")] public static partial nint GetAncestor(nint hwnd, uint flags);
-    [LibraryImport("user32.dll")] public static partial nint GetForegroundWindow();
     [LibraryImport("user32.dll")] public static partial int SetForegroundWindow(nint hwnd);
     [LibraryImport("user32.dll")] public static partial int IsWindow(nint hwnd);
     [LibraryImport("user32.dll")] public static partial int IsWindowVisible(nint hwnd);
@@ -117,7 +116,6 @@ public static unsafe partial class Win32
     [LibraryImport("user32.dll")] public static partial nint GetWindowDpiAwarenessContext(nint hwnd);
     [LibraryImport("user32.dll")] public static partial int LogicalToPhysicalPointForPerMonitorDPI(nint hwnd, ref Point point);
     [LibraryImport("user32.dll")] public static partial int PhysicalToLogicalPointForPerMonitorDPI(nint hwnd, ref Point point);
-    [LibraryImport("user32.dll")] public static partial nint MonitorFromPoint(Point point, uint flags);
     [LibraryImport("user32.dll")] public static partial int EnumDisplayMonitors(nint dc, nint clip, delegate* unmanaged[Stdcall]<nint, nint, Rect*, nint, int> callback, nint data);
     [LibraryImport("user32.dll", EntryPoint = "GetMonitorInfoW")] public static partial int GetMonitorInfo(nint monitor, ref MonitorInfo info);
     [LibraryImport("user32.dll", EntryPoint = "EnumDisplayDevicesW", StringMarshalling = StringMarshalling.Utf16)] public static partial int EnumDisplayDevices(string device, uint index, DisplayDevice* value, uint flags);
@@ -208,17 +206,6 @@ public static unsafe partial class Win32
         };
         var mesh = new GradientRectangle(0, 1);
         GradientFill(dc, vertices, 2, &mesh, 1, vertical ? 1u : 0u);
-    }
-
-    public static bool SetRoundedWindowRegion(nint window, int width, int height, int radius)
-    {
-        if (radius == 0) return SetWindowRgn(window, 0, 1) != 0;
-        nint region = CreateRoundRectRgn(0, 0, width, height, 2 * radius, 2 * radius);
-        if (region == 0) return false;
-        // User32 owns the region after SetWindowRgn succeeds.
-        if (SetWindowRgn(window, region, 1) != 0) return true;
-        DeleteObject(region);
-        return false;
     }
 
     public static nint CreateRoundedClipRegion(nint dc, Rect bounds, int radius)

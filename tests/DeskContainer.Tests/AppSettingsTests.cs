@@ -16,13 +16,13 @@ public sealed class AppSettingsTests
 
         Assert.Null(notice);
         Assert.True(settings.GroupSnap.Enabled);
-        Assert.False(settings.Dock.Enabled);
         Assert.Equal(6, settings.GroupSnap.GapDip);
         string path = Path.Combine(workspace.Root, AppSettingsStore.FileName);
         using var document = JsonDocument.Parse(File.ReadAllText(path));
         Assert.Equal(16, document.RootElement.GetProperty("groupSnap").GetProperty("releaseDistanceDip").GetInt32());
         Assert.Equal("Square", document.RootElement.GetProperty("newGroup").GetProperty("cornerStyle").GetString());
         Assert.False(document.RootElement.GetProperty("newGroup").TryGetProperty("moveShortcutsOnDrop", out _));
+        Assert.False(document.RootElement.TryGetProperty("dock", out _));
     }
 
     [Fact]
@@ -41,8 +41,6 @@ public sealed class AppSettingsTests
         var settings = AppSettingsStore.LoadOrCreate(workspace.Root, out string? notice);
 
         Assert.Null(notice);
-        Assert.False(settings.Dock.Enabled);
-        Assert.Contains(settings.Dock.ResolveItems(), item => item.Kind == DockItemKind.Explorer);
         Assert.Equal(12, settings.GroupSnap.GapDip);
         Assert.Equal(10, settings.GroupSnap.SnapDistanceDip);
         Assert.Equal(520, settings.NewGroup.WidthDip);
@@ -58,25 +56,30 @@ public sealed class AppSettingsTests
     }
 
     [Fact]
-    public void DockOrderAndAnExplicitlyEmptyDockRoundTrip()
+    public void LegacyDockConfigurationKeepsGroupSettingsReadable()
     {
         using var workspace = new TestWorkspace();
         string path = Path.Combine(workspace.Root, AppSettingsStore.FileName);
-        var items = new List<DockItem>
-        {
-            new(DockItemKind.ShellItem, @"C:\Apps\Editor.lnk"),
-            new(DockItemKind.Documents),
-        };
-        AppSettingsStore.Save(path, new AppSettings { Dock = new() { Enabled = true, AutoHide = true, Items = items } });
-        var configured = AppSettingsStore.LoadOrCreate(workspace.Root, out var notice);
-        Assert.Null(notice);
-        Assert.True(configured.Dock.Enabled);
-        Assert.True(configured.Dock.AutoHide);
-        Assert.Equal(items, configured.Dock.ResolveItems());
+        const string json = """
+            {
+              "dock": { "enabled": true, "autoHide": true, "items": [{ "kind": "Settings" }] },
+              "groupSnap": { "gapDip": 12 },
+              "appearance": { "theme": "Dark", "backgroundTransparency": 35 }
+            }
+            """;
+        File.WriteAllText(path, json);
 
-        AppSettingsStore.Save(path, new AppSettings { Dock = configured.Dock with { Items = [] } });
-        Assert.Empty(AppSettingsStore.LoadOrCreate(workspace.Root, out notice).Dock.ResolveItems());
+        var settings = AppSettingsStore.LoadOrCreate(workspace.Root, out string? notice);
         Assert.Null(notice);
+        Assert.Equal(12, settings.GroupSnap.GapDip);
+        Assert.Equal(GroupTheme.Dark, settings.ResolveAppearance().Theme);
+        Assert.Equal(json, File.ReadAllText(path));
+
+        AppSettingsStore.Update(path, current => current);
+        using var saved = JsonDocument.Parse(File.ReadAllText(path));
+        Assert.False(saved.RootElement.TryGetProperty("dock", out _));
+        Assert.Equal(12, saved.RootElement.GetProperty("groupSnap").GetProperty("gapDip").GetInt32());
+        Assert.Equal(35, saved.RootElement.GetProperty("appearance").GetProperty("backgroundTransparency").GetInt32());
     }
 
     [Fact]

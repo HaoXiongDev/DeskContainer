@@ -66,7 +66,6 @@ public sealed partial class SettingsWindow : Window
         SnapPage.Visibility = ReferenceEquals(args.SelectedItem, SnapTab) ? Visibility.Visible : Visibility.Collapsed;
         GroupPage.Visibility = page == "newGroup" ? Visibility.Visible : Visibility.Collapsed;
         GroupManagementPage.Visibility = page == "groups" ? Visibility.Visible : Visibility.Collapsed;
-        DockPage.Visibility = page == "dock" ? Visibility.Visible : Visibility.Collapsed;
         ContentScroll.ChangeView(null, 0, null, disableAnimation: true);
     }
 
@@ -97,11 +96,6 @@ public sealed partial class SettingsWindow : Window
                         BackgroundTransparency = (int)BackgroundTransparency.Value,
                     },
                     Groups = groups,
-                    Dock = DockPlatform.IsSupported ? current.Dock with
-                    {
-                        Enabled = DockEnabled.IsOn,
-                        AutoHide = DockAutoHide.IsOn,
-                    } : current.Dock,
                     GroupSnap = new GroupSnapSettings
                     {
                         Enabled = SnapEnabled.IsOn,
@@ -141,13 +135,6 @@ public sealed partial class SettingsWindow : Window
 
     private void Display(AppSettings settings)
     {
-        DockEnabled.IsEnabled = DockPlatform.IsSupported;
-        DockEnabled.IsOn = DockPlatform.IsSupported && settings.Dock.Enabled;
-        DockAutoHide.IsOn = settings.Dock.AutoHide;
-        DockAutoHide.IsEnabled = DockEnabled.IsOn;
-        DockHelp.Text = DockPlatform.IsSupported
-            ? "从资源管理器拖入应用、文件或文件夹以固定。开启自动隐藏后，把鼠标移到任务栏正上方的 Dock 位置即可唤出。"
-            : "Dock 需要 Windows 11。";
         SnapEnabled.IsOn = settings.GroupSnap.Enabled;
         GlowEnabled.IsOn = settings.GroupSnap.GlowEnabled;
         SnapGap.Value = settings.GroupSnap.GapDip;
@@ -160,11 +147,6 @@ public sealed partial class SettingsWindow : Window
         CornerStyle.SelectedIndex = (int)appearance.CornerStyle;
         BackgroundTransparency.Value = GroupAppearanceSettings.ClampBackgroundTransparency(appearance.BackgroundTransparency);
         UpdateTransparencyPreview();
-    }
-
-    private void OnDockToggled(object sender, RoutedEventArgs args)
-    {
-        if (DockAutoHide is not null) DockAutoHide.IsEnabled = DockPlatform.IsSupported && DockEnabled.IsOn;
     }
 
     private void OnThemeChanged(object sender, SelectionChangedEventArgs args)

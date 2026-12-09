@@ -1,6 +1,6 @@
 # DeskContainer 架构设计
 
-DeskContainer 在 Windows 交互会话中管理桌面分组，并在 Windows 11 上提供可选 Dock。主程序使用 .NET Native AOT、Win32 和 Windows Shell COM，设置界面由独立的 WinUI 3 进程提供。
+DeskContainer 在 Windows 交互会话中管理桌面分组。主程序使用 .NET Native AOT、Win32 和 Windows Shell COM，设置界面由独立的 WinUI 3 进程提供。
 
 ## 项目依赖与职责
 
@@ -15,10 +15,10 @@ flowchart LR
 
 | 层 | 职责 | 源码位置 |
 | --- | --- | --- |
-| **Core** | 定义分组、Dock、配置和布局的数据模型。计算窗口位置、显示器工作区内的恢复位置、网格、碰撞、吸附、图标排序及裁剪区域。Dock 的图标尺寸、悬停放大目标、插入槽位和文件夹预览位置也在这里计算。像素混合和文字阴影使用数组与数值。 | [Layout](../src/DeskContainer.Core/Layout) · [Dock](../src/DeskContainer.Core/Dock) · [Rendering](../src/DeskContainer.Core/Rendering) · [Configuration](../src/DeskContainer.Core/Configuration) |
-| **Windows** | 封装 HWND、窗口消息、Z 顺序、显示器和系统外观。管理 Shell COM、桌面快照、OLE 拖放、Explorer 绘制区域的应用和恢复，以及 GDI 位图和 DirectComposition 资源。 | [Windowing](../src/DeskContainer.Windows/Windowing) · [Shell](../src/DeskContainer.Windows/Shell) · [Rendering](../src/DeskContainer.Windows/Rendering) · [Interop](../src/DeskContainer.Windows/Interop) |
-| **App** | 启动单实例托盘进程及 UI 消息循环，创建和管理分组与 Dock 窗口。把原生输入转换成 Core 能消费的数据，提交布局，调用 Windows 更新桌面和窗口。负责输入状态、动画推进、设置刷新、Explorer 重连及恢复子进程。 | [Host](../src/DeskContainer.App/Host) · [Groups](../src/DeskContainer.App/Groups) · [Dock](../src/DeskContainer.App/Dock) · [Desktop](../src/DeskContainer.App/Desktop) · [Infrastructure](../src/DeskContainer.App/Infrastructure) |
-| **Settings** | 展示并编辑外观、吸附、分组名称、Dock 和新建分组默认值。复用 Core 的配置模型、验证和存储，通过 Windows 提供的窗口消息做透明度预览。 | [SettingsWindow.xaml](../src/DeskContainer.Settings/SettingsWindow.xaml) · [SettingsWindow.xaml.cs](../src/DeskContainer.Settings/SettingsWindow.xaml.cs) |
+| **Core** | 定义分组、配置和布局的数据模型。计算窗口位置、显示器工作区内的恢复位置、网格、碰撞、吸附、图标排序及裁剪区域。像素混合和文字阴影使用数组与数值。 | [Layout](../src/DeskContainer.Core/Layout) · [Rendering](../src/DeskContainer.Core/Rendering) · [Configuration](../src/DeskContainer.Core/Configuration) |
+| **Windows** | 封装 HWND、窗口消息、Z 顺序、显示器和系统外观。管理 Shell COM、桌面快照、OLE 拖放、Explorer 绘制区域的应用和恢复，以及 GDI 位图资源。 | [Windowing](../src/DeskContainer.Windows/Windowing) · [Shell](../src/DeskContainer.Windows/Shell) · [Rendering](../src/DeskContainer.Windows/Rendering) · [Interop](../src/DeskContainer.Windows/Interop) |
+| **App** | 启动单实例托盘进程及 UI 消息循环，创建和管理分组窗口。把原生输入转换成 Core 能消费的数据，提交布局，调用 Windows 更新桌面和窗口。负责输入状态、吸附动效、设置刷新、Explorer 重连及恢复子进程。 | [Host](../src/DeskContainer.App/Host) · [Groups](../src/DeskContainer.App/Groups) · [Desktop](../src/DeskContainer.App/Desktop) · [Infrastructure](../src/DeskContainer.App/Infrastructure) |
+| **Settings** | 展示并编辑外观、吸附、分组名称和新建分组默认值。复用 Core 的配置模型、验证和存储，通过 Windows 提供的窗口消息做透明度预览。 | [SettingsWindow.xaml](../src/DeskContainer.Settings/SettingsWindow.xaml) · [SettingsWindow.xaml.cs](../src/DeskContainer.Settings/SettingsWindow.xaml.cs) |
 
 Core 和 Windows 独立编译。App 在 [LayoutCoordinates](../src/DeskContainer.App/Infrastructure/LayoutCoordinates.cs) 转换布局坐标与 Win32 类型。Core 的公开能力以输入数据、计算结果和少量随一次交互保存的状态为契约，例如 `GroupSnap` 保存吸附与脱离状态。`IGroupWindowActions` 负责把分组窗口的事件交给应用宿主。 [GroupSnap](../src/DeskContainer.Core/Layout/GroupSnap.cs) · [IGroupWindowActions](../src/DeskContainer.App/Groups/IGroupWindowActions.cs)
 
@@ -38,17 +38,16 @@ Core 和 Windows 独立编译。App 在 [LayoutCoordinates](../src/DeskContainer
 
 主 STA 处理窗口和 OLE 消息。独立 Shell STA 创建、使用和释放主进程的 Shell 会话，负责枚举、图标提取和系统打开操作。恢复进程在自己的 STA 持有独立会话。 [ShellDispatcher](../src/DeskContainer.App/Desktop/ShellDispatcher.cs) · [Program](../src/DeskContainer.App/Program.cs)
 
-### Dock 布局和渲染
+### 分组渲染
 
-App 持有 Dock 窗口、鼠标捕获、文件夹展开状态和弹簧动画。每帧用 Core 计算的图标中心、目标尺寸和文件夹卡片位置推进动画，再通过 Windows 的位图与合成接口画到窗口。拖动时用稳定槽位计算插入索引，提交排序时合并拖动期间新增的固定项。 [DockLayout](../src/DeskContainer.Core/Dock/DockLayout.cs) · [DockSettings](../src/DeskContainer.Core/Dock/DockSettings.cs) · [DockWindow](../src/DeskContainer.App/Dock/DockWindow.cs) · [DockComposition](../src/DeskContainer.Windows/Rendering/DockComposition.cs)
-
-分组与 Dock 的具体绘制顺序在 App 的窗口渲染代码里。它们共享 Core 的像素混合计算，原生位图由 Windows 层分配和释放。 [PixelCompositing](../src/DeskContainer.Core/Rendering/PixelCompositing.cs) · [LayeredBitmaps](../src/DeskContainer.Windows/Rendering/LayeredBitmaps.cs)
+App 按窗口状态绘制分组背景、标题和图标，并使用 Core 计算像素混合和文字阴影。Windows 层分配和释放原生位图。 [LayeredGroupSurface](../src/DeskContainer.App/Groups/LayeredGroupSurface.cs) · [PixelCompositing](../src/DeskContainer.Core/Rendering/PixelCompositing.cs) · [GroupBitmap](../src/DeskContainer.Windows/Rendering/GroupBitmap.cs)
 
 ## 数据、兼容与验证
 
 - App 将布局保存到 `%LOCALAPPDATA%\DeskContainer\layout.json`。布局包含版本、分组 ID、显示器、DIP 矩形和有序成员引用。文件通过同目录临时文件提交，保留有效备份及高版本只读保护。旧版实体移入记录继续随布局保存。 [LayoutStore](../src/DeskContainer.App/Infrastructure/LayoutStore.cs) · [旧版分区存储](copy-based-zone-storage.md)
 - 主程序与设置程序通过 `AppSettingsStore` 共享便携目录中的 `DeskContainer.config.json`。配置更新在命名互斥量下读取、修改并替换文件。布局、配置和恢复记录使用源生成 JSON。 [AppSettingsStore](../src/DeskContainer.Core/Configuration/AppSettings.cs) · [DesktopIconClip](../src/DeskContainer.Windows/Shell/DesktopIconClip.cs)
-- Release 构建与测试覆盖配置和旧布局兼容、分组吸附与网格、裁剪区域恢复及 Dock 布局等路径。完整便携版包含主程序和独立设置程序。系统版本矩阵及发布方式见 [发布与打包](publishing.md)。
+- 旧配置中的 Dock 字段会在读取时忽略。用户保存设置后，配置文件按当前模型写入。
+- Release 构建与测试覆盖配置和旧布局兼容、分组吸附与网格和裁剪区域恢复。完整便携版包含主程序和独立设置程序。系统版本矩阵及发布方式见 [发布与打包](publishing.md)。
 
 ## 设计背景
 
