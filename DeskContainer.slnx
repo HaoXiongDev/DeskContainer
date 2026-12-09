@@ -3,20 +3,29 @@
     <Platform Name="Any CPU" />
     <Platform Name="x64" />
     <Platform Name="ARM64" />
-    <ProjectType Name="C#">
-      <Platform Project="*" />
-    </ProjectType>
   </Configurations>
   <Folder Name="/src/">
-    <Project Path="src/DeskContainer.App/DeskContainer.App.csproj" />
-    <Project Path="src/DeskContainer.Core/DeskContainer.Core.csproj" />
-    <Project Path="src/DeskContainer.Settings/DeskContainer.Settings.csproj" />
-    <Project Path="src/DeskContainer.Windows/DeskContainer.Windows.csproj" />
+    <Project Path="src/DeskContainer.App/DeskContainer.App.csproj">
+      <Platform Project="*" />
+    </Project>
+    <Project Path="src/DeskContainer.Core/DeskContainer.Core.csproj">
+      <Platform Project="*" />
+    </Project>
+    <Project Path="src/DeskContainer.Settings/DeskContainer.Settings.csproj">
+      <Platform Project="*" />
+    </Project>
+    <Project Path="src/DeskContainer.Windows/DeskContainer.Windows.csproj">
+      <Platform Project="*" />
+    </Project>
   </Folder>
   <Folder Name="/tools/">
-    <Project Path="tools/DeskContainer.Probe/DeskContainer.Probe.csproj" />
+    <Project Path="tools/DeskContainer.Probe/DeskContainer.Probe.csproj">
+      <Platform Project="*" />
+    </Project>
   </Folder>
   <Folder Name="/tests/">
-    <Project Path="tests/DeskContainer.Tests/DeskContainer.Tests.csproj" />
+    <Project Path="tests/DeskContainer.Tests/DeskContainer.Tests.csproj">
+      <Platform Project="*" />
+    </Project>
   </Folder>
 </Solution>
