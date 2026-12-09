@@ -1,4 +1,12 @@
 <Solution>
+  <Configurations>
+    <Platform Name="Any CPU" />
+    <Platform Name="x64" />
+    <Platform Name="ARM64" />
+    <ProjectType Name="C#">
+      <Platform Project="*" />
+    </ProjectType>
+  </Configurations>
   <Folder Name="/src/">
     <Project Path="src/DeskContainer.App/DeskContainer.App.csproj" />
     <Project Path="src/DeskContainer.Core/DeskContainer.Core.csproj" />

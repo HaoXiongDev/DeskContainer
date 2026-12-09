@@ -1,5 +1,6 @@
 <Project>
   <PropertyGroup>
+    <Platforms>AnyCPU;x64;ARM64</Platforms>
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
     <WarningsAsErrors>$(WarningsAsErrors);nullable</WarningsAsErrors>
   </PropertyGroup>

@@ -2,7 +2,7 @@
 
 DeskContainer 是一个 Windows 桌面图标整理工具。它把桌面上的文件、文件夹和快捷方式显示在可拖动的分组窗口里，原文件保留在原路径。
 
-**Windows x64** · **.NET Native AOT** · **[MIT License](LICENSE)**
+**Windows x64 / ARM64** · **.NET Native AOT** · **[MIT License](LICENSE)**
 
 ## 主要功能
 
@@ -16,7 +16,7 @@ DeskContainer 是一个 Windows 桌面图标整理工具。它把桌面上的文
 
 项目的兼容性基线是 Windows 10 21H2（Build 19044），验证目标包括 Windows 10 LTSC 2021 和 Windows 11。便携版随包提供运行所需的组件。 [发布与兼容性说明](docs/publishing.md)
 
-1. 从便携版目录运行 `DeskContainer.exe`，保留同目录的 `Settings` 文件夹。
+1. 从 [GitHub Releases](https://github.com/HaoXiongDev/DeskContainer/releases) 下载对应架构的便携 ZIP，解压后运行 `DeskContainer.exe`，保留同目录的 `Settings` 文件夹。
 2. 右键单击系统托盘里的 DeskContainer 图标，选择「创建分组」。
 3. 把桌面上的图标拖入分组，或先在桌面选中图标，再通过分组菜单加入。
 4. 从托盘打开「设置」，调整外观、吸附和新建分组的默认尺寸。
@@ -33,7 +33,7 @@ dotnet test DeskContainer.slnx -c Release --no-build
 .\tools\Publish-DeskContainer.ps1
 ```
 
-发布目录为 `artifacts/DeskContainer-win-x64/`。
+默认发布目录为 `artifacts/DeskContainer-win-x64/`。ARM64 发布命令与 GitHub Actions 触发方式见 [发布与打包](docs/publishing.md)。
 
 ## 项目结构
 

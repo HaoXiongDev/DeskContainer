@@ -1,0 +1,124 @@
+name: Windows CI and Release
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Build
+        run: dotnet build DeskContainer.slnx -c Release
+      - name: Test
+        run: dotnet test DeskContainer.slnx -c Release --no-build
+
+  package:
+    if: github.event_name == 'push'
+    needs: build-and-test
+    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runtime: win-x64
+            machine: Amd64
+          - runtime: win-arm64
+            machine: Arm64
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Publish Native AOT and create ZIP
+        id: package
+        shell: pwsh
+        env:
+          RUNTIME: ${{ matrix.runtime }}
+          EXPECTED_MACHINE: ${{ matrix.machine }}
+        run: |
+          $packageName = "DeskContainer-$($env:GITHUB_REF_NAME)-$($env:RUNTIME)"
+          $output = Join-Path $env:RUNNER_TEMP $packageName
+          $publishArgs = @{ RuntimeIdentifier = $env:RUNTIME; OutputDirectory = $output }
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+              $publishArgs.Version = $env:GITHUB_REF_NAME.Substring(1)
+          }
+          ./tools/Publish-DeskContainer.ps1 @publishArgs
+
+          foreach ($entry in 'DeskContainer.exe', 'Settings/DeskContainer.Settings.exe') {
+              $path = Join-Path $output $entry
+              $stream = [System.IO.File]::OpenRead($path)
+              try {
+                  $reader = [System.Reflection.PortableExecutable.PEReader]::new($stream)
+                  try {
+                      if ($reader.PEHeaders.CoffHeader.Machine.ToString() -ne $env:EXPECTED_MACHINE -or $reader.HasMetadata) {
+                          throw "$entry is not a native $($env:EXPECTED_MACHINE) executable."
+                      }
+                  } finally {
+                      $reader.Dispose()
+                  }
+              } finally {
+                  $stream.Dispose()
+              }
+          }
+
+          $zip = "$output.zip"
+          [System.IO.Compression.ZipFile]::CreateFromDirectory($output, $zip)
+          "zip=$zip" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@v7
+        with:
+          name: portable-${{ matrix.runtime }}
+          path: ${{ steps.package.outputs.zip }}
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-latest
+    concurrency:
+      group: release-${{ github.ref }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: portable-*
+          path: release-assets
+          merge-multiple: true
+      - name: Create GitHub Release draft
+        shell: bash
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          x64="release-assets/DeskContainer-$tag-win-x64.zip"
+          arm64="release-assets/DeskContainer-$tag-win-arm64.zip"
+          test -s "$x64"
+          test -s "$arm64"
+
+          if is_draft=$(gh release view "$tag" --json isDraft --jq .isDraft); then
+            if [[ "$is_draft" != true ]]; then
+              echo "Release $tag has already been published." >&2
+              exit 1
+            fi
+            gh release upload "$tag" "$x64" "$arm64" --clobber
+          else
+            gh release create "$tag" "$x64" "$arm64" --draft --verify-tag --generate-notes --title "$tag"
+          fi
+          gh release view "$tag" --json url --jq .url >> "$GITHUB_STEP_SUMMARY"
