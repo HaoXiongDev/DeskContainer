@@ -42,7 +42,8 @@ internal sealed class GroupItemGrid(Func<string, DesktopItemVisual?> findVisual,
         return true;
     }
 
-    public void Paint(nint dc, Win32.Rect client, IReadOnlyList<string> members, Func<int, int> scale, DesktopSelectionTheme? selectionTheme)
+    public void Paint(nint dc, Win32.Rect client, IReadOnlyList<string> members, Func<int, int> scale,
+        DesktopSelectionTheme? selectionTheme, string? insertBefore = null)
     {
         var viewport = client.ToLayout();
         var grid = Layout.Geometry.Measure(members.Count, viewport, scale);
@@ -61,6 +62,8 @@ internal sealed class GroupItemGrid(Func<string, DesktopItemVisual?> findVisual,
                 if (string.Equals(name, Selected, StringComparison.OrdinalIgnoreCase)) selectionTheme?.Draw(dc, in cell);
 
                 PaintIcon(dc, cell, Layout, scale, name, findVisual(name));
+                if (string.Equals(name, insertBefore, StringComparison.OrdinalIgnoreCase))
+                    Fill(dc, new(cell.Left, cell.Top + scale(3), scale(2), cell.Height - scale(6)), 0xDC7829);
             }
             if (GroupGridLayout.ScrollThumb(grid, viewport, _firstRow, scale) is { } thumb)
                 Fill(dc, thumb.ToWin32(), 0x929190);

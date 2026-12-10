@@ -10,6 +10,12 @@ public sealed class DesktopLayout
     public int SchemaVersion { get; set; } = 1;
     public List<DesktopGroup> Groups { get; set; } = [];
     public List<DesktopIconPlacement> DesktopIcons { get; set; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool LooseIconPositionsImported { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool AlignLooseIcons { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? LooseIconSizeDip { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<GroupTabSet>? TabSets { get; set; }
 }

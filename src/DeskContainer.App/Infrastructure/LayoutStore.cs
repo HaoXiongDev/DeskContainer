@@ -43,7 +43,8 @@ internal sealed class LayoutStore
             Notice = "布局由更新版本创建，请升级应用。";
             return new();
         }
-        if (layout.SchemaVersion < 1 || layout.Groups is null || layout.Groups.Count > 100 || layout.DesktopIcons is null)
+        if (layout.SchemaVersion < 1 || layout.Groups is null || layout.Groups.Count > 100 || layout.DesktopIcons is null ||
+            layout.LooseIconSizeDip is < 16 or > 256)
             throw new InvalidDataException("布局版本或分组数量无效。");
         var ids = new HashSet<Guid>();
         var members = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

@@ -37,6 +37,8 @@ internal sealed partial class GroupWindow : IDisposable
     private string? _dragItem;
     private bool _itemDragging;
     private GroupItemDragPreview? _dragPreview;
+    private string? _itemMenuPressed;
+    private string? _insertBefore;
     private GroupWindow? _hoveredGroup;
     private bool _dropHighlight;
     private bool _itemDropHighlight;
@@ -75,7 +77,8 @@ internal sealed partial class GroupWindow : IDisposable
         {
             _dropTarget = new FileDropTarget(Handle, () => _actions.CanEdit,
                 files => _actions.AddDroppedFiles(Group.Id, files), HighlightDrop,
-                DropEffectPolicy.Effect, AppLog.DropFailed);
+                DropEffectPolicy.Effect, AppLog.DropFailed, _actions.DesktopDropEffect,
+                (data, point) => _actions.AcceptGroupDrop(data, this, point), _actions.CanAcceptGroupFiles, PreviewInsertion);
         }
         catch { _window.Dispose(); throw; }
     }
@@ -154,6 +157,14 @@ internal sealed partial class GroupWindow : IDisposable
     {
         if (_dropHighlight == enabled) return;
         _dropHighlight = enabled;
+        Invalidate();
+    }
+
+    private void PreviewInsertion(Win32.Point? point)
+    {
+        string? before = point is { } screen ? MemberAt(screen) : null;
+        if (string.Equals(_insertBefore, before, StringComparison.OrdinalIgnoreCase)) return;
+        _insertBefore = before;
         Invalidate();
     }
 
@@ -236,6 +247,12 @@ internal sealed partial class GroupWindow : IDisposable
         {
             if (!_itemDragging && (Math.Abs(dx) >= Scale(4) || Math.Abs(dy) >= Scale(4)))
             {
+                if (_actions.UseDesktopOleDrag)
+                {
+                    EndManipulation(true);
+                    _actions.DragGroupItem(item);
+                    return;
+                }
                 try { _dragPreview = new GroupItemDragPreview(_actions.FindVisual(item), pointer, _grid.Layout.Geometry.IconSize); }
                 catch { EndManipulation(true); throw; }
                 _itemDragging = true;
@@ -436,7 +453,7 @@ internal sealed partial class GroupWindow : IDisposable
                 string text = merging ? "松开以合并" : dropHighlight ? "松开以加入" : Group.Title;
                 DrawLabel(dc, text, new(Scale(12), 0, rect.Width - Scale(24), header), 14, 600, foreground);
             }
-            if (!textMask) _grid.Paint(dc, rect, _visibleMembers, Scale, selectionTheme);
+            if (!textMask) _grid.Paint(dc, rect, _visibleMembers, Scale, selectionTheme, _insertBefore);
         }
     }
 
@@ -600,8 +617,13 @@ internal sealed partial class GroupWindow : IDisposable
                 EndManipulation(true);
                 var doubleClick = MousePoint(lp);
                 var screen = ToScreen(doubleClick);
-                if (TabAtScreen(screen) is { } tab) _actions.RenameGroup(tab);
-                else if (HitTest(screen) == 2) _actions.RenameGroup(Group.Id);
+                if (TabAtScreen(screen) is { } tab)
+                    _actions.RenameGroup(tab, TabScreenBounds(tab));
+                else if (HitTest(screen) == 2)
+                {
+                    var origin = ToScreen(new(0, 0));
+                    _actions.RenameGroup(Group.Id, new(origin.X, origin.Y, Client.Width, Scale(GroupGridLayout.HeaderHeight)));
+                }
                 else if (ItemAt(doubleClick) is { } name) _actions.OpenItem(name);
                 return 0;
             case 0x020A:
@@ -677,12 +699,23 @@ internal sealed partial class GroupWindow : IDisposable
                 return 0;
             case 0x0204:
                 _titleMenuPressed = !_captured && IsTitleBar(MousePoint(lp));
+                _itemMenuPressed = !_captured && !_titleMenuPressed && Win32.GetCursorPos(out var contextStart) != 0
+                    ? MemberAt(contextStart) : null;
                 return 0;
             case 0x0205:
                 bool showMenu = _titleMenuPressed && IsTitleBar(MousePoint(lp));
                 _titleMenuPressed = false;
                 if (_captured) { EndManipulation(true); return 0; }
+                string? contextItem = _itemMenuPressed;
+                _itemMenuPressed = null;
                 if (showMenu) _actions.ShowGroupMenu(this);
+                else if (contextItem is not null && Win32.GetCursorPos(out var contextEnd) != 0 &&
+                    string.Equals(contextItem, MemberAt(contextEnd), StringComparison.OrdinalIgnoreCase))
+                {
+                    _grid.Select(contextItem);
+                    Invalidate();
+                    _actions.ShowGroupItemMenu(contextItem, contextEnd);
+                }
                 return 0;
             case 0x007B: return 0;
             case 0x0021: return 3;

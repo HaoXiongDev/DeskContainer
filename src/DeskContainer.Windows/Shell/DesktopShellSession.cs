@@ -19,7 +19,7 @@ public sealed partial class DesktopShellSession : IDisposable
     private readonly long _desktopWindowHandle;
     private readonly string _findWindowStrategy;
     private readonly IFolderView _folderView;
-    private nint _viewWindow;
+    private nint _viewWindow, _shellView;
     private bool _needsCoUninitialize;
     private bool _disposed;
 
@@ -169,6 +169,8 @@ public sealed partial class DesktopShellSession : IDisposable
                 throw new DesktopShellException("IShellView::GetWindow", windowHResult);
             }
             session._viewWindow = viewWindow;
+            session._shellView = shellViewPointer;
+            shellViewPointer = 0;
 
             folderView = null;
             needsCoUninitialize = false;
@@ -282,14 +284,18 @@ public sealed partial class DesktopShellSession : IDisposable
         EnsureUsable();
         nint view = _viewWindow;
         uint threadId = NativeMethods.GetWindowThreadProcessId(view, out uint processId);
-        if (threadId == 0) return null;
+        nint shell = Win32.GetShellWindow();
+        if (threadId == 0 || !Win32.HasClass(view, "SHELLDLL_DefView") ||
+            NativeMethods.GetWindowThreadProcessId(shell, out uint shellOwner) == 0 || shellOwner != processId)
+            return null;
 
         try
         {
             using var process = Process.GetProcessById((int)processId);
+            if (!string.Equals(process.ProcessName, "explorer", StringComparison.OrdinalIgnoreCase)) return null;
             DateTime startTime = process.StartTime.ToUniversalTime();
             int sessionId = process.SessionId;
-            nint icons = DesktopCoordinates.IconWindow(view);
+            nint icons = Win32.FindWindowEx(view, 0, "SysListView32", null);
             bool viewVisible = Win32.IsWindowVisible(view) != 0;
             bool iconsVisible = Win32.IsWindowVisible(icons) != 0;
 
@@ -297,7 +303,7 @@ public sealed partial class DesktopShellSession : IDisposable
             if (process.HasExited ||
                 NativeMethods.GetWindowThreadProcessId(view, out uint viewOwner) != threadId || viewOwner != processId ||
                 NativeMethods.GetWindowThreadProcessId(icons, out uint iconOwner) == 0 || iconOwner != processId ||
-                DesktopCoordinates.IconWindow(view) != icons)
+                Win32.FindWindowEx(view, 0, "SysListView32", null) != icons)
                 return null;
 
             return new(sessionId, (int)processId, startTime, view, icons, viewVisible, iconsVisible);
@@ -308,14 +314,24 @@ public sealed partial class DesktopShellSession : IDisposable
         }
     }
 
-    public double? ReadIconSizeDip()
+    public double? ReadIconSizeDip() => ReadViewIconSize();
+
+    public DesktopViewMetrics? ReadDesktopViewMetrics(DesktopIconViewState state, DesktopViewInfo view)
+    {
+        if (ReadViewIconSize() is not int size) return null;
+        uint dpi = Win32.GetDpiForWindow(state.IconWindow);
+        double toDip = 96d / (dpi != 0 ? dpi : 96u);
+        return new(size, view.SpacingX > 0 ? view.SpacingX * toDip : size + 27,
+            view.SpacingY > 0 ? view.SpacingY * toDip : size + 50);
+    }
+
+    private int? ReadViewIconSize()
     {
         EnsureUsable();
-        if (_folderView is not IFolderView2 view || view.GetViewModeAndIconSize(out _, out int size) < 0 || size <= 0)
-            return null;
-
-        uint dpi = Win32.GetDpiForWindow(_viewWindow);
-        return size * 96d / (dpi == 0 ? 96u : dpi);
+        // Explorer stores and returns the nominal desktop zoom size. The list view itself
+        // scales the image list and the item spacing to its window DPI.
+        return _folderView is IFolderView2 view && view.GetViewModeAndIconSize(out _, out int size) >= 0 && size > 0
+            ? size : null;
     }
 
     /// <summary>
@@ -472,6 +488,8 @@ public sealed partial class DesktopShellSession : IDisposable
         EnsureThreadAffinity();
 
         _disposed = true;
+        ComVtbl.Release(_shellView);
+        _shellView = 0;
         ComRelease.FinalRelease(_folderView);
 
         if (_needsCoUninitialize)

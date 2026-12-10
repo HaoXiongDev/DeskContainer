@@ -9,7 +9,9 @@ namespace DeskContainer.Windows;
 public readonly record struct WindowVisibilityState(
     long WindowHandle, uint WindowThreadId, int ProcessId, int SessionId, DateTime ProcessStartTimeUtc, bool Visible)
 {
-    internal bool IsSameWindow(WindowVisibilityState other) => this == (other with { Visible = Visible });
+    public long ParentHandle { get; init; }
+
+    internal bool IsSameWindow(WindowVisibilityState other) => this == (other with { Visible = Visible, ParentHandle = ParentHandle == 0 ? 0 : other.ParentHandle });
 
     public static WindowVisibilityState? Read(nint window)
     {
@@ -21,12 +23,12 @@ public readonly record struct WindowVisibilityState(
             using var process = Process.GetProcessById((int)processId);
             DateTime startTime = process.StartTime.ToUniversalTime();
             int sessionId = process.SessionId;
-            bool visible = Win32.IsWindowVisible(window) != 0;
+            bool visible = (Win32.GetWindowLong(window, -16) & 0x10000000) != 0; // GWL_STYLE, WS_VISIBLE
             if (process.HasExited || NativeMethods.GetWindowThreadProcessId(window, out uint currentOwner) != threadId ||
                 currentOwner != processId)
                 return null;
 
-            return new(window, threadId, (int)processId, sessionId, startTime, visible);
+            return new(window, threadId, (int)processId, sessionId, startTime, visible) { ParentHandle = Win32.GetAncestor(window, 1) };
         }
         catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or Win32Exception)
         {
@@ -43,13 +45,22 @@ public sealed class WindowVisibilityRecovery(string recordPath)
 {
     public bool Hide(WindowVisibilityState expected)
     {
+        return expected.Visible ? Prepare(expected) && HidePrepared(expected) :
+            WindowVisibilityState.Read((nint)expected.WindowHandle) == expected;
+    }
+
+    public bool Prepare(WindowVisibilityState expected)
+    {
+        if (WindowVisibilityState.Read((nint)expected.WindowHandle) != expected) return false;
+        WriteRecord(expected);
+        return true;
+    }
+
+    public static bool HidePrepared(WindowVisibilityState expected)
+    {
         nint window = (nint)expected.WindowHandle;
         if (WindowVisibilityState.Read(window) != expected) return false;
-        if (!expected.Visible) return true;
-
-        WriteRecord(expected);
-        if (WindowVisibilityState.Read(window) != expected) return false;
-        Win32.ShowWindow(window, 0); // SW_HIDE
+        if (expected.Visible) Win32.ShowWindow(window, 0); // SW_HIDE
         return WindowVisibilityState.Read(window) == (expected with { Visible = false });
     }
 
@@ -65,14 +76,15 @@ public sealed class WindowVisibilityRecovery(string recordPath)
         catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException) { return true; }
 
         if (original.WindowHandle == 0 || original.ProcessId <= 0 || original.WindowThreadId == 0 ||
-            original.ProcessStartTimeUtc == default || !original.Visible)
+            original.ProcessStartTimeUtc == default)
             throw new InvalidDataException("窗口可见性恢复记录无效。");
 
         if (WindowVisibilityState.Read(currentWindow) is not { } current) return false;
         if (original.IsSameWindow(current) && current.Visible != original.Visible)
         {
             Win32.ShowWindow(currentWindow, original.Visible ? 4 : 0); // SW_SHOWNOACTIVATE or SW_HIDE
-            if (WindowVisibilityState.Read(currentWindow) != original) return false;
+            if (WindowVisibilityState.Read(currentWindow) is not { } restored ||
+                !original.IsSameWindow(restored) || restored.Visible != original.Visible) return false;
         }
 
         // A confirmed replacement window owns its own visibility.

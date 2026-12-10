@@ -24,6 +24,12 @@ public sealed partial class FileDropTarget : IFileDropTarget, IDisposable
     private readonly Action<Exception> _reportFailure;
     private readonly SynchronizationContext _context;
     private readonly ushort _shellIdListFormat;
+    private readonly Func<nint, uint, uint?>? _localEffect;
+    private readonly Func<nint, Win32.Point, bool>? _localDrop;
+    private readonly Func<string[], bool>? _acceptPaths;
+    private readonly Action<Win32.Point?>? _previewAt;
+    private string[]? _paths;
+    private nint _currentData;
     private bool _hasDrop;
     private bool _hasShellIdList;
     private bool _supported;
@@ -46,7 +52,14 @@ public sealed partial class FileDropTarget : IFileDropTarget, IDisposable
         Action<string[]> drop,
         Action<bool> highlight,
         Func<uint, uint> chooseEffect,
-        Action<Exception> reportFailure)
+        Action<Exception> reportFailure,
+        Func<nint, uint, uint?>? localEffect = null,
+        Func<nint, Win32.Point, bool>? localDrop = null)
+        : this(window, canDrop, drop, highlight, chooseEffect, reportFailure, localEffect, localDrop, null, null) { }
+
+    public unsafe FileDropTarget(nint window, Func<bool> canDrop, Action<string[]> drop, Action<bool> highlight,
+        Func<uint, uint> chooseEffect, Action<Exception> reportFailure, Func<nint, uint, uint?>? localEffect,
+        Func<nint, Win32.Point, bool>? localDrop, Func<string[], bool>? acceptPaths, Action<Win32.Point?>? previewAt)
     {
         _window = window;
         _canDrop = canDrop;
@@ -54,6 +67,10 @@ public sealed partial class FileDropTarget : IFileDropTarget, IDisposable
         _highlight = highlight;
         _chooseEffect = chooseEffect;
         _reportFailure = reportFailure;
+        _localEffect = localEffect;
+        _localDrop = localDrop;
+        _acceptPaths = acceptPaths;
+        _previewAt = previewAt;
         _context = SynchronizationContext.Current ?? throw new InvalidOperationException("文件拖放目标必须在窗口线程创建。");
         _shellIdListFormat = (ushort)RegisterClipboardFormat("Shell IDList Array");
         void* pointer = ComInterfaceMarshaller<IFileDropTarget>.ConvertToUnmanaged(this);
@@ -69,6 +86,9 @@ public sealed partial class FileDropTarget : IFileDropTarget, IDisposable
     {
         try
         {
+            _currentData = data;
+            _paths = null;
+            if (_localEffect?.Invoke(data, effect) is not null) return DragOver(keys, point, ref effect);
             var query = (delegate* unmanaged[Stdcall]<nint, Format*, int>)(*(nint**)data)[5];
             var dropFormat = CreateFormat(15);
             _hasDrop = query(data, &dropFormat) >= 0;
@@ -79,6 +99,11 @@ public sealed partial class FileDropTarget : IFileDropTarget, IDisposable
                 _hasShellIdList = query(data, &idListFormat) >= 0;
             }
             _supported = _hasDrop || _hasShellIdList;
+            if (_supported && _acceptPaths is not null)
+            {
+                _paths = ReadPaths(data, _hasShellIdList ? _shellIdListFormat : (ushort)0, _hasDrop);
+                _supported = _paths.Length != 0 && _acceptPaths(_paths);
+            }
             return DragOver(keys, point, ref effect);
         }
         catch (Exception exception) { return Fail(exception, ref effect); }
@@ -88,8 +113,10 @@ public sealed partial class FileDropTarget : IFileDropTarget, IDisposable
     {
         try
         {
-            effect = _supported && _canDrop() ? _chooseEffect(effect) : 0;
+            uint? local = _localEffect?.Invoke(_currentData, effect);
+            effect = local ?? (_supported && _canDrop() ? _chooseEffect(effect) : 0);
             _highlight(effect != 0);
+            _previewAt?.Invoke(local is > 0 ? point : null);
             return 0;
         }
         catch (Exception exception) { return Fail(exception, ref effect); }
@@ -97,10 +124,12 @@ public sealed partial class FileDropTarget : IFileDropTarget, IDisposable
 
     public int DragLeave()
     {
+        _currentData = 0;
         _supported = false;
         _hasDrop = false;
         _hasShellIdList = false;
-        try { _highlight(false); return 0; }
+        _paths = null;
+        try { _highlight(false); _previewAt?.Invoke(null); return 0; }
         catch (Exception exception) { uint effect = 0; return Fail(exception, ref effect); }
     }
 
@@ -108,22 +137,19 @@ public sealed partial class FileDropTarget : IFileDropTarget, IDisposable
     {
         try
         {
+            _previewAt?.Invoke(null);
+            if (_localEffect?.Invoke(data, effect) is uint local)
+            {
+                _highlight(false);
+                effect = local != 0 && _localDrop?.Invoke(data, point) == true ? local : 0;
+                return 0;
+            }
+
             uint hoverEffect = _supported && _canDrop() ? _chooseEffect(effect) : 0;
             _highlight(false);
             if (hoverEffect == 0) { effect = 0; return 0; }
 
-            string[] paths = [];
-            if (_hasShellIdList && _shellIdListFormat != 0)
-                paths = TryReadShellIdList(data);
-
-            if (paths.Length == 0 && _hasDrop)
-            {
-                if (!TryReadDropFiles(data, out paths, out int hr))
-                {
-                    effect = 0;
-                    return hr;
-                }
-            }
+            string[] paths = _paths ?? ReadPaths(data, _hasShellIdList ? _shellIdListFormat : (ushort)0, _hasDrop);
 
             effect = paths.Length > 0 ? hoverEffect : 0;
             if (paths.Length > 0)
@@ -136,22 +162,33 @@ public sealed partial class FileDropTarget : IFileDropTarget, IDisposable
         catch (Exception exception) { return Fail(exception, ref effect); }
         finally
         {
+            _currentData = 0;
             _supported = false;
             _hasDrop = false;
             _hasShellIdList = false;
+            _paths = null;
         }
     }
 
     private static Format CreateFormat(ushort formatId) =>
         new() { Id = formatId, Aspect = 1, Index = -1, Medium = 1 };
 
-    private unsafe string[] TryReadShellIdList(nint data)
+    internal static string[] ReadPaths(nint data) =>
+        ReadPaths(data, (ushort)RegisterClipboardFormat("Shell IDList Array"), allowFiles: true);
+
+    private static string[] ReadPaths(nint data, ushort shellIdListFormat, bool allowFiles)
     {
-        var format = CreateFormat(_shellIdListFormat);
+        string[] paths = shellIdListFormat == 0 ? [] : TryReadShellIdList(data, shellIdListFormat);
+        return paths.Length == 0 && allowFiles && TryReadDropFiles(data, out var files, out _) ? files : paths;
+    }
+
+    private static unsafe string[] TryReadShellIdList(nint data, ushort shellIdListFormat)
+    {
+        var format = CreateFormat(shellIdListFormat);
         Medium medium = default;
         var getData = (delegate* unmanaged[Stdcall]<nint, Format*, Medium*, int>)(*(nint**)data)[3];
-        if (getData(data, &format, &medium) < 0 || medium.Handle == 0) return [];
-        try { return DesktopStorage.ReadShellIdListParsingNames(medium.Handle); }
+        if (getData(data, &format, &medium) < 0) return [];
+        try { return medium.Type == 1 && medium.Handle != 0 ? DesktopStorage.ReadShellIdListParsingNames(medium.Handle) : []; }
         finally { ReleaseStgMedium(ref medium); }
     }
 
@@ -166,6 +203,7 @@ public sealed partial class FileDropTarget : IFileDropTarget, IDisposable
 
         try
         {
+            if (medium.Type != 1 || medium.Handle == 0) return false;
             uint count = DragQueryFile(medium.Handle, uint.MaxValue, null, 0);
             paths = new string[checked((int)count)];
             for (uint index = 0; index < count; index++)

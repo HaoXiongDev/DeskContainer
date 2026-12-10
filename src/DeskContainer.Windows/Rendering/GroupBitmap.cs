@@ -7,6 +7,8 @@ public sealed unsafe class GroupBitmap : IDisposable
     private readonly nint _bitmap, _previous, _bits;
     private readonly int _length;
     public nint Dc { get; }
+    internal nint Bitmap => _bitmap;
+    internal nint Bits => _bits;
     public Span<uint> Pixels => new((void*)_bits, _length);
 
     public GroupBitmap(int width, int height)

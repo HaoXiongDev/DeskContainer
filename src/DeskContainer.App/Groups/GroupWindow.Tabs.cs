@@ -29,6 +29,17 @@ internal sealed partial class GroupWindow
         return index < 0 ? null : Tabs[index].Id;
     }
 
+    private Win32.Rect TabScreenBounds(Guid tabId)
+    {
+        var strip = MeasureTabs(Client.Width);
+        int index = 0;
+        while (index < Tabs.Count && Tabs[index].Id != tabId) index++;
+        int header = Scale(GroupGridLayout.HeaderHeight);
+        var bounds = strip.BoundsFor(index - strip.First, Scale(7), header - Scale(9));
+        var origin = ToScreen(new(bounds.Left, bounds.Top));
+        return new(origin.X, origin.Y, bounds.Width, bounds.Height);
+    }
+
     private int TabHeaderHit(int x, int width)
     {
         if (Tabs.Count <= 1) return 2;

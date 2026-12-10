@@ -9,6 +9,10 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
 {
     private const uint DispatchMessage = 0x8002;
     private const uint MouseClickMessage = 0x8005;
+    private const uint DesktopChangeMessage = 0x8004;
+    private const uint DesktopChangeTimer = 2;
+    private const uint DesktopFocusMessage = 0x8007;
+    private const uint DesktopForegroundMessage = 0x8008;
     private readonly NativeWindow _window;
     private NativeWindow? _menuWindow;
     private Process? _settingsProcess;
@@ -29,6 +33,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
     private DesktopChangeSubscription? _changes;
     private MouseClickSubscription? _mouseClicks;
     private readonly List<(string OldName, string NewName)> _renames = [];
+    private readonly CancellationTokenSource _sessionEnding = new();
     private readonly List<GroupWindow> _groups = [];
     private DesktopLayout _layout = new();
     private IReadOnlyList<LayoutMonitor> _monitors = [];
@@ -37,17 +42,19 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
     private nint _desktopRoot;
     private bool _resetShell, _refreshDisplays, _menuOpen, _closing;
     private bool _trayInstalled, _operationRunning;
+    private bool _closeRequested;
     private string _status = "就绪";
     public nint Handle => _window.Handle;
-    public bool Busy => _operationRunning || _groups.Any(group => group.IsManipulating);
+    public bool Busy => _operationRunning || _desktopDragging || _desktopPress is not null || _groups.Any(group => group.IsManipulating);
     public bool ReadOnly => _store.ReadOnly;
-    public bool CanEdit => !Busy && !ReadOnly && !_closing && !_resetShell &&
+    public bool CanEdit => !Busy && !ReadOnly && !_closing && !_closeRequested && !_resetShell &&
         ((!_takeoverRequested && _takeoverRead is null) || TakeoverCanInteract);
 
     public ApplicationHost(LayoutStore? store = null, AppSettings? settings = null, bool startedAtSignIn = false)
     {
         _startedAtSignIn = startedAtSignIn;
         _settings = settings ?? new AppSettings();
+        _fullDesktop = _settings.TakeOverDesktopIcons;
         _appearance = _settings.ResolveAppearance();
         _light = _appearance.IsLight(DesktopAppearance.IsSystemLight);
         _settingsWriteTime = File.GetLastWriteTimeUtc(Path.Combine(AppContext.BaseDirectory, AppSettingsStore.FileName));
@@ -65,9 +72,10 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         if (!ReadOnly) ApplyGroupPreferences(_settings);
         _monitors = DesktopCoordinates.GetMonitors().Select(LayoutCoordinates.ToLayout).ToArray();
         RebuildGroups();
-        try { _mouseClicks = new MouseClickSubscription(Handle, MouseClickMessage); }
+        try { _mouseClicks = new MouseClickSubscription(Handle, MouseClickMessage, DesktopForegroundMessage); }
         catch (Win32Exception exception) { AppLog.Write("WARN", "无法注册分组外点击通知。", exception); }
         SetTray(0);
+        Win32.AddClipboardFormatListener(Handle);
         if (settingsNotice is not null) SetStatus(settingsNotice, notify: true);
         Win32.SetTimer(Handle, 1, 1000, 0);
         ReconnectDesktop();
@@ -85,6 +93,8 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         if (message == _taskbarCreated)
         {
             PauseTakeover();
+            if (_menuOpen) Win32.EndMenu();
+            foreach (var layer in _desktopLayers) layer.Hide();
             _trayInstalled = false;
             SetTray(0);
             _resetShell = true;
@@ -94,9 +104,26 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         }
         switch (message)
         {
+            case DesktopFocusMessage:
+                if (_fullDesktop && !_closing) RedrawDesktop();
+                return 0;
+            case DesktopForegroundMessage:
+                if (!_closing && !_resetShell && !_menuOpen && (_takeoverRead is null || _takeoverActive) &&
+                    (lp == _desktopRoot || lp == Win32.GetShellWindow()))
+                    PlaceGroupsAboveDesktop();
+                return 0;
+            case 0x031D: // WM_CLIPBOARDUPDATE
+                if (!_desktopClipboard.IsCurrent) ClearDesktopCut();
+                return 0;
             case MouseClickMessage:
                 foreach (var group in _groups)
                     if (group.Handle != lp) group.ClearSelection();
+                if (_fullDesktop && !_desktopLayers.Any(layer => layer.Handle == lp) && _desktopPress is null &&
+                    !_desktopDragging && !_menuOpen && (_desktopSelection.Focus is not null || _desktopSelection.HasSelection))
+                {
+                    _desktopSelection.Clear();
+                    RedrawDesktop();
+                }
                 return 0;
             case DispatchMessage: _context.Dispatch(); return 0;
             case DesktopAppearance.TransparencyPreviewMessage:
@@ -110,44 +137,85 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
             case 0x8003:
                 if ((uint)lp is 0x205 or 0x202 or 0x203 or 0x7B) ShowMenu(null);
                 return 0;
-            case 0x8004:
-                if (DesktopChangeSubscription.ReadRename(wp, lp) is { } rename &&
+            case DesktopChangeMessage:
+                if (_changes?.TryReadDesktopChange(wp, lp, out var desktopRename, out string? changedItem) != true) return 0;
+                if (desktopRename is { } rename &&
                     (DesktopTakeoverLayout.Find(_layout, rename.OldName) is not null ||
                      _layout.Groups.Any(group => DesktopTakeoverLayout.ReferenceMembers(group)
                          .Contains(rename.OldName, StringComparer.OrdinalIgnoreCase)) ||
                      _renames.Any(pending => string.Equals(pending.NewName, rename.OldName, StringComparison.OrdinalIgnoreCase))))
-                    _renames.Add(rename);
+                    QueueDesktopRename(rename.OldName, rename.NewName);
+                if (_takeoverRequested && !_closeRequested)
+                {
+                    if (desktopRename is { } names)
+                    {
+                        _changedDesktopItems.Add(names.OldName);
+                        _changedDesktopItems.Add(names.NewName);
+                    }
+                    else if (changedItem is not null) _changedDesktopItems.Add(changedItem);
+                    else _desktopNeedsFullRead = true;
+                    Win32.SetTimer(Handle, DesktopChangeTimer, 150, 0);
+                }
+                return 0;
+            case 0x0113 when wp == MarqueeTimer:
+                RenderMarquee();
+                return 0;
+            case 0x0113 when wp == DesktopCaptureTimer:
+                TickDesktopCapture();
+                return 0;
+            case 0x0113 when wp == DesktopChangeTimer:
+                if (!Busy && !_menuOpen)
+                {
+                    Win32.KillTimer(Handle, DesktopChangeTimer);
+                    _nextTakeoverRead = 0;
+                    TickTakeover(fromNotification: true);
+                }
                 return 0;
             case 0x0113:
+                if (_closeRequested) { TryClose(); return 0; }
                 if (!_trayInstalled) SetTray(0);
                 TickTakeover();
                 if (!Busy && !_menuOpen) RefreshSettings();
                 if (_renames.Count > 0 && !Busy && !ReadOnly && !_takeoverRequested && !_resetShell) ApplyRenames();
-                if (_refreshDisplays && !Busy) { _refreshDisplays = false; RefreshDisplays(); }
+                if (_refreshDisplays && !Busy && !_menuOpen) { _refreshDisplays = false; RefreshDisplays(); }
                 TryConnectDesktop();
                 if (!_menuOpen && !Busy && !_resetShell)
                 {
                     PlaceGroupsAboveDesktop();
-                    if (_groups.Count != 0 && _desktopRoot != 0)
+                    if (_groups.Count != 0 && !_fullDesktop && _desktopRoot != 0)
                         RefreshDesktopIconSize();
                 }
                 return 0;
             case 0x007E:
             case 0x001A: _refreshDisplays = true; return 0;
             case 0x0010:
-                RunOperation(async () =>
-                {
-                    if (_takeoverRequested || _takeoverRead is not null || _takeoverWatch is not null) await StopTakeover();
-                    _closing = true;
-                    Win32.PostQuitMessage(0);
-                }, allowReadOnly: true);
+                _closeRequested = true;
+                if (_menuOpen) Win32.EndMenu();
+                PauseTakeover();
+                TryClose();
                 return 0;
-            case 0x0011: return Busy ? 0 : 1; // WM_QUERYENDSESSION
+            case 0x0011: return 1; // WM_QUERYENDSESSION
             case 0x0016:
-                if (wp != 0) { _closing = true; Win32.PostQuitMessage(0); }
+                if (wp != 0)
+                {
+                    _closing = true;
+                    _sessionEnding.Cancel();
+                    if ((_takeoverWatch ?? _startingTakeoverWatch) is { } watch && !watch.StopForSessionEnd())
+                        AppLog.Write("WARN", "会话结束前尚未确认桌面恢复，恢复进程将继续交还。");
+                    Win32.PostQuitMessage(0);
+                }
                 return 0;
         }
         return null;
+    }
+
+    private void QueueDesktopRename(string oldName, string newName)
+    {
+        if (_renames.Any(rename => DesktopNames.Equals(rename.OldName, oldName) &&
+            string.Equals(rename.NewName, newName, StringComparison.Ordinal))) return;
+        int previous = _renames.FindLastIndex(rename => DesktopNames.Equals(rename.NewName, oldName));
+        if (previous >= 0) _renames[previous] = (_renames[previous].OldName, newName);
+        else _renames.Add((oldName, newName));
     }
 
     private async Task ConnectShell()
@@ -163,7 +231,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         });
         _desktopRoot = root;
         if (size is double iconSize) SetDesktopIconSize(iconSize);
-        var changes = new DesktopChangeSubscription(Handle, 0x8004);
+        var changes = new DesktopChangeSubscription(Handle, DesktopChangeMessage);
         _changes?.Dispose();
         _changes = changes;
         PlaceGroupsAboveDesktop();
@@ -224,14 +292,21 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         return GroupItemGrid.Metrics.Create(_desktopIconSize, dpi, font);
     }
 
-    private void PlaceGroupsAboveDesktop()
+    private bool PlaceGroupsAboveDesktop()
     {
         nint below = _desktopRoot;
+        bool placed = true;
+        foreach (var layer in _desktopLayers)
+        {
+            if (layer.PlaceAbove(below)) below = layer.Handle;
+            else placed = false;
+        }
         for (int index = _groups.Count - 1; index >= 0; index--)
         {
             var group = _groups[index];
             if (group.PlaceAboveDesktop(below)) below = group.Handle;
         }
+        return placed;
     }
 
     private void RefreshDisplays()
@@ -240,6 +315,12 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         {
             _monitors = DesktopCoordinates.GetMonitors().Select(LayoutCoordinates.ToLayout).ToArray();
             RebuildGroups();
+            if (_fullDesktop && _takeoverRead is not null)
+                RunOperation(async () =>
+                {
+                    if (!await RefreshItems(desktopFirstFrame: true) || !PlaceGroupsAboveDesktop())
+                        await SuspendTakeoverAndRetry();
+                }, allowReadOnly: true);
         }
         catch (Exception exception) { SetStatus(exception.Message, exception: exception); }
     }
@@ -293,6 +374,8 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
             _settingsWriteTime = writeTime;
             _light = _appearance.IsLight(DesktopAppearance.IsSystemLight);
             foreach (var group in _groups) group.SetAppearance(_appearance, _light);
+            if (!ReadOnly && settings.TakeOverDesktopIcons != _fullDesktop)
+                SwitchDesktopMode(settings.TakeOverDesktopIcons, persist: false);
             return;
         }
         bool light = _appearance.IsLight(DesktopAppearance.IsSystemLight);
@@ -390,7 +473,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
 
     private async void RunOperation(Func<Task> operation, bool notifyErrors = true, bool allowReadOnly = false)
     {
-        if (Busy || _closing) return;
+        if (Busy || _closing || _closeRequested) return;
         _operationRunning = true;
         try
         {
@@ -406,17 +489,32 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         {
             _operationRunning = false;
             foreach (var group in _groups) group.Invalidate();
+            if (_closeRequested) TryClose();
+            else if (_renameNewItem is { } item && _takeoverActive)
+            {
+                _renameNewItem = null;
+                _context.Post(_ => { if (CanEdit && _takeoverRead?.Items.ContainsKey(item) == true) RenameDesktopFile(item); }, null);
+            }
         }
+    }
+
+    private async void TryClose()
+    {
+        if (_closing || _operationRunning || _desktopDragging || _menuOpen) return;
+        _closing = true;
+        try { await StopTakeover(); }
+        catch (Exception error) { AppLog.Write("WARN", "退出前尚未确认桌面恢复，恢复进程将继续交还。", error); }
+        finally { Win32.PostQuitMessage(0); }
     }
 
     public void ShowGroupMenu(GroupWindow target) => ShowMenu(target);
 
-    public void RenameGroup(Guid groupId)
+    public void RenameGroup(Guid groupId, Win32.Rect anchor)
     {
         if (!CanEdit || _menuOpen || _layout.Groups.FirstOrDefault(group => group.Id == groupId) is not { } group) return;
         RunOperation(() =>
         {
-            if (GroupTitleDialog.Show(group.Title) is { } title && !string.Equals(title, group.Title, StringComparison.Ordinal))
+            if (GroupTitleDialog.Show(group.Title, _light, anchor) is { } title && !string.Equals(title, group.Title, StringComparison.Ordinal))
             {
                 AppSettingsStore.Update(Path.Combine(AppContext.BaseDirectory, AppSettingsStore.FileName),
                     current => current.WithGroupTitle(groupId, title));
@@ -449,6 +547,8 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                 Win32.AppendMenu(menu, 1, 0, Busy ? "正在处理桌面操作…" : _status);
                 Win32.AppendMenu(menu, 0x800, 0, null);
                 Item("创建分组", CreateGroup, editable);
+                Item((_fullDesktop ? "✓ " : "") + "接管桌面图标", () => SwitchDesktopMode(true), editable && !_fullDesktop);
+                Item((!_fullDesktop ? "✓ " : "") + "仅管理分组", () => SwitchDesktopMode(false), !Busy && _fullDesktop);
                 if (!_takeoverActive) Item("重新连接桌面", ReconnectDesktop, !Busy && !ReadOnly);
                 if (_takeoverActive && _takeoverRead is not null)
                     Item("检查未找到的布局图标…", () => RunOperation(async () => await ReviewMissing(await ReadTakeover(), force: true)), editable);
@@ -469,9 +569,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
             }
             Win32.GetCursorPos(out var cursor);
             // Activating the host would also raise the desktop groups it owns.
-            _menuWindow ??= new NativeWindow("DeskContainer.Menu", 0, 0x80, new(0, 0, 0, 0), 0, static (_, _, _) => null,
-                AppLog.WindowProcedureFailed);
-            nint menuOwner = _menuWindow.Handle;
+            nint menuOwner = MenuWindow.Handle;
             Win32.SetForegroundWindow(menuOwner);
             uint chosen = Win32.TrackPopupMenu(menu, 0x102, cursor.X, cursor.Y, 0, menuOwner, 0);
             Win32.PostMessage(menuOwner, 0, 0, 0);
@@ -552,7 +650,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         ApplyCommittedLayout(next);
     }
 
-    private void ApplyCommittedLayout(DesktopLayout next)
+    private void ApplyCommittedLayout(DesktopLayout next, bool refreshDesktop = true)
     {
         _layout = next;
         var pendingGroups = GroupTabs.Windows(next).ToDictionary(window => window.Anchor.Id);
@@ -582,6 +680,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
             window.SetTransparencyPreview(_transparencyPreview);
             _groups.Add(window);
         }
+        if (refreshDesktop && _fullDesktop && _takeoverActive) RenderDesktopLayers();
         if (_groups.Count != existingCount) PlaceGroupsAboveDesktop();
     }
 
@@ -624,12 +723,16 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         _closing = true;
         _settingsProcess?.Dispose();
         _mouseClicks?.Dispose();
+        Win32.RemoveClipboardFormatListener(Handle);
         Win32.KillTimer(Handle, 1);
+        Win32.KillTimer(Handle, DesktopChangeTimer);
         _takeoverWatch?.Dispose();
+        ClearDesktopLayers();
         _changes?.Dispose();
         SetTray(2);
         foreach (var group in _groups) group.Dispose();
         ClearItemFonts();
+        _desktopClipboard.Dispose();
         _catalog.Dispose();
         _shell.Dispose();
         SynchronizationContext.SetSynchronizationContext(null);
@@ -637,5 +740,6 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         _window.Dispose();
         if (_bufferedPaintInitialized) Win32.BufferedPaintUnInit();
         _ole.Dispose();
+        _sessionEnding.Dispose();
     }
 }

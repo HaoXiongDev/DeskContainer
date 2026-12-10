@@ -398,6 +398,24 @@
                                         </Grid>
                                     </Border>
 
+                                    <Border Style="{StaticResource SettingsCardStyle}">
+                                        <Grid ColumnSpacing="16">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <FontIcon Glyph="&#xE7F4;" Style="{StaticResource SettingsCardIconStyle}" />
+                                            <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                                <TextBlock Text="接管桌面图标" Style="{StaticResource SettingsCardTitleStyle}" />
+                                                <TextBlock Text="由 DeskContainer 排列散落图标，入组后腾出原位置"
+                                                           Style="{StaticResource SettingsCardDescriptionStyle}" />
+                                            </StackPanel>
+                                            <ToggleSwitch x:Name="TakeOverDesktopIcons" Grid.Column="2" MinWidth="0" VerticalAlignment="Center"
+                                                          OnContent="开" OffContent="关" Toggled="OnTakeOverDesktopIconsToggled" />
+                                        </Grid>
+                                    </Border>
+
                                     <InfoBar x:Name="StartupStatusBar" IsOpen="False" IsClosable="False"
                                              Visibility="Collapsed" Margin="0,4,0,0" />
                                 </StackPanel>

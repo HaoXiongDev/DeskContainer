@@ -5,17 +5,24 @@ namespace DeskContainer.Windows;
 
 public sealed partial class DesktopSelectionTheme : SafeHandleZeroOrMinusOneIsInvalid
 {
-    private const int ListItem = 1, Selected = 3, SystemHighlight = 13;
+    private const int ListItem = 1, Hot = 2, Selected = 3, SelectedNotFocused = 5, HotSelected = 6;
+    private const int SystemButtonFace = 15;
 
     private DesktopSelectionTheme(nint theme) : base(ownsHandle: true) => SetHandle(theme);
 
     public static DesktopSelectionTheme Open(nint window, uint dpi) =>
-        new(OpenThemeDataForDpi(window, "ItemsView::ListView;Explorer::ListView;ListView", dpi));
+        // Explorer's desktop uses its own ListView theme, separate from folder views.
+        new(OpenThemeDataForDpi(window, "Desktop::ListView", dpi));
 
-    public void Draw(nint dc, in Win32.Rect bounds)
+    public void Draw(nint dc, in Win32.Rect bounds) =>
+        Draw(dc, in bounds, selected: true, active: true, hovered: false);
+
+    public void Draw(nint dc, in Win32.Rect bounds, bool selected, bool active, bool hovered)
     {
-        if (!IsInvalid && DrawThemeBackground(this, dc, ListItem, Selected, in bounds, 0) >= 0) return;
-        Win32.FillRect(dc, in bounds, GetSysColorBrush(SystemHighlight));
+        if (!selected && !hovered) return;
+        int state = !selected ? Hot : !active ? SelectedNotFocused : hovered ? HotSelected : Selected;
+        if (!IsInvalid && DrawThemeBackground(this, dc, ListItem, state, in bounds, 0) >= 0) return;
+        if (selected) Win32.FillRect(dc, in bounds, GetSysColorBrush(SystemButtonFace));
     }
 
     protected override bool ReleaseHandle() => CloseThemeData(handle) >= 0;

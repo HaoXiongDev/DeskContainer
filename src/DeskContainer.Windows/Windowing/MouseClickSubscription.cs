@@ -12,10 +12,15 @@ public sealed unsafe partial class MouseClickSubscription : IDisposable
 
     [ThreadStatic] private static nint _receiver;
     [ThreadStatic] private static uint _message;
+    [ThreadStatic] private static uint _foregroundMessage;
 
     private readonly HookHandle _hook = new();
+    private readonly nint _foregroundHook;
 
     public MouseClickSubscription(nint receiver, uint message)
+        : this(receiver, message, 0) { }
+
+    public MouseClickSubscription(nint receiver, uint message, uint foregroundMessage)
     {
         if (_receiver != 0) throw new InvalidOperationException("当前线程已注册鼠标点击通知。");
 
@@ -24,6 +29,17 @@ public sealed unsafe partial class MouseClickSubscription : IDisposable
         _hook.Initialize(handle);
         _receiver = receiver;
         _message = message;
+        _foregroundMessage = foregroundMessage;
+        if (foregroundMessage != 0)
+            _foregroundHook = SetWinEventHook(3, 3, 0, &OnForeground, 0, 0, 0);
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
+    private static void OnForeground(nint hook, uint kind, nint window, int objectId, int childId,
+        uint threadId, uint timestamp)
+    {
+        if (_receiver != 0 && _foregroundMessage != 0)
+            Win32.PostMessage(_receiver, _foregroundMessage, 0, window);
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
@@ -43,6 +59,7 @@ public sealed unsafe partial class MouseClickSubscription : IDisposable
     {
         if (_hook.IsClosed) return;
         _receiver = 0;
+        if (_foregroundHook != 0) UnhookWinEvent(_foregroundHook);
         _hook.Dispose();
     }
 
@@ -61,4 +78,12 @@ public sealed unsafe partial class MouseClickSubscription : IDisposable
 
     [LibraryImport("user32.dll")]
     private static partial nint CallNextHookEx(nint hook, int code, nuint wParam, nint lParam);
+
+    [LibraryImport("user32.dll")]
+    private static partial nint SetWinEventHook(uint minimum, uint maximum, nint module,
+        delegate* unmanaged[Stdcall]<nint, uint, nint, int, int, uint, uint, void> callback,
+        uint processId, uint threadId, uint flags);
+
+    [LibraryImport("user32.dll")]
+    private static partial int UnhookWinEvent(nint hook);
 }

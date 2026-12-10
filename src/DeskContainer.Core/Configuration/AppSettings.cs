@@ -6,6 +6,7 @@ namespace DeskContainer.Core;
 public sealed class AppSettings
 {
     public bool LaunchAtSignIn { get; init; }
+    public bool TakeOverDesktopIcons { get; init; }
     public GroupSnapSettings GroupSnap { get; init; } = new();
     public NewGroupSettings NewGroup { get; init; } = new();
     public GroupAppearanceSettings? Appearance { get; init; }
@@ -14,9 +15,20 @@ public sealed class AppSettings
     public GroupAppearanceSettings ResolveAppearance() =>
         Appearance ?? new() { CornerStyle = NewGroup.CornerStyle };
 
+    public AppSettings WithDesktopTakeover(bool enabled) => new()
+    {
+        TakeOverDesktopIcons = enabled,
+        LaunchAtSignIn = LaunchAtSignIn,
+        Appearance = Appearance,
+        GroupSnap = GroupSnap,
+        NewGroup = NewGroup,
+        Groups = Groups,
+    };
+
     public AppSettings WithGroupTitle(Guid groupId, string title) => new()
     {
         LaunchAtSignIn = LaunchAtSignIn,
+        TakeOverDesktopIcons = TakeOverDesktopIcons,
         Appearance = ResolveAppearance(),
         GroupSnap = GroupSnap,
         NewGroup = NewGroup,

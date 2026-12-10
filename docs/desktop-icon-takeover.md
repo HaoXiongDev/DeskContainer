@@ -1,5 +1,7 @@
 # 桌面图标接管与恢复设计
 
+本文记录旧版全量接管的实现设计。当前运行方式见 [ADR 0003](adr/0003-group-only-desktop-takeover.md)，重新采用全量图标布局的原因和交互边界见 [ADR 0004](adr/0004-desktop-icon-layout-ownership.md)。
+
 DeskContainer 接管桌面图标的显示、布局和交互。桌面上的散落图标与分组使用同一份布局，拖进盒子、拖出盒子和跨组移动只更新 DeskContainer 的布局。文件、快捷方式和 Explorer 保存的图标坐标都留在原处。退出接管时，Explorer 用自己的布局恢复原生桌面。
 
 已接受的架构决策见 [ADR 0001 桌面图标接管与布局恢复](adr/0001-desktop-icon-takeover.md)。

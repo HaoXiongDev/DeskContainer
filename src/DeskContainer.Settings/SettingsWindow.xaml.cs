@@ -196,6 +196,7 @@ public sealed partial class SettingsWindow : Window
         RunSuppressed(() =>
         {
             LaunchAtSignIn.IsOn = settings.LaunchAtSignIn;
+            TakeOverDesktopIcons.IsOn = settings.TakeOverDesktopIcons;
             SnapEnabled.IsOn = settings.GroupSnap.Enabled;
             GlowEnabled.IsOn = settings.GroupSnap.GlowEnabled;
             SnapGap.Value = settings.GroupSnap.GapDip;
@@ -551,6 +552,14 @@ public sealed partial class SettingsWindow : Window
         }
     }
 
+    private void OnTakeOverDesktopIconsToggled(object sender, RoutedEventArgs args)
+    {
+        if (IsSuppressed) return;
+        bool enabled = TakeOverDesktopIcons.IsOn;
+        if (!TryPersist(current => current.WithDesktopTakeover(enabled)))
+            RunSuppressed(() => TakeOverDesktopIcons.IsOn = !enabled);
+    }
+
     private void RefreshStartupRegistration()
     {
         try
@@ -689,7 +698,7 @@ public sealed partial class SettingsWindow : Window
 
             FlushPendingTransparency();
             if (TryPersist(
-                    current => new AppSettings { Groups = new Dictionary<Guid, GroupPreferences>(current.Groups) },
+                    current => new AppSettings { TakeOverDesktopIcons = current.TakeOverDesktopIcons, Groups = new Dictionary<Guid, GroupPreferences>(current.Groups) },
                     (current, updated) => current.LaunchAtSignIn != updated.LaunchAtSignIn
                         ? SignInStartup.Apply(_startupExecutable, updated.LaunchAtSignIn)
                         : null))
@@ -973,6 +982,7 @@ public sealed partial class SettingsWindow : Window
     private static AppSettings WithLaunchAtSignIn(AppSettings current, bool launchAtSignIn) =>
         new()
         {
+            TakeOverDesktopIcons = current.TakeOverDesktopIcons,
             LaunchAtSignIn = launchAtSignIn,
             Appearance = current.ResolveAppearance(),
             GroupSnap = current.GroupSnap,
@@ -989,6 +999,7 @@ public sealed partial class SettingsWindow : Window
         var previous = current.ResolveAppearance();
         return new AppSettings
         {
+            TakeOverDesktopIcons = current.TakeOverDesktopIcons,
             LaunchAtSignIn = current.LaunchAtSignIn,
             Appearance = new GroupAppearanceSettings
             {
@@ -1013,6 +1024,7 @@ public sealed partial class SettingsWindow : Window
         var previous = current.GroupSnap;
         return new AppSettings
         {
+            TakeOverDesktopIcons = current.TakeOverDesktopIcons,
             LaunchAtSignIn = current.LaunchAtSignIn,
             Appearance = current.ResolveAppearance(),
             GroupSnap = new GroupSnapSettings
@@ -1033,6 +1045,7 @@ public sealed partial class SettingsWindow : Window
         var previous = current.NewGroup;
         return new AppSettings
         {
+            TakeOverDesktopIcons = current.TakeOverDesktopIcons,
             LaunchAtSignIn = current.LaunchAtSignIn,
             Appearance = current.ResolveAppearance(),
             GroupSnap = current.GroupSnap,

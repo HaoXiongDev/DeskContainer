@@ -19,6 +19,9 @@ public static unsafe partial class DesktopCoordinates
         return ReadMonitor(MonitorFromPoint(point, hasCursor ? 2u : 1u));
     }
 
+    public static DesktopMonitor? GetMonitorAtPoint(Win32.Point point) =>
+        ReadMonitor(MonitorFromPoint(point, 2u));
+
     public static IReadOnlyList<DesktopMonitor> GetMonitors()
     {
         var monitors = new List<DesktopMonitor>();

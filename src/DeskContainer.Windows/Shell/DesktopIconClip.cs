@@ -68,7 +68,7 @@ public sealed class DesktopIconClip(string recordPath)
         catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) { return true; }
 
         if (view is not { } actual || WindowVisibilityState.Read(actual.IconWindow) is not { } state) return false;
-        if (state with { Visible = record.Window.Visible } == record.Window)
+        if (record.Window.IsSameWindow(state))
         {
             nint window = actual.IconWindow;
             string? signature = WindowDrawingRegion.ReadSignature(window);

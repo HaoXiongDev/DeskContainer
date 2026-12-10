@@ -34,6 +34,8 @@ Core 和 Windows 独立编译。App 在 [LayoutCoordinates](../src/DeskContainer
 
 ### Shell 拖放、桌面裁剪和恢复
 
+以下是当前版本的组内绘制路径。为解决原生图标格子占用而选择的全量接管设计，见 [ADR 0004 桌面图标布局接管](adr/0004-desktop-icon-layout-ownership.md)。
+
 1. Windows 的 OLE 拖放适配器读取 Shell ID 列表或文件路径，通过应用提供的策略选择拖放效果。App 验证桌面快照中存在该项，再调用 Core 更新分组引用及顺序。组内排序、跨组移动和移出提交的是布局引用，Explorer 继续管理实际桌面文件。
 2. App 的恢复子进程读取已提交的布局与 Explorer 图标边界，并向 Core 提供文件身份信息。Core 计算要扣除的图标矩形。入组范围与散落图标或未识别项目重叠时，保留对应范围的原生绘制。
 3. Windows 在当前图标窗口上应用区域，并记录恢复所需的原区域与状态。恢复子进程监听正常退出请求和宿主进程退出。Explorer 重建后，宿主重新检查视图、重建 Shell 会话并接上新的恢复流程。 [FileDropTarget](../src/DeskContainer.Windows/Shell/FileDropTarget.cs) · [DesktopTakeoverLayout](../src/DeskContainer.Core/Layout/DesktopTakeoverLayout.cs) · [DesktopTakeoverWatch](../src/DeskContainer.App/Desktop/DesktopTakeoverWatch.cs) · [DesktopIconClip](../src/DeskContainer.Windows/Shell/DesktopIconClip.cs) · [桌面接管 ADR](adr/0003-group-only-desktop-takeover.md)

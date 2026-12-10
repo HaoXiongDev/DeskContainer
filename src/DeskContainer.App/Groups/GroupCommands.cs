@@ -7,8 +7,18 @@ internal sealed partial class ApplicationHost
 {
     public DesktopItemVisual? FindVisual(string name) => _catalog.Find(name);
 
-    private Task RefreshItems(bool reload = false) =>
-        _catalog.Refresh(_layout.Groups.SelectMany(group => VisibleMembers(group)), reload, _desktopIconSize);
+    private async Task<bool> RefreshItems(bool reload = false, bool desktopFirstFrame = false)
+    {
+        var members = _layout.Groups.SelectMany(group => VisibleMembers(group));
+        await _catalog.Refresh(members, reload, _desktopIconSize, showShortcutArrow: !_fullDesktop);
+        if (_fullDesktop && _takeoverRead is { } read && !_looseIconsSuppressed)
+        {
+            var cells = BuildDesktopCells(_layout, read);
+            await RefreshLooseVisuals(cells, reload);
+            if (desktopFirstFrame || _desktopLayers.Count != 0) return RenderDesktopLayers(cells);
+        }
+        return true;
+    }
 
     private async Task RestoreLayout()
     {
@@ -66,7 +76,7 @@ internal sealed partial class ApplicationHost
     {
         nint root = Win32.GetAncestor(Win32.WindowFromPoint(screenPoint), 2);
         var group = _groups.FirstOrDefault(target => target.Handle == root);
-        return (group, root != 0 && root == _desktopRoot);
+        return (group, root != 0 && (root == _desktopRoot || _desktopLayers.Any(layer => layer.Handle == root)));
     }
 
     public GroupWindow? FindMergeTarget(GroupWindow source, Win32.Point point)
@@ -125,7 +135,12 @@ internal sealed partial class ApplicationHost
         RunOperation(() =>
         {
             var next = LayoutStore.Copy(_layout);
-            if (GroupTabs.Select(next, tabId)) Commit(next);
+            if (GroupTabs.Select(next, tabId))
+            {
+                _store.Save(next);
+                _layout = next;
+                window.UpdateLayout(GroupTabs.Windows(next).Single(item => item.Anchor.Id == window.Anchor.Id));
+            }
             return Task.CompletedTask;
         });
     }

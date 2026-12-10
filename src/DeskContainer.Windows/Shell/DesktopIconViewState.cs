@@ -9,3 +9,5 @@ public readonly record struct DesktopIconViewState(
     nint IconWindow,
     bool ViewVisible,
     bool IconWindowVisible);
+
+public readonly record struct DesktopViewMetrics(int IconSizeDip, double SpacingXDip, double SpacingYDip);
