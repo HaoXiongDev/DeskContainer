@@ -26,13 +26,14 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
     private DateTime _settingsWriteTime;
     private readonly LayoutStore _store;
     private readonly OleApartment _ole = new();
-    private DesktopChangeSubscription _changes;
+    private DesktopChangeSubscription? _changes;
     private MouseClickSubscription? _mouseClicks;
     private readonly List<(string OldName, string NewName)> _renames = [];
     private readonly List<GroupWindow> _groups = [];
     private DesktopLayout _layout = new();
     private IReadOnlyList<LayoutMonitor> _monitors = [];
     private readonly uint _taskbarCreated = Win32.RegisterWindowMessage("TaskbarCreated");
+    private readonly bool _startedAtSignIn;
     private nint _desktopRoot;
     private bool _resetShell, _refreshDisplays, _menuOpen, _closing;
     private bool _trayInstalled, _operationRunning;
@@ -40,11 +41,12 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
     public nint Handle => _window.Handle;
     public bool Busy => _operationRunning || _groups.Any(group => group.IsManipulating);
     public bool ReadOnly => _store.ReadOnly;
-    public bool CanEdit => !Busy && !ReadOnly && !_closing &&
+    public bool CanEdit => !Busy && !ReadOnly && !_closing && !_resetShell &&
         ((!_takeoverRequested && _takeoverRead is null) || TakeoverCanInteract);
 
-    public ApplicationHost(LayoutStore? store = null, AppSettings? settings = null)
+    public ApplicationHost(LayoutStore? store = null, AppSettings? settings = null, bool startedAtSignIn = false)
     {
+        _startedAtSignIn = startedAtSignIn;
         _settings = settings ?? new AppSettings();
         _appearance = _settings.ResolveAppearance();
         _light = _appearance.IsLight(DesktopAppearance.IsSystemLight);
@@ -54,7 +56,6 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         _window = new NativeWindow("DeskContainer", 0, 0x80, new(0, 0, 0, 0), 0, Procedure, AppLog.WindowProcedureFailed);
         _context = new WindowSynchronizationContext(Handle, DispatchMessage);
         SynchronizationContext.SetSynchronizationContext(_context);
-        _changes = new DesktopChangeSubscription(Handle, 0x8004);
         _bufferedPaintInitialized = Win32.BufferedPaintInit() >= 0;
     }
 
@@ -69,18 +70,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         SetTray(0);
         if (settingsNotice is not null) SetStatus(settingsNotice, notify: true);
         Win32.SetTimer(Handle, 1, 1000, 0);
-        RunOperation(async () =>
-        {
-            try
-            {
-                await ConnectShell();
-                if (_takeoverRequested) await RefreshTakeover();
-            }
-            finally { await RefreshItems(); }
-            if (_store.Notice is not null || settingsNotice is null)
-                SetStatus(_store.Notice ?? (_takeoverActive ? "已恢复组内单独绘制。" :
-                    _groups.Count == 0 ? "右键托盘图标创建分组。" : "分组已加载。"));
-        }, allowReadOnly: true);
+        ReconnectDesktop();
         int result;
         while ((result = Win32.GetMessage(out var message, 0, 0, 0)) > 0)
         {
@@ -98,6 +88,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
             _trayInstalled = false;
             SetTray(0);
             _resetShell = true;
+            _nextShellConnect = 0;
             _refreshDisplays = true;
             return 0;
         }
@@ -131,16 +122,10 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                 if (!_trayInstalled) SetTray(0);
                 TickTakeover();
                 if (!Busy && !_menuOpen) RefreshSettings();
-                if (_renames.Count > 0 && !Busy && !ReadOnly && !_takeoverRequested) ApplyRenames();
+                if (_renames.Count > 0 && !Busy && !ReadOnly && !_takeoverRequested && !_resetShell) ApplyRenames();
                 if (_refreshDisplays && !Busy) { _refreshDisplays = false; RefreshDisplays(); }
-                if (_resetShell && !Busy)
-                {
-                    _resetShell = false;
-                    PauseTakeover();
-                    RunOperation(async () => { await _shell.Reset(); await ConnectShell(); await RefreshItems(reload: true); },
-                        notifyErrors: false, allowReadOnly: true);
-                }
-                if (!_menuOpen && !Busy)
+                TryConnectDesktop();
+                if (!_menuOpen && !Busy && !_resetShell)
                 {
                     PlaceGroupsAboveDesktop();
                     if (_groups.Count != 0 && _desktopRoot != 0)
@@ -170,18 +155,19 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         bool recoverPending = _takeoverWatch is null;
         var (root, size) = await _shell.Invoke(session =>
         {
-            if (recoverPending && session.ReadIconViewState() is { } view &&
-                !DesktopTakeoverWatch.RecoverPending(view))
+            var view = session.ReadIconViewState()
+                ?? throw new InvalidOperationException("Explorer 桌面图标视图尚未就绪。");
+            if (recoverPending && !DesktopTakeoverWatch.RecoverPending(view))
                 throw new InvalidOperationException("桌面图标恢复记录等待重新核对。");
-            return (Win32.GetAncestor(session.ViewWindowHandle, 2), session.ReadIconSizeDip());
+            return (Win32.GetAncestor(view.ViewWindow, 2), session.ReadIconSizeDip());
         });
         _desktopRoot = root;
         if (size is double iconSize) SetDesktopIconSize(iconSize);
         var changes = new DesktopChangeSubscription(Handle, 0x8004);
-        _changes.Dispose();
+        _changes?.Dispose();
         _changes = changes;
         PlaceGroupsAboveDesktop();
-        if (!ReadOnly) _takeoverRequested = true;
+        _takeoverRequested = !ReadOnly && _store.Notice is null;
     }
 
     private async void RefreshDesktopIconSize()
@@ -225,7 +211,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
     {
         var minimum = group.MinimumSize;
         var bounds = group.Bounds;
-        if (bounds.Width < minimum.X || bounds.Height < minimum.Y) group.SetBounds(BoundsFor(group.Group));
+        if (bounds.Width < minimum.X || bounds.Height < minimum.Y) group.SetBounds(BoundsFor(group.Anchor, group.Tabs));
     }
 
     public GroupItemGrid.Metrics GetItemGridMetrics(uint dpi)
@@ -273,8 +259,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         {
             _store.Save(next);
             _layout = next;
-            foreach (var window in _groups)
-                window.UpdateGroup(next.Groups.Single(group => group.Id == window.Group.Id));
+            if (_groups.Count > 0) ApplyCommittedLayout(next);
         }
     }
 
@@ -365,13 +350,13 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
             EdgeGlow? horizontalEdge = null, verticalEdge = null;
             if (horizontal is { } x && x.NeighborIndex == neighbor)
             {
-                sourceHorizontal = x.Edge with { Partner = group.Group.Id };
-                horizontalEdge = x.Edge.Opposite with { Partner = source.Group.Id };
+                sourceHorizontal = x.Edge with { Partner = group.Anchor.Id };
+                horizontalEdge = x.Edge.Opposite with { Partner = source.Anchor.Id };
             }
             if (vertical is { } y && y.NeighborIndex == neighbor)
             {
-                sourceVertical = y.Edge with { Partner = group.Group.Id };
-                verticalEdge = y.Edge.Opposite with { Partner = source.Group.Id };
+                sourceVertical = y.Edge with { Partner = group.Anchor.Id };
+                verticalEdge = y.Edge.Opposite with { Partner = source.Anchor.Id };
             }
             group.SetSnapGlow(horizontalEdge, verticalEdge, now);
             neighbor++;
@@ -379,11 +364,12 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         source.SetSnapGlow(sourceHorizontal, sourceVertical, now);
     }
 
-    private Win32.Rect BoundsFor(DesktopGroup group)
+    private Win32.Rect BoundsFor(DesktopGroup group, IReadOnlyList<DesktopGroup>? tabs = null)
     {
         var monitor = MonitorFor(group);
         double scale = monitor.Dpi / 96d;
-        var minimum = GetItemGridMetrics(monitor.Dpi).Geometry.MinimumSize(DesktopTakeoverLayout.ReferenceMembers(group).Count(),
+        bool hasMembers = (tabs ?? [group]).Any(tab => DesktopTakeoverLayout.ReferenceMembers(tab).Any());
+        var minimum = GetItemGridMetrics(monitor.Dpi).Geometry.MinimumSize(hasMembers ? 1 : 0,
             value => (int)Math.Round(value * scale));
         return GroupPlacement.RestoreBounds(group, monitor, minimum).ToWin32();
     }
@@ -425,24 +411,30 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
 
     public void ShowGroupMenu(GroupWindow target) => ShowMenu(target);
 
-    public void ShowItemMenu(GroupWindow target, string item, Win32.Point cursor) => ShowMenu(target, item, cursor);
+    public void RenameGroup(Guid groupId)
+    {
+        if (!CanEdit || _menuOpen || _layout.Groups.FirstOrDefault(group => group.Id == groupId) is not { } group) return;
+        RunOperation(() =>
+        {
+            if (GroupTitleDialog.Show(group.Title) is { } title && !string.Equals(title, group.Title, StringComparison.Ordinal))
+            {
+                AppSettingsStore.Update(Path.Combine(AppContext.BaseDirectory, AppSettingsStore.FileName),
+                    current => current.WithGroupTitle(groupId, title));
+                RefreshSettings();
+            }
+            return Task.CompletedTask;
+        });
+    }
 
-    public async void ShowMenu(GroupWindow? target, string? item = null, Win32.Point? location = null)
+    private void ShowMenu(GroupWindow? target)
     {
         if (_menuOpen || _closing) return;
         _menuOpen = true;
         nint menu = 0;
         try
         {
-            // Capture Explorer selection before activating the popup owner.
-            string[] selected = [];
-            if (target is not null && item is null && !Busy && !ReadOnly)
-            {
-                try { selected = await _shell.Invoke(session => session.ReadSnapshot(DesktopItemScope.Selected).Items.Select(item => item.ParsingName).ToArray()); }
-                catch (Exception exception) { SetStatus(exception.Message, notify: true, exception: exception); _resetShell = true; }
-            }
             menu = Win32.CreatePopupMenu();
-            if (menu == 0) throw new InvalidOperationException("无法创建托盘菜单。");
+            if (menu == 0) throw new InvalidOperationException("无法创建菜单。");
             var actions = new Dictionary<uint, Action>();
             uint command = 1;
             void Item(string label, Action action, bool enabled = true)
@@ -452,24 +444,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                 actions.Add(id, action);
             }
             bool editable = CanEdit;
-            if (item is not null)
-            {
-                Item("打开", () => OpenItem(item), !Busy);
-                Item("属性", () => OpenItem(item, properties: true), !Busy);
-                Win32.AppendMenu(menu, 0x800, 0, null);
-                if (target is null)
-                {
-                    foreach (var other in _groups)
-                        Item($"加入“{other.Group.Title}”", () => RunOperation(() => AddMembers(other.Group.Id, [item])), editable);
-                }
-                else
-                {
-                    Item("从分组移出", () => RemoveSelected(target, [item]), editable);
-                    foreach (var other in _groups.Where(group => group != target))
-                        Item($"移到“{other.Group.Title}”", () => RunOperation(() => AddMembers(other.Group.Id, [item])), editable);
-                }
-            }
-            else if (target is null)
+            if (target is null)
             {
                 Win32.AppendMenu(menu, 1, 0, Busy ? "正在处理桌面操作…" : _status);
                 Win32.AppendMenu(menu, 0x800, 0, null);
@@ -479,16 +454,11 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                     Item("检查未找到的布局图标…", () => RunOperation(async () => await ReviewMissing(await ReadTakeover(), force: true)), editable);
                 Item("设置…", OpenSettings);
                 Item("恢复布局", () => RunOperation(RestoreLayout, allowReadOnly: true), !Busy && _groups.Count > 0);
+                Win32.AppendMenu(menu, 0x800, 0, null);
+                Item("退出", () => Win32.PostMessage(Handle, 0x10, 0, 0), !Busy);
             }
             else
             {
-                Item($"加入选中的 {selected.Length} 项", () => RunOperation(() => AddMembers(target.Group.Id, selected)),
-                    editable && selected.Length > 0);
-                var selectedMembers = VisibleMembers(target.Group).Where(name =>
-                    selected.Contains(name, StringComparer.OrdinalIgnoreCase) ||
-                    string.Equals(name, target.SelectedItem, StringComparison.OrdinalIgnoreCase)).ToArray();
-                Item("从分组移出选中项", () => RemoveSelected(target, selectedMembers), editable && selectedMembers.Length > 0);
-                Win32.AppendMenu(menu, 0x800, 0, null);
                 int visibleCount = VisibleMembers(target.Group).Count;
                 Item("紧凑包裹图标", () => RunOperation(() => CompactGroup(target)), editable && visibleCount > 0);
                 Item("按名称排序", () => RunOperation(() => SortGroup(target)), editable && visibleCount > 1);
@@ -497,13 +467,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                 Win32.AppendMenu(menu, 0x800, 0, null);
                 Item("移除分组", () => RemoveGroup(target), editable);
             }
-            if (item is null)
-            {
-                Win32.AppendMenu(menu, 0x800, 0, null);
-                Item("退出", () => Win32.PostMessage(Handle, 0x10, 0, 0), !Busy);
-            }
             Win32.GetCursorPos(out var cursor);
-            cursor = location ?? cursor;
             // Activating the host would also raise the desktop groups it owns.
             _menuWindow ??= new NativeWindow("DeskContainer.Menu", 0, 0x80, new(0, 0, 0, 0), 0, static (_, _, _) => null,
                 AppLog.WindowProcedureFailed);
@@ -546,6 +510,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         startInfo.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, AppSettingsStore.FileName));
         startInfo.ArgumentList.Add(Path.Combine(_store.DataDirectory, "layout.json"));
         startInfo.ArgumentList.Add(Handle.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        startInfo.ArgumentList.Add(Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture));
         _settingsProcess = Process.Start(startInfo);
     }
 
@@ -581,15 +546,6 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         SetStatus("已加入分组。");
     }
 
-    private void RemoveSelected(GroupWindow target, string[] selected) => RunOperation(async () =>
-    {
-        var next = LayoutStore.Copy(_layout);
-        next.Groups.Single(group => group.Id == target.Group.Id).Members.RemoveAll(member => selected.Contains(member, StringComparer.OrdinalIgnoreCase));
-        Commit(next);
-        await RefreshItems();
-        SetStatus("已解除选中项的分组关系。");
-    });
-
     private void Commit(DesktopLayout next)
     {
         _store.Save(next);
@@ -599,11 +555,11 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
     private void ApplyCommittedLayout(DesktopLayout next)
     {
         _layout = next;
-        var pendingGroups = next.Groups.ToDictionary(group => group.Id);
+        var pendingGroups = GroupTabs.Windows(next).ToDictionary(window => window.Anchor.Id);
         for (int index = _groups.Count - 1; index >= 0; index--)
         {
             var window = _groups[index];
-            if (!pendingGroups.Remove(window.Group.Id, out var group))
+            if (!pendingGroups.Remove(window.Anchor.Id, out var layout))
             {
                 _groups.RemoveAt(index);
                 window.Dispose();
@@ -611,15 +567,18 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
             }
 
             bool wasEmpty = !DesktopTakeoverLayout.ReferenceMembers(window.Group).Any();
-            window.UpdateGroup(group);
-            if (wasEmpty && DesktopTakeoverLayout.ReferenceMembers(group).Any()) EnsureGroupFitsItems(window);
+            bool anchorMoved = window.Anchor.MonitorId != layout.Anchor.MonitorId ||
+                window.Anchor.X != layout.Anchor.X || window.Anchor.Y != layout.Anchor.Y ||
+                window.Anchor.Width != layout.Anchor.Width || window.Anchor.Height != layout.Anchor.Height;
+            window.UpdateLayout(layout);
+            if (anchorMoved) window.SetBounds(BoundsFor(layout.Anchor, layout.Tabs));
+            if (wasEmpty && DesktopTakeoverLayout.ReferenceMembers(layout.Active).Any()) EnsureGroupFitsItems(window);
         }
 
         int existingCount = _groups.Count;
-        foreach (var group in next.Groups)
+        foreach (var layout in pendingGroups.Values)
         {
-            if (!pendingGroups.ContainsKey(group.Id)) continue;
-            var window = new GroupWindow(this, Handle, group, BoundsFor(group), _appearance, _light);
+            var window = new GroupWindow(this, Handle, layout, BoundsFor(layout.Anchor, layout.Tabs), _appearance, _light);
             window.SetTransparencyPreview(_transparencyPreview);
             _groups.Add(window);
         }
@@ -667,7 +626,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         _mouseClicks?.Dispose();
         Win32.KillTimer(Handle, 1);
         _takeoverWatch?.Dispose();
-        _changes.Dispose();
+        _changes?.Dispose();
         SetTray(2);
         foreach (var group in _groups) group.Dispose();
         ClearItemFonts();

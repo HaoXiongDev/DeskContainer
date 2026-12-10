@@ -73,7 +73,7 @@ public sealed class DesktopTakeoverLayoutTests
         workspace.LayoutStore.Save(updated);
 
         var reloaded = workspace.LayoutStore.Load();
-        Assert.Equal(DesktopLayout.CurrentSchemaVersion, reloaded.SchemaVersion);
+        Assert.Equal(DesktopLayout.DesktopIconSchemaVersion, reloaded.SchemaVersion);
         var reloadedGroup = reloaded.Groups.Single();
         Assert.Equal(["first", stored], reloadedGroup.Members);
         Assert.Equal(["first"], DesktopTakeoverLayout.ReferenceMembers(reloadedGroup));

@@ -7,6 +7,16 @@ namespace DeskContainer.Tests;
 
 public sealed class AppSettingsTests
 {
+    [Theory]
+    [InlineData(0, 255)]
+    [InlineData(4, 255)]
+    [InlineData(60, 114)]
+    [InlineData(100, 12)]
+    public void TitleBarIsFivePercentagePointsLessTransparentThanTheBody(int transparency, int alpha)
+    {
+        Assert.Equal(alpha, GroupAppearanceSettings.GetTitleBarAlpha(transparency));
+    }
+
     [Fact]
     public void MissingConfigurationIsCreatedWithReadableDefaults()
     {
@@ -15,6 +25,7 @@ public sealed class AppSettingsTests
         var settings = AppSettingsStore.LoadOrCreate(workspace.Root, out string? notice);
 
         Assert.Null(notice);
+        Assert.False(settings.LaunchAtSignIn);
         Assert.True(settings.GroupSnap.Enabled);
         Assert.Equal(6, settings.GroupSnap.GapDip);
         string path = Path.Combine(workspace.Root, AppSettingsStore.FileName);
@@ -23,6 +34,56 @@ public sealed class AppSettingsTests
         Assert.Equal("Square", document.RootElement.GetProperty("newGroup").GetProperty("cornerStyle").GetString());
         Assert.False(document.RootElement.GetProperty("newGroup").TryGetProperty("moveShortcutsOnDrop", out _));
         Assert.False(document.RootElement.TryGetProperty("dock", out _));
+    }
+
+    [Fact]
+    public void LaunchAtSignInDefaultsOffForOldFilesAndRoundTripsWhenEnabled()
+    {
+        using var workspace = new TestWorkspace();
+        string path = Path.Combine(workspace.Root, AppSettingsStore.FileName);
+        File.WriteAllText(path, """{ "groupSnap": { "gapDip": 12 } }""");
+
+        var legacy = AppSettingsStore.LoadOrCreate(workspace.Root, out string? notice);
+        Assert.Null(notice);
+        Assert.False(legacy.LaunchAtSignIn);
+
+        AppSettingsStore.Update(path, current => new AppSettings
+        {
+            LaunchAtSignIn = true,
+            GroupSnap = current.GroupSnap,
+        });
+        using var json = JsonDocument.Parse(File.ReadAllText(path));
+        Assert.True(json.RootElement.GetProperty("launchAtSignIn").GetBoolean());
+
+        var updated = AppSettingsStore.LoadOrCreate(workspace.Root, out notice);
+        Assert.Null(notice);
+        Assert.True(updated.LaunchAtSignIn);
+        Assert.Equal(12, updated.GroupSnap.GapDip);
+    }
+
+    [Fact]
+    public void FailedSaveRollsBackTheExternalStartupChange()
+    {
+        using var workspace = new TestWorkspace();
+        string path = Path.Combine(workspace.Root, AppSettingsStore.FileName);
+        AppSettingsStore.Save(path, new AppSettings());
+        using var lockedConfig = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        bool registered = false;
+        bool applied = false;
+
+        var error = Record.Exception(() => AppSettingsStore.Update(path,
+            _ => new AppSettings { LaunchAtSignIn = true },
+            (_, updated) =>
+            {
+                applied = true;
+                registered = updated.LaunchAtSignIn;
+                return () => registered = false;
+            }));
+
+        Assert.True(error is IOException or UnauthorizedAccessException);
+        Assert.True(applied);
+        Assert.False(registered);
+        Assert.False(AppSettingsStore.LoadOrCreate(workspace.Root, out _).LaunchAtSignIn);
     }
 
     [Fact]
@@ -47,6 +108,8 @@ public sealed class AppSettingsTests
         Assert.Equal(340, settings.NewGroup.HeightDip);
         Assert.Equal(GroupCornerStyle.Rounded, settings.NewGroup.CornerStyle);
         Assert.Equal(GroupCornerStyle.Rounded, settings.ResolveAppearance().CornerStyle);
+        Assert.Equal(GroupAppearanceSettings.GetCornerRadiusDip(GroupCornerStyle.Small),
+            GroupAppearanceSettings.GetCornerRadiusDip(settings.ResolveAppearance().CornerStyle));
         Assert.Equal(json, File.ReadAllText(path));
 
         var snap = new GroupSnap([new(100, 100, 200, 180)], [new("main", new(0, 0, 1000, 800), 96, true)],

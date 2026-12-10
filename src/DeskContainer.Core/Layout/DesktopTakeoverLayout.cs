@@ -18,7 +18,7 @@ public static class DesktopTakeoverLayout
         var existing = Find(layout, placement.ParsingName);
         if (existing is null) layout.DesktopIcons.Add(placement);
         else layout.DesktopIcons[layout.DesktopIcons.IndexOf(existing)] = placement;
-        layout.SchemaVersion = DesktopLayout.CurrentSchemaVersion;
+        layout.SchemaVersion = Math.Max(layout.SchemaVersion, DesktopLayout.DesktopIconSchemaVersion);
     }
 
     public static DesktopIconPlacement InitialPlacement(string name, GridPoint point, DesktopIconIdentity? identity,

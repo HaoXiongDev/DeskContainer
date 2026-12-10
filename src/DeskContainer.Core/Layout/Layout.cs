@@ -4,10 +4,14 @@ namespace DeskContainer.Core;
 
 public sealed class DesktopLayout
 {
-    public const int CurrentSchemaVersion = 2;
+    public const int DesktopIconSchemaVersion = 2;
+    public const int TabSchemaVersion = 3;
+    public const int CurrentSchemaVersion = TabSchemaVersion;
     public int SchemaVersion { get; set; } = 1;
     public List<DesktopGroup> Groups { get; set; } = [];
     public List<DesktopIconPlacement> DesktopIcons { get; set; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<GroupTabSet>? TabSets { get; set; }
 }
 
 public sealed record DesktopIconPlacement(string ParsingName, string MonitorId, double X, double Y, DesktopIconIdentity? Identity);

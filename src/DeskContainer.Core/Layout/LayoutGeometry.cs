@@ -23,6 +23,13 @@ public readonly record struct LayoutRect
 
     public bool Overlaps(LayoutRect other) =>
         Left < other.Right && other.Left < Right && Top < other.Bottom && other.Top < Bottom;
+
+    public LayoutRect CenteredWindow(int preferredWidth, int preferredHeight, int margin)
+    {
+        int width = Math.Min(preferredWidth, Math.Max(1, Width - 2 * margin));
+        int height = Math.Min(preferredHeight, Math.Max(1, Height - 2 * margin));
+        return new(Left + (Width - width) / 2, Top + (Height - height) / 2, width, height);
+    }
 }
 
 public sealed record LayoutMonitor(string Id, LayoutRect WorkArea, uint Dpi, bool Primary);

@@ -14,6 +14,8 @@ internal sealed partial class ApplicationHost
     private DesktopTakeoverWatch? _takeoverWatch;
     private bool _takeoverRequested, _takeoverActive;
     private long _nextTakeoverRead;
+    private long _nextShellConnect;
+    private int _shellRetryDelay;
     private int _takeoverGeneration;
     private HashSet<string> _previousMissing = new(StringComparer.OrdinalIgnoreCase);
     private HashSet<string>? _dismissedMissing;
@@ -64,13 +66,62 @@ internal sealed partial class ApplicationHost
         left.ViewWindow == right.ViewWindow && left.IconWindow == right.IconWindow && left.SessionId == right.SessionId &&
         left.ExplorerProcessId == right.ExplorerProcessId && left.ExplorerStartTimeUtc == right.ExplorerStartTimeUtc;
 
-    private void ReconnectDesktop() => RunOperation(async () =>
+    private void ReconnectDesktop()
     {
-        await _shell.Reset();
-        await ConnectShell();
-        await RefreshTakeover();
-        if (_takeoverActive) SetStatus("已连接桌面，分组图标已刷新。");
-    });
+        _resetShell = true;
+        _nextShellConnect = 0;
+        TryConnectDesktop();
+    }
+
+    private void TryConnectDesktop()
+    {
+        if (!_resetShell || Busy || _menuOpen || _closing || Environment.TickCount64 < _nextShellConnect) return;
+        _resetShell = false;
+        RunOperation(ConnectDesktop, notifyErrors: false, allowReadOnly: true);
+    }
+
+    private async Task ConnectDesktop()
+    {
+        PauseTakeover();
+        try
+        {
+            await _shell.Reset();
+            await ConnectShell();
+            if (_resetShell || _closing) return;
+            if (_takeoverRequested)
+            {
+                await RefreshTakeover();
+                if (_resetShell || _closing) return;
+                if (!_takeoverActive)
+                {
+                    RetryDesktopConnection();
+                    return;
+                }
+            }
+            else await RefreshItems(reload: true);
+        }
+        catch (Exception error) when (!_closing && (error is DesktopShellException or InvalidOperationException))
+        {
+            if (!_resetShell) RetryDesktopConnection(error);
+            return;
+        }
+        _shellRetryDelay = 0;
+        _nextShellConnect = 0;
+        SetStatus(_store.Notice ?? (_takeoverActive ? "已恢复组内单独绘制。" :
+            _groups.Count == 0 ? "右键托盘图标创建分组。" : "分组已加载。"));
+    }
+
+    private void RetryDesktopConnection(Exception? error = null)
+    {
+        if (_shellRetryDelay == 0)
+        {
+            SetStatus("正在等待 Explorer 桌面就绪。");
+            if (error is not null) AppLog.Write("WARN", "桌面连接暂未就绪，将自动重试。", error);
+        }
+        _shellRetryDelay = _shellRetryDelay == 0 ? 1000 : Math.Min(_shellRetryDelay * 2, 30_000);
+        _nextShellConnect = Environment.TickCount64 + _shellRetryDelay;
+        _resetShell = true;
+    }
 
     private void PauseTakeover()
     {
@@ -231,7 +282,7 @@ internal sealed partial class ApplicationHost
 
     private async Task ReviewMissing(TakeoverRead read, bool force)
     {
-        if (!_takeoverActive || !read.Complete) return;
+        if (!_takeoverActive || !read.Complete || (_startedAtSignIn && !force)) return;
         var missing = Missing(read);
         _dismissedMissing ??= File.Exists(DismissedMissingPath)
             ? File.ReadAllLines(DismissedMissingPath).ToHashSet(StringComparer.OrdinalIgnoreCase)

@@ -30,6 +30,8 @@ Core 和 Windows 独立编译。App 在 [LayoutCoordinates](../src/DeskContainer
 2. App 应用窗口位置并驱动吸附反馈。组内绘制、点击和滚动使用同一套 Core 网格几何，窗口层持有当前选中项和首个可见行。
 3. 松手后，Core 把窗口矩形换算为相对工作区的 DIP。App 保存布局，再更新已提交的窗口状态。显示器缺失时，恢复计算按主显示器可见区域临时放置分组。 [GroupPlacement](../src/DeskContainer.Core/Layout/GroupPlacement.cs) · [GroupGrid](../src/DeskContainer.Core/Layout/GroupGrid.cs) · [GroupCommands](../src/DeskContainer.App/Groups/GroupCommands.cs)
 
+拖动分区标题或组合窗口的六点手柄时，交叠面积达到较小分区面积的 10% 即显示合并提示。松手后两组共用一个窗口，各组保留原有成员和名称。版本 3 布局保存窗口位置所属的分区、标签顺序和活动标签。旧版布局中的分区继续独立显示。Explorer 裁剪仍检查所有分区的成员。 [GroupTabs](../src/DeskContainer.Core/Layout/GroupTabs.cs)
+
 ### Shell 拖放、桌面裁剪和恢复
 
 1. Windows 的 OLE 拖放适配器读取 Shell ID 列表或文件路径，通过应用提供的策略选择拖放效果。App 验证桌面快照中存在该项，再调用 Core 更新分组引用及顺序。组内排序、跨组移动和移出提交的是布局引用，Explorer 继续管理实际桌面文件。
@@ -46,9 +48,6 @@ App 按窗口状态绘制分组背景、标题和图标，并使用 Core 计算�
 
 - App 将布局保存到 `%LOCALAPPDATA%\DeskContainer\layout.json`。布局包含版本、分组 ID、显示器、DIP 矩形和有序成员引用。文件通过同目录临时文件提交，保留有效备份及高版本只读保护。旧版实体移入记录继续随布局保存。 [LayoutStore](../src/DeskContainer.App/Infrastructure/LayoutStore.cs) · [旧版分区存储](copy-based-zone-storage.md)
 - 主程序与设置程序通过 `AppSettingsStore` 共享便携目录中的 `DeskContainer.config.json`。配置更新在命名互斥量下读取、修改并替换文件。布局、配置和恢复记录使用源生成 JSON。 [AppSettingsStore](../src/DeskContainer.Core/Configuration/AppSettings.cs) · [DesktopIconClip](../src/DeskContainer.Windows/Shell/DesktopIconClip.cs)
+- `launchAtSignIn` 默认关闭。在设置的「常规」页开启后，设置程序通过 Windows 任务计划程序为当前用户注册无延迟的「登录时」触发器，并迁移旧版注册表启动项。登录启动复用分组恢复流程，遇到尚未就绪的 Explorer 时自动重试。移动便携目录后，可在新目录打开设置，在「常规」页重新注册启动项。 [SignInStartup](../src/DeskContainer.Windows/Windowing/SignInStartup.cs)
 - 旧配置中的 Dock 字段会在读取时忽略。用户保存设置后，配置文件按当前模型写入。
 - Release 构建与测试覆盖配置和旧布局兼容、分组吸附与网格和裁剪区域恢复。完整便携版包含主程序和独立设置程序。系统版本矩阵及发布方式见 [发布与打包](publishing.md)。
-
-## 设计背景
-
-分组布局和配置界面的职责划分参考了 PowerToys FancyZones，Explorer 重连参考了 Lively Wallpaper 的任务栏重建处理。Shell 定位原型及交互桌面验收记录见 [阶段 1 Shell 互操作](stage1-shell-interop.md) 和 [组内裁剪 ADR](adr/0002-desktop-group-only-rendering.md)。

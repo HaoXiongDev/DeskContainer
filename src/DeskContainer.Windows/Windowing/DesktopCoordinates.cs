@@ -10,6 +10,15 @@ public static unsafe partial class DesktopCoordinates
     [LibraryImport("shcore.dll")]
     private static partial int GetDpiForMonitor(nint monitor, int type, out uint x, out uint y);
 
+    [LibraryImport("user32.dll")]
+    private static partial nint MonitorFromPoint(Win32.Point point, uint flags);
+
+    public static DesktopMonitor? GetMonitorAtCursor()
+    {
+        bool hasCursor = Win32.GetCursorPos(out var point) != 0;
+        return ReadMonitor(MonitorFromPoint(point, hasCursor ? 2u : 1u));
+    }
+
     public static IReadOnlyList<DesktopMonitor> GetMonitors()
     {
         var monitors = new List<DesktopMonitor>();
@@ -27,15 +36,21 @@ public static unsafe partial class DesktopCoordinates
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
     private static int Enumerate(nint monitor, nint dc, Win32.Rect* rect, nint data)
     {
+        if (ReadMonitor(monitor) is { } display)
+            ((List<DesktopMonitor>)GCHandle.FromIntPtr(data).Target!).Add(display);
+        return 1;
+    }
+
+    private static DesktopMonitor? ReadMonitor(nint monitor)
+    {
         var info = new Win32.MonitorInfo { Size = (uint)sizeof(Win32.MonitorInfo) };
-        if (Win32.GetMonitorInfo(monitor, ref info) == 0) return 1;
+        if (Win32.GetMonitorInfo(monitor, ref info) == 0) return null;
         string device = new(info.Device);
         var display = new Win32.DisplayDevice { Size = (uint)sizeof(Win32.DisplayDevice) };
         string id = device;
         if (Win32.EnumDisplayDevices(device, 0, &display, 1) != 0 && display.Id[0] != '\0') id = new string(display.Id);
         if (GetDpiForMonitor(monitor, 0, out uint dpi, out _) < 0) dpi = 96;
-        ((List<DesktopMonitor>)GCHandle.FromIntPtr(data).Target!).Add(new(id, info.Work, dpi, (info.Flags & 1) != 0));
-        return 1;
+        return new(id, info.Work, dpi, (info.Flags & 1) != 0);
     }
 
     internal static nint IconWindow(nint view)

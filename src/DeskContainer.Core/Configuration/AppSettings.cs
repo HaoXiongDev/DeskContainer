@@ -5,6 +5,7 @@ namespace DeskContainer.Core;
 
 public sealed class AppSettings
 {
+    public bool LaunchAtSignIn { get; init; }
     public GroupSnapSettings GroupSnap { get; init; } = new();
     public NewGroupSettings NewGroup { get; init; } = new();
     public GroupAppearanceSettings? Appearance { get; init; }
@@ -12,6 +13,15 @@ public sealed class AppSettings
 
     public GroupAppearanceSettings ResolveAppearance() =>
         Appearance ?? new() { CornerStyle = NewGroup.CornerStyle };
+
+    public AppSettings WithGroupTitle(Guid groupId, string title) => new()
+    {
+        LaunchAtSignIn = LaunchAtSignIn,
+        Appearance = ResolveAppearance(),
+        GroupSnap = GroupSnap,
+        NewGroup = NewGroup,
+        Groups = new Dictionary<Guid, GroupPreferences>(Groups) { [groupId] = new(title) },
+    };
 }
 
 public enum GroupTheme { System, Light, Dark }
@@ -26,9 +36,14 @@ public sealed class GroupAppearanceSettings
     public GroupCornerStyle CornerStyle { get; init; }
     public int BackgroundTransparency { get; init; }
 
+    public static int GetCornerRadiusDip(GroupCornerStyle style) => style is GroupCornerStyle.Small or GroupCornerStyle.Rounded ? 4 : 0;
+
     public static int ClampBackgroundTransparency(int value) => Math.Clamp(value, 0, MaximumBackgroundTransparency);
 
     public static int GetBackgroundAlpha(int transparency) => 255 * (100 - ClampBackgroundTransparency(transparency)) / 100;
+
+    public static int GetTitleBarAlpha(int transparency) =>
+        GetBackgroundAlpha(ClampBackgroundTransparency(transparency) - 5);
 
     public static double GetTextShadowOpacity(int transparency) =>
         MaximumTextShadowOpacity * ClampBackgroundTransparency(transparency) / 100;
@@ -104,7 +119,12 @@ public static class AppSettingsStore
         Write(path, settings, overwrite: true);
     }
 
-    public static AppSettings Update(string path, Func<AppSettings, AppSettings> update)
+    public static AppSettings Update(string path, Func<AppSettings, AppSettings> update) =>
+        Update(path, update, applyExternalChange: null);
+
+    // The external change returns a rollback action that runs under the same write lock.
+    public static AppSettings Update(string path, Func<AppSettings, AppSettings> update,
+        Func<AppSettings, AppSettings, Action?>? applyExternalChange)
     {
         using var gate = new Mutex(false, WriteLockName);
         bool acquired;
@@ -118,7 +138,19 @@ public static class AppSettingsStore
             catch (FileNotFoundException) { current = new AppSettings(); }
             catch (JsonException error) { throw new InvalidDataException("无法读取现有配置。", error); }
             var updated = update(current);
-            Save(path, updated);
+            Validate(updated);
+            var rollback = applyExternalChange?.Invoke(current, updated);
+            try { Write(path, updated, overwrite: true); }
+            catch (Exception error) when (rollback is not null)
+            {
+                try { rollback(); }
+                catch (Exception rollbackError)
+                {
+                    throw new IOException($"配置写入失败，且无法恢复 Windows 启动项。{error.Message} {rollbackError.Message}",
+                        new AggregateException(error, rollbackError));
+                }
+                throw;
+            }
             return updated;
         }
         finally { gate.ReleaseMutex(); }

@@ -12,7 +12,7 @@ internal sealed class LayeredGroupSurface : IDisposable
     private (int Width, int Height, int Radius, int Border) _geometry;
     private (int Left, int Right)[] _outer = [], _inner = [];
 
-    public bool Render(nint window, int width, int height, int radius, int border, int transparency,
+    public bool Render(nint window, int width, int height, int radius, int border, int headerHeight, int transparency,
         uint dpi, bool light, Action<nint> drawBackground, Action<nint, bool> drawContent, Win32.Point? position = null)
     {
         if (_background is null || _geometry.Width != width || _geometry.Height != height)
@@ -70,6 +70,7 @@ internal sealed class LayeredGroupSurface : IDisposable
 
         // User32 routes through alpha-zero pixels. Reserve the smallest nonzero value for hit testing.
         int backgroundAlpha = Math.Max(1, GroupAppearanceSettings.GetBackgroundAlpha(transparency));
+        int headerAlpha = GroupAppearanceSettings.GetTitleBarAlpha(transparency);
         Span<uint> pixels = _background.Pixels;
         for (int y = 0; y < height; y++)
         {
@@ -87,11 +88,12 @@ internal sealed class LayeredGroupSurface : IDisposable
             var black = _black!.Pixels.Slice(y * width, width);
             var white = _white!.Pixels.Slice(y * width, width);
             ReadOnlySpan<byte> shadow = shadowOpacity == 0 ? default : _shadow.AsSpan(y * width, width);
+            int fillAlpha = y < headerHeight ? headerAlpha : backgroundAlpha;
             for (int x = outer.Left; x < outer.Right; x++)
             {
                 int shadowAlpha = shadow.IsEmpty ? 0 : (shadow[x] * shadowOpacity + 127) / 255;
                 row[x] = PixelCompositing.Composite(row[x], black[x], white[x],
-                    x >= inner.Left && x < inner.Right ? backgroundAlpha : 255, shadowAlpha, light);
+                    x >= inner.Left && x < inner.Right ? fillAlpha : 255, shadowAlpha, light);
             }
         }
         return Win32.PresentArgbWindow(window, _background.Dc, width, height, position);

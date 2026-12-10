@@ -62,6 +62,7 @@ internal sealed class LayoutStore
                 throw new InvalidDataException("分组数据无效。");
         }
         var desktopNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (!GroupTabs.IsValid(layout, ids)) throw new InvalidDataException("分区标签布局无效。");
         foreach (var icon in layout.DesktopIcons)
         {
             if (icon is null || string.IsNullOrWhiteSpace(icon.ParsingName) || !desktopNames.Add(icon.ParsingName) ||

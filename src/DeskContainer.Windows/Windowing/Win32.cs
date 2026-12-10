@@ -109,6 +109,7 @@ public static unsafe partial class Win32
     [LibraryImport("user32.dll")] public static partial nint SetCapture(nint hwnd);
     [LibraryImport("user32.dll")] public static partial nint GetCapture();
     [LibraryImport("user32.dll")] public static partial short GetAsyncKeyState(int key);
+    [LibraryImport("user32.dll")] public static partial int GetSystemMetrics(int index);
     [LibraryImport("user32.dll")] public static partial nint WindowFromPoint(Point point);
     [LibraryImport("user32.dll")] public static partial nint SetCursor(nint cursor);
     [LibraryImport("user32.dll")] public static partial uint GetDpiForWindow(nint hwnd);

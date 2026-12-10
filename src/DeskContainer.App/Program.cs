@@ -1,4 +1,5 @@
 using DeskContainer.Core;
+using DeskContainer.Windows;
 
 namespace DeskContainer.App;
 
@@ -12,8 +13,10 @@ internal static class Program
         if (!first) return 0;
         try
         {
+            bool startedAtSignIn = args is [SignInStartup.LaunchArgument];
             var settings = AppSettingsStore.LoadOrCreate(AppContext.BaseDirectory, out string? notice);
-            using var application = new ApplicationHost(settings: settings);
+            if (startedAtSignIn && !settings.LaunchAtSignIn) return 0;
+            using var application = new ApplicationHost(settings: settings, startedAtSignIn: startedAtSignIn);
             application.Run(notice);
             return 0;
         }
