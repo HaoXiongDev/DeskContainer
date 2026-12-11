@@ -222,6 +222,15 @@ public sealed partial class DesktopShellSession : IDisposable
     /// <summary>
     /// Enumerates the desktop view and reads each item's identity and position.
     /// </summary>
+    private static ReadOnlyMemory<byte> CopyDesktopIdList(nint pidl)
+    {
+        int size = checked((int)NativeMethods.ILGetSize(pidl));
+        if (size < sizeof(ushort)) return ReadOnlyMemory<byte>.Empty;
+        var bytes = new byte[size];
+        System.Runtime.InteropServices.Marshal.Copy(pidl, bytes, 0, size);
+        return bytes;
+    }
+
     public DesktopSnapshot ReadSnapshot(DesktopItemScope scope = DesktopItemScope.All)
     {
         EnsureUsable();
@@ -238,7 +247,7 @@ public sealed partial class DesktopShellSession : IDisposable
         Point spacing = default;
         int spacingHResult = _folderView.GetSpacing(ref spacing);
 
-        using ViewEnumeration enumeration = Enumerate(svgioFlags);
+        using ViewEnumeration enumeration = Enumerate(svgioFlags, copyAbsoluteIds: true);
 
         var items = new List<DesktopItem>(enumeration.Items.Count);
         int index = 0;
@@ -249,6 +258,8 @@ public sealed partial class DesktopShellSession : IDisposable
             {
                 Index = index++,
                 ParsingName = raw.ParsingName,
+                DesktopIdList = CopyDesktopIdList(raw.ChildPidl),
+                AbsoluteIdList = raw.AbsoluteIdList,
                 X = positionHResult >= 0 ? position.X : null,
                 Y = positionHResult >= 0 ? position.Y : null,
                 PositionHResult = positionHResult,
@@ -558,7 +569,7 @@ public sealed partial class DesktopShellSession : IDisposable
     /// child PIDLs and intermediate buffers are owned by the returned object and freed on
     /// Dispose, including on failure.
     /// </summary>
-    private unsafe ViewEnumeration Enumerate(uint svgioFlags)
+    private unsafe ViewEnumeration Enumerate(uint svgioFlags, bool copyAbsoluteIds = false)
     {
         var enumeration = new ViewEnumeration();
         IntPtr enumPointer = IntPtr.Zero;
@@ -649,6 +660,7 @@ public sealed partial class DesktopShellSession : IDisposable
                     {
                         ParsingName = parsingName,
                         ChildPidl = childPidl,
+                        AbsoluteIdList = copyAbsoluteIds ? CopyDesktopIdList(absolutePidl) : default,
                     });
                     childPidl = IntPtr.Zero; // ownership transferred to the enumeration
                 }
@@ -884,6 +896,7 @@ public sealed partial class DesktopShellSession : IDisposable
         public required string ParsingName { get; init; }
 
         public IntPtr ChildPidl { get; set; }
+        public ReadOnlyMemory<byte> AbsoluteIdList { get; init; }
     }
 
     private sealed class ViewEnumeration : IDisposable

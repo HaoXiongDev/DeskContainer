@@ -10,8 +10,10 @@ internal sealed partial class ApplicationHost
     private async Task<bool> RefreshItems(bool reload = false, bool desktopFirstFrame = false)
     {
         var members = _layout.Groups.SelectMany(group => VisibleMembers(group));
-        await _catalog.Refresh(members, reload, _desktopIconSize, showShortcutArrow: !_fullDesktop);
-        if (_fullDesktop && _takeoverRead is { } read && !_looseIconsSuppressed)
+        uint maxDpi = _monitors.Count == 0 ? 96 : _monitors.Max(monitor => monitor.Dpi);
+        int iconPixels = GetItemGridMetrics(maxDpi).Geometry.IconSize;
+        await _catalog.RefreshAtPixelSize(members, reload, iconPixels, showShortcutArrow: false);
+        if (_takeoverRead is { } read && !_looseIconsSuppressed)
         {
             var cells = BuildDesktopCells(_layout, read);
             await RefreshLooseVisuals(cells, reload);
@@ -29,7 +31,7 @@ internal sealed partial class ApplicationHost
 
     public void SaveGroupBounds(GroupWindow target) => RunOperation(() =>
     {
-        try { SaveBounds(target, target.Bounds); }
+        try { SaveBounds(target, target.ExpandedBounds); }
         catch { target.SetBounds(BoundsFor(target.Anchor, target.Tabs)); throw; }
         SetStatus("分组位置和尺寸已保存。");
         return Task.CompletedTask;
@@ -39,16 +41,23 @@ internal sealed partial class ApplicationHost
     {
         var next = LayoutStore.Copy(_layout);
         var group = next.Groups.Single(group => group.Id == target.Anchor.Id);
-        GroupPlacement.StoreBounds(group, bounds.ToLayout(), _monitors);
+        StoreBounds(bounds);
         var visibleBounds = BoundsFor(group, target.Tabs);
-        GroupPlacement.StoreBounds(group, visibleBounds.ToLayout(), _monitors);
+        StoreBounds(visibleBounds);
         Commit(next);
-        if (!target.Bounds.Equals(visibleBounds)) target.SetBounds(visibleBounds);
+        if (!target.ExpandedBounds.Equals(visibleBounds)) target.SetBounds(visibleBounds);
+
+        void StoreBounds(Win32.Rect rectangle)
+        {
+            var area = rectangle.ToLayout();
+            var monitorPoint = target.CanCollapse ? new GridPoint(area.Center.X, area.Top) : area.Center;
+            GroupPlacement.StoreBounds(group, area, _monitors, monitorPoint);
+        }
     }
 
     private Task CompactGroup(GroupWindow target)
     {
-        var original = target.Bounds;
+        var original = target.ExpandedBounds;
         var size = target.FitGrid(MonitorFor(target.Anchor).WorkArea.ToWin32());
         SaveBounds(target, new(original.Left, original.Top, size.X, size.Y));
         target.ResetGrid();
@@ -101,7 +110,7 @@ internal sealed partial class ApplicationHost
         foreach (var candidate in _groups)
         {
             if (candidate == source || Win32.IsWindowVisible(candidate.Handle) == 0) continue;
-            double overlap = GroupTabs.MergeOverlap(proposed, candidate.Bounds.ToLayout());
+            double overlap = GroupTabs.MergeOverlap(proposed, candidate.RestingBounds.ToLayout());
             if (overlap < GroupTabs.MergeThreshold || overlap <= bestOverlap) continue;
             best = candidate;
             bestOverlap = overlap;
@@ -109,9 +118,9 @@ internal sealed partial class ApplicationHost
         return best;
     }
 
-    public void MergeGroups(GroupWindow source, GroupWindow target)
+    public bool MergeGroups(GroupWindow source, GroupWindow target)
     {
-        if (!CanEdit) return;
+        if (!CanEdit || !_groups.Contains(source) || !_groups.Contains(target)) return false;
         RunOperation(() =>
         {
             var next = LayoutStore.Copy(_layout);
@@ -122,6 +131,7 @@ internal sealed partial class ApplicationHost
             }
             return Task.CompletedTask;
         });
+        return !_groups.Contains(source);
     }
 
     public void SelectTab(GroupWindow window, Guid tabId)
@@ -178,15 +188,27 @@ internal sealed partial class ApplicationHost
         if (desktop || destination is not null) RunOperation(() => MoveTakeoverIcon(name, destination, screenPoint));
     }
 
-    public void OpenItem(string name) => RunOperation(async () =>
+    public void OpenItem(GroupWindow source, string name) => OpenItems([name], source.Handle, allowReadOnly: true);
+
+    private void OpenItems(string[] names, nint owner, bool allowReadOnly = false) => RunOperation(() =>
     {
-        if ((_takeoverRequested || _takeoverRead is not null) && !TakeoverCanInteract) return;
-        await _shell.Invoke(() =>
+        if ((_takeoverRequested || _takeoverRead is not null) && !TakeoverCanInteract) return Task.CompletedTask;
+
+        // Shell launch UI belongs to the foreground window that received the input.
+        if (Win32.GetForegroundWindow() != owner) Win32.SetForegroundWindow(owner);
+        if (_takeoverRead is { } read)
         {
-            DesktopShellItem.Invoke(name, Handle, properties: false);
-            return true;
-        });
-    }, allowReadOnly: true);
+            using var session = OpenCurrentDesktop(read.View);
+            foreach (string name in names)
+                if (read.Items.TryGetValue(name, out var item))
+                    DesktopShellItem.Invoke(name, item.AbsoluteIdList, owner, properties: false);
+        }
+        else
+        {
+            foreach (string name in names) DesktopShellItem.Invoke(name, owner, properties: false);
+        }
+        return Task.CompletedTask;
+    }, allowReadOnly: allowReadOnly);
 
     private void RemoveGroup(GroupWindow target) => RunOperation(async () =>
     {

@@ -70,9 +70,8 @@ public static unsafe partial class DesktopShellItem
 
     public sealed class DesktopIconLoader(int iconPixels, bool showShortcutArrow) : IDisposable
     {
-        private GroupBitmap? _jumbo;
-        private GroupBitmap? _scaled;
-        private int _jumboSize;
+        private nint _imaging;
+        private uint[] _jumbo = [];
         private bool _disposed;
 
         public DesktopIconLoader(int iconPixels) : this(iconPixels, showShortcutArrow: true) { }
@@ -85,41 +84,17 @@ public static unsafe partial class DesktopShellItem
 
         internal bool ReadJumbo(nint icon, int size)
         {
-            if (_jumbo is null || _jumboSize != size)
-            {
-                _jumbo?.Dispose();
-                _jumbo = new GroupBitmap(size, size);
-                _jumboSize = size;
-            }
-            return HasFullSizeArtwork(icon, size, _jumbo);
-        }
-
-        internal nint Downsample()
-        {
-            if (_jumbo is null || iconPixels <= 0 || iconPixels >= _jumboSize) return 0;
-            if (!_jumbo.Pixels.ContainsAnyInRange(0x01000000u, 0xFFFFFFFFu)) return 0;
-            _scaled ??= new GroupBitmap(iconPixels, iconPixels);
-            ScaleArtwork(_jumbo.Pixels, _jumboSize, _scaled.Pixels, iconPixels);
-            var maskBytes = new byte[((iconPixels + 15) / 16) * 2 * iconPixels];
-            fixed (byte* bits = maskBytes)
-            {
-                nint mask = CreateBitmap(iconPixels, iconPixels, 1, 1, bits);
-                if (mask == 0) return 0;
-                try
-                {
-                    var info = new IconInfo { IsIcon = 1, Mask = mask, Color = _scaled.Bitmap };
-                    return CreateIconIndirect(in info);
-                }
-                finally { Win32.DeleteObject(mask); }
-            }
+            if (_imaging == 0) _imaging = WicIcons.CreateFactory();
+            if (_jumbo.Length < size * size) _jumbo = new uint[size * size];
+            try { return WicIcons.IsFullArtwork(_imaging, icon, size, _jumbo); }
+            catch (COMException) { return false; }
         }
 
         public void Dispose()
         {
             if (_disposed) return;
             _disposed = true;
-            _scaled?.Dispose();
-            _jumbo?.Dispose();
+            ComVtbl.Release(_imaging);
         }
     }
 
@@ -177,6 +152,7 @@ public static unsafe partial class DesktopShellItem
     {
         nint best = 0;
         int bestScore = int.MaxValue;
+        int bestWidth = 0;
         try
         {
             foreach (int list in DesktopImageLists)
@@ -189,7 +165,7 @@ public static unsafe partial class DesktopShellItem
                     // A full jumbo image is a better source for a large zoom. Some legacy
                     // icons are small pictures in the corner of a transparent jumbo frame.
                     bool jumbo = list == 4;
-                    if (jumbo && target <= width / 4) continue;
+                    if (jumbo && bestWidth >= target) continue;
                     if (score >= bestScore && !jumbo) continue;
                     nint icon = ExtractImageListIcon(images, index);
                     if (icon == 0) continue;
@@ -198,14 +174,10 @@ public static unsafe partial class DesktopShellItem
                         Win32.DestroyIcon(icon);
                         continue;
                     }
-                    if (jumbo && loader.Downsample() is var scaled && scaled != 0)
-                    {
-                        Win32.DestroyIcon(icon);
-                        icon = scaled;
-                    }
                     if (best != 0) Win32.DestroyIcon(best);
                     best = icon;
                     bestScore = score;
+                    bestWidth = width;
                     if (score == 0) break;
                 }
                 finally { ComVtbl.Release(images); }
@@ -219,60 +191,6 @@ public static unsafe partial class DesktopShellItem
 
     private static nint ExtractImageListIcon(nint images, int index) =>
         ImageList_GetIcon(images, index & ImageIndexMask, 1u | (((uint)index >> 24) << 8));
-
-    private static bool HasFullSizeArtwork(nint icon, int size, GroupBitmap bitmap)
-    {
-        bitmap.Pixels.Clear();
-        if (Win32.DrawIconEx(bitmap.Dc, 0, 0, icon, size, size, 0, 0, 3) == 0) return false;
-        Win32.GdiFlush();
-        int left = size, top = size, right = -1, bottom = -1;
-        var pixels = bitmap.Pixels;
-        for (int y = 0; y < size; y++)
-            for (int x = 0; x < size; x++)
-            {
-                if (pixels[y * size + x] == 0) continue;
-                left = Math.Min(left, x);
-                right = Math.Max(right, x);
-                top = Math.Min(top, y);
-                bottom = Math.Max(bottom, y);
-            }
-        return Math.Max(right - left + 1, bottom - top + 1) >= size * 3 / 4;
-    }
-
-    private static void ScaleArtwork(ReadOnlySpan<uint> source, int sourceSize, Span<uint> output, int targetSize)
-    {
-        // Average source coverage in premultiplied ARGB space to avoid halos at transparent edges.
-        int totalWeight = sourceSize * sourceSize;
-        for (int y = 0; y < targetSize; y++)
-            for (int x = 0; x < targetSize; x++)
-            {
-                int left = x * sourceSize, right = left + sourceSize;
-                int top = y * sourceSize, bottom = top + sourceSize;
-                int alpha = 0, red = 0, green = 0, blue = 0;
-                for (int sy = top / targetSize; sy * targetSize < bottom; sy++)
-                    for (int sx = left / targetSize; sx * targetSize < right; sx++)
-                    {
-                        int weight = (Math.Min(bottom, (sy + 1) * targetSize) - Math.Max(top, sy * targetSize)) *
-                            (Math.Min(right, (sx + 1) * targetSize) - Math.Max(left, sx * targetSize));
-                        uint pixel = source[sy * sourceSize + sx];
-                        alpha += (int)(pixel >> 24) * weight;
-                        red += (int)((pixel >> 16) & 255) * weight;
-                        green += (int)((pixel >> 8) & 255) * weight;
-                        blue += (int)(pixel & 255) * weight;
-                    }
-                output[y * targetSize + x] = (uint)((alpha / totalWeight << 24) | (red / totalWeight << 16) |
-                    (green / totalWeight << 8) | (blue / totalWeight));
-            }
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct IconInfo { public int IsIcon; public uint HotspotX, HotspotY; public nint Mask, Color; }
-
-    [LibraryImport("gdi32.dll")]
-    private static partial nint CreateBitmap(int width, int height, uint planes, uint bitsPerPixel, byte* bits);
-
-    [LibraryImport("user32.dll")]
-    private static partial nint CreateIconIndirect(in IconInfo info);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct ExecuteInfo
@@ -294,18 +212,36 @@ public static unsafe partial class DesktopShellItem
     {
         int hr = ParseDisplayName(parsingName, 0, out nint pidl, 0, out _);
         if (hr < 0) throw new DesktopShellException("SHParseDisplayName", hr);
-        try
+        try { InvokeIdList(pidl, owner, properties); }
+        finally { NativeMethods.CoTaskMemFree(pidl); }
+    }
+
+    public static void Invoke(string parsingName, ReadOnlyMemory<byte> absoluteIdList, nint owner, bool properties)
+    {
+        if (absoluteIdList.IsEmpty)
         {
-            fixed (char* verb = properties ? "properties" : null)
+            Invoke(parsingName, owner, properties);
+            return;
+        }
+        fixed (byte* pidl = absoluteIdList.Span)
+            InvokeIdList((nint)pidl, owner, properties);
+    }
+
+    private static void InvokeIdList(nint pidl, nint owner, bool properties)
+    {
+        const int errorCancelled = 1223;
+        fixed (char* verb = properties ? "properties" : null)
+        {
+            var info = new ExecuteInfo
             {
-                var info = new ExecuteInfo
-                {
-                    Size = (uint)sizeof(ExecuteInfo), Mask = (properties ? 0xCu : 0x4u) | 0x400,
-                    Owner = owner, Verb = verb, IdList = pidl, Show = 1,
-                };
-                if (ShellExecuteEx(ref info) == 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
+                Size = (uint)sizeof(ExecuteInfo), Mask = (properties ? 0xCu : 0x4u) | 0x400,
+                Owner = owner, Verb = verb, IdList = pidl, Show = 1,
+            };
+            if (ShellExecuteEx(ref info) == 0)
+            {
+                int error = Marshal.GetLastPInvokeError();
+                if (error != errorCancelled) throw new Win32Exception(error);
             }
         }
-        finally { NativeMethods.CoTaskMemFree(pidl); }
     }
 }

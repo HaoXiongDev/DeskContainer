@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net11.0-windows</TargetFramework>
+    <TargetFramework>$(DeskContainerWindowsTargetFramework)</TargetFramework>
+    <SupportedOSPlatformVersion>$(DeskContainerWindowsMinimumVersion)</SupportedOSPlatformVersion>
     <IsAotCompatible>true</IsAotCompatible>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -8,6 +9,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Avalonia.Win32" Version="12.2.0" />
+    <PackageReference Include="Avalonia.Skia" Version="12.2.0" />
+    <PackageReference Include="Avalonia.HarfBuzz" Version="12.2.0" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.0" />
     <InternalsVisibleTo Include="DeskContainer.Tests" />
   </ItemGroup>
 </Project>

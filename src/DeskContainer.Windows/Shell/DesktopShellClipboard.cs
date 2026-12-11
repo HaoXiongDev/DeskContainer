@@ -1,5 +1,4 @@
 using System.Runtime.InteropServices;
-using System.Runtime.InteropServices.Marshalling;
 using DeskContainer.Windows.Interop;
 
 namespace DeskContainer.Windows;
@@ -52,57 +51,7 @@ public sealed unsafe partial class DesktopShellClipboard : IDisposable
         finally { if (memory != 0) GlobalFree(memory); }
     }
 
-    public void PasteToDesktop(nint owner)
-    {
-        int hr = OleGetClipboard(out nint data);
-        Check(hr, "OleGetClipboard");
-        if (data == 0) return;
-        nint pointer = 0;
-        IFileDropTarget? target = null;
-        try
-        {
-            uint preferred = ReadPreferredEffect(data);
-            uint allowed = (preferred & 1) != 0 ? 1u : (preferred & 2) != 0 ? 2u : preferred == 4 ? 4u : 1u;
-            uint keys = allowed switch { 1 => 8, 2 => 4, _ => 12 };
-            pointer = DesktopShellSession.GetDesktopFolderDropTarget(owner);
-            target = UniqueComInterfaceMarshaller<IFileDropTarget>.ConvertToManaged((void*)pointer)!;
-            uint effect = allowed;
-            Check(target.DragEnter(data, keys, default, ref effect), "IDropTarget::DragEnter");
-            if (effect == 0)
-            {
-                target.DragLeave();
-                return;
-            }
-
-            effect = allowed;
-            Check(target.Drop(data, keys, default, ref effect), "IDropTarget::Drop");
-        }
-        finally
-        {
-            ComRelease.FinalRelease(target);
-            ComVtbl.Release(pointer);
-            ComVtbl.Release(data);
-        }
-    }
-
     private static Format NewFormat() => new() { Id = PreferredEffect, Aspect = 1, Index = -1, Media = 1 };
-
-    private static uint ReadPreferredEffect(nint data)
-    {
-        var format = NewFormat();
-        Medium medium = default;
-        var getData = (delegate* unmanaged[Stdcall]<nint, Format*, Medium*, int>)(*(nint**)data)[3];
-        if (getData(data, &format, &medium) < 0) return 0;
-        try
-        {
-            if (medium.Type != 1 || GlobalSize(medium.Handle) < sizeof(uint)) return 0;
-            nint address = GlobalLock(medium.Handle);
-            if (address == 0) return 0;
-            try { return *(uint*)address & 7; }
-            finally { GlobalUnlock(medium.Handle); }
-        }
-        finally { ReleaseStgMedium(ref medium); }
-    }
 
     private static void Check(int hr, string operation)
     {
@@ -121,12 +70,9 @@ public sealed unsafe partial class DesktopShellClipboard : IDisposable
     [LibraryImport("kernel32.dll")] private static partial nint GlobalFree(nint memory);
     [LibraryImport("kernel32.dll")] private static partial nint GlobalLock(nint memory);
     [LibraryImport("kernel32.dll")] private static partial int GlobalUnlock(nint memory);
-    [LibraryImport("kernel32.dll")] private static partial nuint GlobalSize(nint memory);
     [LibraryImport("ole32.dll")] private static partial int OleSetClipboard(nint data);
-    [LibraryImport("ole32.dll")] private static partial int OleGetClipboard(out nint data);
     [LibraryImport("ole32.dll")] private static partial int OleIsCurrentClipboard(nint data);
     [LibraryImport("ole32.dll")] private static partial int OleFlushClipboard();
-    [LibraryImport("ole32.dll")] private static partial void ReleaseStgMedium(ref Medium medium);
     [LibraryImport("user32.dll", EntryPoint = "RegisterClipboardFormatW", StringMarshalling = StringMarshalling.Utf16)]
     private static partial uint RegisterClipboardFormat(string format);
 }

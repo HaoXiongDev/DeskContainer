@@ -1,5 +1,7 @@
 <Project>
   <PropertyGroup>
+    <DeskContainerWindowsTargetFramework>net11.0-windows10.0.26100.0</DeskContainerWindowsTargetFramework>
+    <DeskContainerWindowsMinimumVersion>10.0.19044.0</DeskContainerWindowsMinimumVersion>
     <Platforms>AnyCPU;x64;ARM64</Platforms>
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
     <WarningsAsErrors>$(WarningsAsErrors);nullable</WarningsAsErrors>

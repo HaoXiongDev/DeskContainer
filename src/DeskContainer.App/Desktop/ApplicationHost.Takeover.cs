@@ -5,7 +5,7 @@ namespace DeskContainer.App;
 
 internal sealed partial class ApplicationHost
 {
-    private sealed record TakeoverDesktopItem(string Name, GridPoint? Position, DesktopIconIdentity? Identity);
+    private sealed record TakeoverDesktopItem(string Name, GridPoint? Position, DesktopIconIdentity? Identity, ReadOnlyMemory<byte> DesktopIdList, ReadOnlyMemory<byte> AbsoluteIdList);
 
     private sealed record TakeoverRead(DesktopIconViewState View, Dictionary<string, TakeoverDesktopItem> Items,
         bool Complete, DesktopViewMetrics? Metrics);
@@ -13,7 +13,7 @@ internal sealed partial class ApplicationHost
     private TakeoverRead? _takeoverRead;
     private DesktopTakeoverWatch? _takeoverWatch;
     private DesktopTakeoverWatch? _startingTakeoverWatch;
-    private bool _takeoverRequested, _takeoverActive, _fullDesktop;
+    private bool _takeoverRequested, _takeoverActive;
     private bool _looseIconsSuppressed;
     private HashSet<string> _changedDesktopItems = new(DesktopNames);
     private bool _desktopNeedsFullRead;
@@ -63,7 +63,7 @@ internal sealed partial class ApplicationHost
                 else
                     identity = Path.IsPathFullyQualified(name) && DesktopStorage.TryReadFileId(name, out uint volume,
                         out ulong index) && index != 0 ? new(volume, index) : null;
-                items.TryAdd(name, new(name, position, identity));
+                items.TryAdd(name, new(name, position, identity, item.DesktopIdList, item.AbsoluteIdList));
             }
             bool complete = snapshot.Failures.All(failure => failure.ParsingName is not null);
             var metrics = session.ReadDesktopViewMetrics(before, snapshot.View);
@@ -118,7 +118,7 @@ internal sealed partial class ApplicationHost
         }
         _shellRetryDelay = 0;
         _nextShellConnect = 0;
-        SetStatus(_store.Notice ?? (_takeoverActive ? (_fullDesktop ? "已接管桌面图标。" : "已恢复组内单独绘制。") :
+        SetStatus(_store.Notice ?? (_takeoverActive ? "已接管桌面图标。" :
             _groups.Count == 0 ? "右键托盘图标创建分组。" : "分组已加载。"));
     }
 
@@ -247,17 +247,17 @@ internal sealed partial class ApplicationHost
             if (view is not { } ready || !SameView(ready, read.View))
                 throw new InvalidOperationException("Explorer 桌面视图已更换。");
             read = read with { View = ready };
-            _looseIconsSuppressed = _fullDesktop && !ready.IconWindowVisible;
+            _looseIconsSuppressed = !ready.IconWindowVisible;
         }
         var next = LayoutStore.Copy(_layout);
         bool changedMetrics = read.Metrics is { } metrics && _nativeDesktopMetrics != metrics;
         if (read.Metrics is { } measured)
         {
             _nativeDesktopMetrics = measured;
-            if (_fullDesktop) SetDesktopIconSize(next.LooseIconSizeDip ?? measured.IconSizeDip);
+            SetDesktopIconSize(next.LooseIconSizeDip ?? measured.IconSizeDip);
         }
         bool changed = ApplyTakeoverRenames(next, read);
-        if (_fullDesktop) changed |= ImportLooseIcons(next, read);
+        changed |= ImportLooseIcons(next, read);
         bool refreshScene = reload || !_takeoverActive || changed || changedView || changedMetrics || previous is null || !SameItems(previous, read);
         if (changed) _store.Save(next);
         _renames.Clear();
@@ -266,21 +266,28 @@ internal sealed partial class ApplicationHost
         if (refreshScene)
         {
             foreach (var group in _groups) group.RefreshMembers();
-            bool rendered = await RefreshItems(reload, desktopFirstFrame: _fullDesktop);
+            bool rendered = await RefreshItems(reload, desktopFirstFrame: true);
             if (generation != _takeoverGeneration || _closing) return;
             if (!rendered) throw new InvalidOperationException("无法准备自绘桌面的首帧。");
             if (_looseIconsSuppressed && _desktopLayers.Count != 0) ClearDesktopLayers();
         }
 
         _desktopRoot = Win32.GetAncestor(read.View.ViewWindow, 2);
-        if (!PlaceGroupsAboveDesktop() && _fullDesktop)
+        if (!PlaceGroupsAboveDesktop())
             throw new InvalidOperationException("无法在 Explorer 桌面上定位自绘图标层。");
-        if (refreshScene) foreach (var group in _groups) Win32.UpdateWindow(group.Handle);
+        if (refreshScene)
+        {
+            foreach (var group in _groups) Win32.UpdateWindow(group.Handle);
+            var firstFrame = _desktopLayers.Count != 0 ? _desktopLayers[0].WhenRendered()
+                : _groups.Count != 0 ? _groups[0].WhenRendered() : Task.CompletedTask;
+            await firstFrame.WaitAsync(TimeSpan.FromSeconds(3), _sessionEnding.Token);
+            if (generation != _takeoverGeneration || _closing) return;
+        }
         if (_takeoverWatch is null)
         {
             try
             {
-                _takeoverWatch = await DesktopTakeoverWatch.Start(read.View, _store.DataDirectory, _fullDesktop,
+                _takeoverWatch = await DesktopTakeoverWatch.Start(read.View,
                     _sessionEnding.Token, watch => _startingTakeoverWatch = watch);
             }
             finally { _startingTakeoverWatch = null; }
@@ -350,7 +357,7 @@ internal sealed partial class ApplicationHost
         var next = LayoutStore.Copy(_layout);
         if (DesktopTakeoverLayout.MoveReference(next, target?.Group.Id, name, before))
         {
-            if (_fullDesktop && target is null && _takeoverRead?.Items.TryGetValue(name, out var item) == true)
+            if (target is null && _takeoverRead?.Items.TryGetValue(name, out var item) == true)
                 StoreLooseDrop(next, [name], item.Name, point, default);
             Commit(next);
         }

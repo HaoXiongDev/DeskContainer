@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Globalization;
-using DeskContainer.Core;
 using DeskContainer.Windows;
 using Microsoft.Win32.SafeHandles;
 
@@ -14,7 +13,7 @@ internal sealed class DesktopTakeoverWatch(Process process, EventWaitHandle rest
 
     public bool HasExited => process.HasExited;
 
-    public static async Task<DesktopTakeoverWatch> Start(DesktopIconViewState view, string dataDirectory, bool full,
+    public static async Task<DesktopTakeoverWatch> Start(DesktopIconViewState view,
         CancellationToken sessionEnding, Action<DesktopTakeoverWatch> starting)
     {
         using var owner = Process.GetCurrentProcess();
@@ -35,7 +34,7 @@ internal sealed class DesktopTakeoverWatch(Process process, EventWaitHandle rest
                 owner.StartTime.ToUniversalTime().Ticks.ToString(CultureInfo.InvariantCulture),
                 view.ViewWindow.ToString(CultureInfo.InvariantCulture), view.ExplorerProcessId.ToString(CultureInfo.InvariantCulture),
                 view.ExplorerStartTimeUtc.Ticks.ToString(CultureInfo.InvariantCulture), view.IconWindow.ToString(CultureInfo.InvariantCulture),
-                eventPrefix, dataDirectory, full ? "full" : "groups" })
+                eventPrefix })
                 info.ArgumentList.Add(arg);
             var child = Process.Start(info) ?? throw new InvalidOperationException("无法启动桌面图标恢复进程。");
             watch = new(child, restore);
@@ -43,13 +42,10 @@ internal sealed class DesktopTakeoverWatch(Process process, EventWaitHandle rest
             using var exited = new ProcessExitHandle(child);
             if (await Task.Run(() => WaitHandle.WaitAny([ready, exited], Timeout)) != 0 || child.HasExited)
                 throw new InvalidOperationException("桌面图标恢复进程未就绪。");
-            if (full)
-            {
-                sessionEnding.ThrowIfCancellationRequested();
-                activate.Set();
-                if (await Task.Run(() => WaitHandle.WaitAny([hidden, exited], Timeout)) != 0 || child.HasExited)
-                    throw new InvalidOperationException("Explorer 图标层未完成交接。");
-            }
+            sessionEnding.ThrowIfCancellationRequested();
+            activate.Set();
+            if (await Task.Run(() => WaitHandle.WaitAny([hidden, exited], Timeout)) != 0 || child.HasExited)
+                throw new InvalidOperationException("Explorer 图标层未完成交接。");
             return watch;
         }
         catch
@@ -100,9 +96,10 @@ internal sealed class DesktopTakeoverWatch(Process process, EventWaitHandle rest
     public static bool TryRun(string[] args, out int exitCode)
     {
         exitCode = 1;
+        if (args.Length == 0 || args[0] != WatchSwitch) return false;
         if (args is not [WatchSwitch, var ownerId, var ownerStarted, var viewHandle, var explorerId, var explorerStarted,
-                var iconHandle, var prefix, var dataDirectory, var mode] || mode is not ("full" or "groups"))
-            return false;
+                var iconHandle, var prefix])
+            return true;
 
         try
         {
@@ -137,9 +134,7 @@ internal sealed class DesktopTakeoverWatch(Process process, EventWaitHandle rest
                 bool restored;
                 try
                 {
-                    ran = mode == "full"
-                        ? RunFull(recovery, session, baseline, ownerExit, restore, ready, activate, hidden)
-                        : RunClip(groupClip, session, baseline, new LayoutStore(dataDirectory), ownerExit, restore, ready);
+                    ran = RunFull(recovery, session, baseline, ownerExit, restore, ready, activate, hidden);
                 }
                 finally { restored = RestoreCurrent(groupClip, baseline); }
                 exitCode = ran && restored ? 0 : 1;
@@ -172,47 +167,6 @@ internal sealed class DesktopTakeoverWatch(Process process, EventWaitHandle rest
         }
         return true;
     }
-
-    private static bool RunClip(DesktopIconClip clip, DesktopShellSession session, DesktopIconViewState view, LayoutStore store,
-        WaitHandle ownerExit, EventWaitHandle restore, EventWaitHandle ready)
-    {
-        var signals = new WaitHandle[] { restore, ownerExit };
-        bool first = true;
-        do
-        {
-            if (session.ReadIconViewState() is not { } current ||
-                current.ViewWindow != view.ViewWindow || current.IconWindow != view.IconWindow ||
-                current.ExplorerProcessId != view.ExplorerProcessId || current.ExplorerStartTimeUtc != view.ExplorerStartTimeUtc)
-                return !first;
-
-            var layout = store.Load();
-            if (store.ReadOnly || store.Notice is not null) return false;
-            var grouped = DesktopTakeoverLayout.CurrentReferences(layout, ReadIdentity);
-            Win32.Rect[] holes = [];
-            if (current.IconWindowVisible && grouped.Count != 0)
-            {
-                var icons = session.ReadIconBounds(current);
-                if (icons is not null)
-                {
-                    var areas = icons.Select(icon => new DesktopIconArea(icon.ParsingName, icon.Bounds.ToLayout())).ToArray();
-                    holes = DesktopTakeoverLayout.ClipAreas(areas, grouped).Select(LayoutCoordinates.ToWin32).ToArray();
-                }
-            }
-
-            if (restore.WaitOne(0) || ownerExit.WaitOne(0)) return !first;
-            if (session.ReadIconViewState() != current || !clip.Update(current, holes)) continue;
-            if (first)
-            {
-                ready.Set();
-                first = false;
-            }
-        }
-        while (WaitHandle.WaitAny(signals, TimeSpan.FromMilliseconds(600)) == WaitHandle.WaitTimeout);
-        return !first;
-    }
-
-    private static DesktopIconIdentity? ReadIdentity(string name) =>
-        DesktopStorage.TryReadFileId(name, out uint volume, out ulong index) ? new(volume, index) : null;
 
     private static bool RestoreCurrent(DesktopIconClip clip, DesktopIconViewState baseline)
     {

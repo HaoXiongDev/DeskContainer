@@ -3,7 +3,7 @@ using DeskContainer.Windows;
 
 namespace DeskContainer.App;
 
-// This STA owns the desktop session and runs file metadata and launch operations.
+// This STA owns the desktop session and runs desktop queries and file operations.
 internal sealed class ShellDispatcher : IDisposable
 {
     private readonly ConcurrentQueue<Action> _queue = new();

@@ -1,6 +1,6 @@
 # 发布与打包
 
-DeskContainer 提供 Windows x64 和 ARM64 便携版，应用最低系统版本为 Windows 10 21H2（Build 19044）。设置程序以 Windows SDK 10.0.26100.0 编译，并将 `SupportedOSPlatformVersion` 和 `TargetPlatformMinVersion` 设为 `10.0.19044.0`。编译目标决定构建时可用的 API 范围，最低版本约束运行兼容性。WinUI 3 运行时随设置程序分发，因此用户无需另行安装 Windows App Runtime 或 .NET。 [Windows 与 SDK 版本说明](https://learn.microsoft.com/en-us/windows/apps/get-started/versioning-overview) · [微软自包含部署指南](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/self-contained-deploy/deploy-self-contained-apps)
+DeskContainer 提供 Windows x64 和 ARM64 便携版，应用最低系统版本为 Windows 10 21H2（Build 19044）。设置程序以 Windows SDK 10.0.26100.0 编译，并将 `SupportedOSPlatformVersion` 和 `TargetPlatformMinVersion` 设为 `10.0.19044.0`。编译目标决定构建时可用的 API 范围，最低版本约束运行兼容性。主程序和 Avalonia 12 设置程序均以 Native AOT 自包含方式发布。 [Windows 与 SDK 版本说明](https://learn.microsoft.com/en-us/windows/apps/get-started/versioning-overview)
 
 ## 生成发布包
 
@@ -13,7 +13,7 @@ DeskContainer 提供 Windows x64 和 ARM64 便携版，应用最低系统版本�
 .\tools\Publish-DeskContainer.ps1 -RuntimeIdentifier win-arm64
 ```
 
-输出目录为 `artifacts/DeskContainer-win-x64/` 或 `artifacts/DeskContainer-win-arm64/`，可通过 `-OutputDirectory` 指定其他位置。覆盖发布前，先正常关闭正在运行的旧版主程序和设置程序。根目录包含 `DeskContainer.exe`，`Settings/` 内包含 `DeskContainer.Settings.exe` 和所需的 WinUI 文件。测试时直接运行目录中的 `DeskContainer.exe`，再从托盘打开设置。
+输出目录为 `artifacts/DeskContainer-win-x64/` 或 `artifacts/DeskContainer-win-arm64/`，可通过 `-OutputDirectory` 指定其他位置。覆盖发布前，先正常关闭正在运行的旧版主程序和设置程序。根目录包含 `DeskContainer.exe`，`Settings/` 内包含 `DeskContainer.Settings.exe` 、图标、Skia 渲染库和 HarfBuzz 文本排版库。每次发布会整体替换生成的设置目录，清理上一版本残留的运行时组件。测试时直接运行目录中的 `DeskContainer.exe`，再从托盘打开设置。
 
 ## GitHub Actions
 
@@ -21,8 +21,7 @@ DeskContainer 提供 Windows x64 和 ARM64 便携版，应用最低系统版本�
 
 将 `v主版本.次版本.修订号` 格式的标签推送到 GitHub 后，工作流会重新检查该标签对应的提交，将标签版本写入 EXE，并把两个 ZIP 上传到同一份 GitHub Release 草稿。验收后可从 Releases 公开该版本。首发标签 `v0.1.0` 对应 `DeskContainer-v0.1.0-win-x64.zip` 和 `DeskContainer-v0.1.0-win-arm64.zip`。
 
-## 精简 Windows App SDK 依赖
+## 设置程序依赖
 
-- `DeskContainer.App` 和 `DeskContainer.Settings` 都使用 `PublishAot=true`。Native AOT 把应用、可达的托管代码和所需的 .NET 运行时代码编译进原生 EXE。 [微软 Native AOT 部署说明](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/)
-- [设置项目](../src/DeskContainer.Settings/DeskContainer.Settings.csproj) 直接引用 `Microsoft.WindowsAppSDK.WinUI` 2.7.0，并保留 `WindowsAppSDKSelfContained=true`。WinUI 及其传递依赖按目标架构复制原生运行时和资源。上层元包还依赖 ML、AI、Search 和 Widgets 等独立组件，只需要 WinUI 时，从 NuGet 引用范围精简这些组件。 [微软 NuGet 元包说明](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/release-notes/windows-app-sdk-1-8) · [2.7.0 元包依赖](https://www.nuget.org/packages/Microsoft.WindowsAppSDK/2.7.0#dependencies-body-tab) · [WinUI 组件依赖](https://www.nuget.org/packages/Microsoft.WindowsAppSDK.WinUI/2.7.0#dependencies-body-tab)
-- 检查新发布的 `Settings/` 是否保留 `Microsoft.UI.Xaml.dll`、`DeskContainer.Settings.pri` 和语言资源，同时确认 `coreclr.dll`、`onnxruntime.dll`、`DirectML.dll` 不在包中。最终验收在 Windows 10 21H2（LTSC 2021）及 Windows 11 的交互式桌面上运行主程序，并从托盘打开设置、保存后重新打开。
+- 主程序和设置程序都使用 `PublishAot=true`。设置程序引用 Avalonia 的 Win32、Skia、HarfBuzz 和 Fluent 主题组件，并使用软件渲染。 [微软 Native AOT 部署说明](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/) · [Avalonia.Win32](https://www.nuget.org/packages/Avalonia.Win32/12.2.0)
+- 验收时，从托盘打开设置并修改一项设置，关闭后重新打开检查持久化。退出主程序时，设置窗口应随之关闭。

@@ -8,21 +8,6 @@ public static unsafe partial class Win32
     [StructLayout(LayoutKind.Sequential)]
     public struct Point { public int X, Y; public Point(int x, int y) { X = x; Y = y; } }
     [StructLayout(LayoutKind.Sequential)]
-    private struct BitmapInfoHeader
-    {
-        public uint Size;
-        public int Width, Height;
-        public ushort Planes, BitCount;
-        public uint Compression, SizeImage;
-        public int XPixelsPerMeter, YPixelsPerMeter;
-        public uint ColorsUsed, ColorsImportant;
-    }
-    [StructLayout(LayoutKind.Sequential)]
-    private struct LayerBlend
-    {
-        public byte Operation, Flags, ConstantAlpha, AlphaFormat;
-    }
-    [StructLayout(LayoutKind.Sequential)]
     public struct Rect
     {
         public int Left, Top, Right, Bottom;
@@ -81,17 +66,11 @@ public static unsafe partial class Win32
     [LibraryImport("user32.dll")] public static partial void PostQuitMessage(int code);
     [LibraryImport("user32.dll")] public static partial int DestroyWindow(nint hwnd);
     [LibraryImport("user32.dll")] public static partial int DestroyIcon(nint icon);
-    [LibraryImport("user32.dll")] public static partial int DrawIconEx(nint dc, int x, int y, nint icon, int width, int height, uint frame, nint brush, uint flags);
-    [LibraryImport("user32.dll")] public static partial int SetLayeredWindowAttributes(nint window, uint color, byte alpha, uint flags);
     [LibraryImport("user32.dll")] public static partial int ShowWindow(nint hwnd, int command);
     [LibraryImport("user32.dll")] public static partial int SetWindowPos(nint hwnd, nint after, int x, int y, int width, int height, uint flags);
     [LibraryImport("user32.dll")] public static partial int UpdateWindow(nint hwnd);
-    [LibraryImport("user32.dll")] private static partial int UpdateLayeredWindow(nint window, nint destinationDc,
-        Point* destination, Point* size, nint sourceDc, Point* source, uint key, LayerBlend* blend, uint flags);
     [LibraryImport("gdi32.dll", EntryPoint = "CreateCompatibleDC")] public static partial nint CreateCompatibleDc(nint dc);
     [LibraryImport("gdi32.dll", EntryPoint = "DeleteDC")] public static partial int DeleteDc(nint dc);
-    [LibraryImport("gdi32.dll", EntryPoint = "CreateDIBSection")] private static partial nint CreateDibSection(nint dc,
-        in BitmapInfoHeader header, uint usage, out nint bits, nint section, uint offset);
     [LibraryImport("gdi32.dll")] public static partial int GdiFlush();
     [LibraryImport("gdi32.dll")] public static partial int PtInRegion(nint region, int x, int y);
     [LibraryImport("user32.dll")] public static partial int GetWindowRect(nint hwnd, out Rect rect);
@@ -110,6 +89,7 @@ public static unsafe partial class Win32
     [LibraryImport("user32.dll")] public static partial nint GetCapture();
     [LibraryImport("user32.dll")] public static partial short GetAsyncKeyState(int key);
     [LibraryImport("user32.dll")] public static partial int GetSystemMetrics(int index);
+    [LibraryImport("user32.dll")] public static partial int GetSystemMetricsForDpi(int index, uint dpi);
     [LibraryImport("user32.dll")] public static partial nint WindowFromPoint(Point point);
     [LibraryImport("user32.dll")] public static partial nint SetCursor(nint cursor);
     [LibraryImport("user32.dll")] public static partial uint GetDpiForWindow(nint hwnd);
@@ -127,6 +107,7 @@ public static unsafe partial class Win32
     [LibraryImport("user32.dll")] public static partial int KillTimer(nint hwnd, nuint id);
     [LibraryImport("user32.dll")] public static partial nint CreatePopupMenu();
     [LibraryImport("user32.dll", EntryPoint = "AppendMenuW", StringMarshalling = StringMarshalling.Utf16)] public static partial int AppendMenu(nint menu, uint flags, nuint id, string? text);
+    [LibraryImport("user32.dll")] public static partial uint TrackPopupMenuEx(nint menu, uint flags, int x, int y, nint hwnd, nint parameters);
     [LibraryImport("user32.dll")] public static partial uint TrackPopupMenu(nint menu, uint flags, int x, int y, int reserved, nint hwnd, nint rect);
     [LibraryImport("user32.dll")] public static partial int DestroyMenu(nint menu);
     [LibraryImport("user32.dll", EntryPoint = "MessageBoxW", StringMarshalling = StringMarshalling.Utf16)] public static partial int MessageBox(nint hwnd, string text, string title, uint flags);
@@ -135,18 +116,8 @@ public static unsafe partial class Win32
     [LibraryImport("shell32.dll", EntryPoint = "Shell_NotifyIconW")] public static partial int ShellNotifyIcon(uint command, ref NotifyIcon data);
     [LibraryImport("user32.dll")] public static partial nint BeginPaint(nint hwnd, out Paint paint);
     [LibraryImport("user32.dll")] public static partial int EndPaint(nint hwnd, in Paint paint);
-    [LibraryImport("uxtheme.dll")] public static partial int BufferedPaintInit();
-    [LibraryImport("uxtheme.dll")] public static partial int BufferedPaintUnInit();
-    [LibraryImport("uxtheme.dll")] public static partial int EndBufferedPaint(nint buffer, int updateTarget);
-    [LibraryImport("uxtheme.dll")] private static partial nint BeginBufferedPaint(nint target, in Rect bounds,
-        int format, nint parameters, out nint bufferDc);
-
-    public static nint BeginBufferedPaint(nint target, in Rect bounds, out nint bufferDc) =>
-        BeginBufferedPaint(target, in bounds, 0, 0, out bufferDc); // BPBF_COMPATIBLEBITMAP
-
     [LibraryImport("user32.dll")] public static partial int InvalidateRect(nint hwnd, nint rect, int erase);
     [LibraryImport("user32.dll")] public static partial int FillRect(nint dc, in Rect rect, nint brush);
-    [LibraryImport("user32.dll", EntryPoint = "DrawTextW", StringMarshalling = StringMarshalling.Utf16)] public static partial int DrawText(nint dc, string text, int length, ref Rect rect, uint flags);
     [LibraryImport("gdi32.dll")] public static partial nint CreateSolidBrush(uint color);
     [LibraryImport("gdi32.dll")] public static partial int DeleteObject(nint obj);
     [LibraryImport("gdi32.dll")] public static partial nint SelectObject(nint dc, nint obj);
@@ -155,18 +126,11 @@ public static unsafe partial class Win32
     [LibraryImport("gdi32.dll", EntryPoint = "CreateFontW", StringMarshalling = StringMarshalling.Utf16)] public static partial nint CreateFont(int height, int width, int escapement, int orientation, int weight, uint italic, uint underline, uint strikeout, uint charset, uint outPrecision, uint clipPrecision, uint quality, uint pitch, string face);
     [LibraryImport("gdi32.dll")] public static partial nint CreateRectRgn(int left, int top, int right, int bottom);
     [LibraryImport("gdi32.dll")] public static partial nint CreateRoundRectRgn(int left, int top, int right, int bottom, int ellipseWidth, int ellipseHeight);
-    [LibraryImport("gdi32.dll", EntryPoint = "SaveDC")] public static partial int SaveDc(nint dc);
-    [LibraryImport("gdi32.dll", EntryPoint = "RestoreDC")] public static partial int RestoreDc(nint dc, int state);
-    [LibraryImport("gdi32.dll")] public static partial int ExtSelectClipRgn(nint dc, nint region, int mode);
-    [LibraryImport("gdi32.dll", EntryPoint = "LPtoDP")] private static partial int LogicalToDevice(nint dc, Point* points, int count);
     [LibraryImport("dwmapi.dll")] public static partial int DwmSetWindowAttribute(nint hwnd, uint attribute, in uint value, uint size);
     [LibraryImport("gdi32.dll")] public static partial int CombineRgn(nint target, nint one, nint two, int mode);
     [LibraryImport("user32.dll")] public static partial int SetWindowRgn(nint hwnd, nint region, int redraw);
     [LibraryImport("user32.dll")] public static partial int GetWindowRgn(nint hwnd, nint region);
     [LibraryImport("comctl32.dll")] private static partial int InitCommonControlsEx(in CommonControls controls);
-    [LibraryImport("gdi32.dll")] private static partial int FillRgn(nint dc, nint region, nint brush);
-    [LibraryImport("msimg32.dll")] private static partial int GradientFill(nint dc, GradientVertex* vertices,
-        uint vertexCount, GradientRectangle* mesh, uint meshCount, uint mode);
 
     public static bool InitializeListViewControls()
     {
@@ -182,83 +146,4 @@ public static unsafe partial class Win32
         public readonly uint Classes = classes;
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private readonly struct GradientVertex(int x, int y, uint color)
-    {
-        public readonly int X = x, Y = y;
-        public readonly ushort Red = (ushort)((color & 0xFF) << 8);
-        public readonly ushort Green = (ushort)(color & 0xFF00);
-        public readonly ushort Blue = (ushort)((color >> 8) & 0xFF00);
-        public readonly ushort Alpha = 0;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private readonly struct GradientRectangle(uint upperLeft, uint lowerRight)
-    {
-        public readonly uint UpperLeft = upperLeft, LowerRight = lowerRight;
-    }
-
-    public static void FillGradientRect(nint dc, Rect bounds, uint from, uint to, bool vertical)
-    {
-        GradientVertex* vertices = stackalloc GradientVertex[2]
-        {
-            new(bounds.Left, bounds.Top, from),
-            new(bounds.Right, bounds.Bottom, to),
-        };
-        var mesh = new GradientRectangle(0, 1);
-        GradientFill(dc, vertices, 2, &mesh, 1, vertical ? 1u : 0u);
-    }
-
-    public static nint CreateRoundedClipRegion(nint dc, Rect bounds, int radius)
-    {
-        Point* corners = stackalloc Point[2] { new(bounds.Left, bounds.Top), new(bounds.Right, bounds.Bottom) };
-        // ExtSelectClipRgn expects device coordinates, including the paint buffer's origin.
-        if (LogicalToDevice(dc, corners, 2) == 0) return 0;
-        return radius > 0
-            ? CreateRoundRectRgn(corners[0].X, corners[0].Y, corners[1].X, corners[1].Y, 2 * radius, 2 * radius)
-            : CreateRectRgn(corners[0].X, corners[0].Y, corners[1].X, corners[1].Y);
-    }
-
-    public static nint CreateArgbBitmap(nint dc, int width, int height, out nint bits)
-    {
-        var header = new BitmapInfoHeader
-        {
-            Size = (uint)sizeof(BitmapInfoHeader), Width = width, Height = -height, Planes = 1, BitCount = 32,
-        };
-        return CreateDibSection(dc, in header, 0, out bits, 0, 0);
-    }
-
-    public static bool PresentArgbWindow(nint window, nint dc, int width, int height) =>
-        PresentArgbWindow(window, dc, width, height, position: null);
-
-    public static bool PresentArgbWindow(nint window, nint dc, int width, int height, Point? position)
-    {
-        var size = new Point(width, height);
-        var destination = position.GetValueOrDefault();
-        Point origin = default;
-        var blend = new LayerBlend { ConstantAlpha = 255, AlphaFormat = 1 };
-        return UpdateLayeredWindow(window, 0, position.HasValue ? &destination : null, &size, dc, &origin, 0, &blend, 2) != 0;
-    }
-
-    public static void FillRoundedRect(nint dc, Rect bounds, int radius, nint brush, int? bottomClip)
-    {
-        nint region = CreateRoundRectRgn(bounds.Left, bounds.Top, bounds.Right, bounds.Bottom, 2 * radius, 2 * radius);
-        if (region == 0) return;
-        try
-        {
-            if (bottomClip is { } bottom)
-            {
-                nint clip = CreateRectRgn(bounds.Left, bounds.Top, bounds.Right, bottom);
-                if (clip == 0) return;
-                try
-                {
-                    const int intersect = 1; // RGN_AND
-                    if (CombineRgn(region, region, clip, intersect) == 0) return;
-                }
-                finally { DeleteObject(clip); }
-            }
-            FillRgn(dc, region, brush);
-        }
-        finally { DeleteObject(region); }
-    }
 }

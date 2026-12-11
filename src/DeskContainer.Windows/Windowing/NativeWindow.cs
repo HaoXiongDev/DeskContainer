@@ -60,13 +60,15 @@ public sealed class NativeWindow : IDisposable
         return Win32.DefWindowProc(hwnd, message, wp, lp);
     }
 
-    public bool PlaceAbove(nint below)
+    public bool PlaceAbove(nint below) => PlaceAbove(Handle, below);
+
+    internal static bool PlaceAbove(nint window, nint below)
     {
         if (Win32.IsWindow(below) == 0) return false;
         const uint gwHwndPrev = 3;
         const uint swpNoSize = 0x0001, swpNoMove = 0x0002, swpNoZOrder = 0x0004;
         const uint swpNoActivate = 0x0010, swpShowWindow = 0x0040, swpNoOwnerZOrder = 0x0200;
-        bool hidden = Win32.IsWindowVisible(Handle) == 0;
+        bool hidden = Win32.IsWindowVisible(window) == 0;
         uint flags = swpNoSize | swpNoMove | swpNoActivate | swpNoOwnerZOrder;
         if (hidden) flags |= swpShowWindow;
         nint previous = Win32.GetWindow(below, gwHwndPrev);
@@ -76,7 +78,7 @@ public sealed class NativeWindow : IDisposable
         // Some Shell windows reject use as a Z-order anchor. Walk upward to an allowed slot.
         for (int attempt = 0; previous != 0 && attempt < 256; attempt++)
         {
-            if (previous == Handle)
+            if (previous == window)
                 return !hidden || Position(0, flags | swpNoZOrder);
             if (Position(previous, flags)) return true;
             previous = Win32.GetWindow(previous, gwHwndPrev);
@@ -84,8 +86,8 @@ public sealed class NativeWindow : IDisposable
         return false;
 
         bool Position(nint after, uint placementFlags) =>
-            Win32.SetWindowPos(Handle, after, 0, 0, 0, 0, placementFlags) != 0 &&
-            (!hidden || Win32.IsWindowVisible(Handle) != 0);
+            Win32.SetWindowPos(window, after, 0, 0, 0, 0, placementFlags) != 0 &&
+            (!hidden || Win32.IsWindowVisible(window) != 0);
     }
 
     public void Dispose()

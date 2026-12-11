@@ -21,8 +21,37 @@ try {
     dotnet publish src/DeskContainer.App/DeskContainer.App.csproj @publishOptions -o $OutputDirectory
     if ($LASTEXITCODE -ne 0) { throw 'DeskContainer 发布失败。' }
 
-    dotnet publish src/DeskContainer.Settings/DeskContainer.Settings.csproj @publishOptions -o (Join-Path $OutputDirectory 'Settings')
-    if ($LASTEXITCODE -ne 0) { throw 'DeskContainer 设置程序发布失败。' }
+    $settingsDirectory = Join-Path $OutputDirectory 'Settings'
+    $stagingDirectory = Join-Path $OutputDirectory ("Settings.publish-" + [guid]::NewGuid())
+    $backupDirectory = Join-Path $stagingDirectory 'previous'
+    $newDirectory = Join-Path $stagingDirectory 'new'
+    $settingsPublished = $false
+    try {
+        dotnet publish src/DeskContainer.Settings/DeskContainer.Settings.csproj @publishOptions -o $newDirectory
+        if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath (Join-Path $newDirectory 'DeskContainer.Settings.exe') -PathType Leaf)) {
+            throw 'DeskContainer 设置程序发布失败。'
+        }
+
+        if (Test-Path -LiteralPath $settingsDirectory) {
+            [IO.Directory]::Move($settingsDirectory, $backupDirectory)
+        }
+        try {
+            [IO.Directory]::Move($newDirectory, $settingsDirectory)
+        }
+        catch {
+            if (Test-Path -LiteralPath $backupDirectory) {
+                [IO.Directory]::Move($backupDirectory, $settingsDirectory)
+            }
+            throw
+        }
+        $settingsPublished = $true
+    }
+    finally {
+        if ((Test-Path -LiteralPath $stagingDirectory) -and
+            ($settingsPublished -or !(Test-Path -LiteralPath $backupDirectory))) {
+            Remove-Item -LiteralPath $stagingDirectory -Recurse -Force -ErrorAction Stop
+        }
+    }
 }
 finally {
     Pop-Location

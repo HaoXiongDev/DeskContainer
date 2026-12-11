@@ -1,0 +1,658 @@
+<Window x:Class="DeskContainer.Settings.SettingsWindow"
+        xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="DeskContainer 设置" Width="940" Height="690" MinWidth="660" MinHeight="480"
+        Foreground="{DynamicResource SettingsText}" UseLayoutRounding="True">
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="SettingsCanvas" Color="#F6F8F7" />
+                    <SolidColorBrush x:Key="SettingsSidebar" Color="#ECF1EF" />
+                    <SolidColorBrush x:Key="SettingsSurface" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="SettingsStroke" Color="#DCE5E1" />
+                    <SolidColorBrush x:Key="SettingsText" Color="#1B2825" />
+                    <SolidColorBrush x:Key="SettingsMuted" Color="#52645E" />
+                    <SolidColorBrush x:Key="SettingsHover" Color="#DDECE6" />
+                    <SolidColorBrush x:Key="SettingsSelection" Color="#D3E7DF" />
+                    <SolidColorBrush x:Key="SettingsPress" Color="#C7E0D5" />
+                    <SolidColorBrush x:Key="SettingsAccent" Color="#136653" />
+                    <SolidColorBrush x:Key="SettingsError" Color="#A12D32" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="SettingsCanvas" Color="#161D1B" />
+                    <SolidColorBrush x:Key="SettingsSidebar" Color="#1B2421" />
+                    <SolidColorBrush x:Key="SettingsSurface" Color="#212B28" />
+                    <SolidColorBrush x:Key="SettingsStroke" Color="#34443D" />
+                    <SolidColorBrush x:Key="SettingsText" Color="#E8F1ED" />
+                    <SolidColorBrush x:Key="SettingsMuted" Color="#A7B9B0" />
+                    <SolidColorBrush x:Key="SettingsHover" Color="#263C34" />
+                    <SolidColorBrush x:Key="SettingsSelection" Color="#2B473C" />
+                    <SolidColorBrush x:Key="SettingsPress" Color="#335649" />
+                    <SolidColorBrush x:Key="SettingsAccent" Color="#8BD7BD" />
+                    <SolidColorBrush x:Key="SettingsError" Color="#FFABA9" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+        </ResourceDictionary>
+    </Window.Resources>
+    <Window.Styles>
+        <Style Selector="Border.sidebar">
+            <Setter Property="Width" Value="208" />
+            <Setter Property="Padding" Value="16,24" />
+            <Setter Property="Background" Value="{DynamicResource SettingsSidebar}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource SettingsStroke}" />
+            <Setter Property="BorderThickness" Value="0,0,1,0" />
+        </Style>
+        <Style Selector="Window.compact Border.sidebar">
+            <Setter Property="Width" Value="72" />
+            <Setter Property="Padding" Value="10,20" />
+        </Style>
+        <Style Selector="Window.compact TextBlock.navLabel">
+            <Setter Property="IsVisible" Value="False" />
+        </Style>
+        <Style Selector="Window.compact StackPanel.navItem">
+            <Setter Property="HorizontalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="ListBox.navigation">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Padding" Value="0" />
+        </Style>
+        <Style Selector="ListBox.navigation ListBoxItem">
+            <Setter Property="Padding" Value="12,0" />
+            <Setter Property="Height" Value="42" />
+            <Setter Property="Margin" Value="0,0,0,4" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Foreground" Value="{DynamicResource SettingsMuted}" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <ContentPresenter Name="PART_ContentPresenter"
+                                      Content="{TemplateBinding Content}"
+                                      ContentTemplate="{TemplateBinding ContentTemplate}"
+                                      Padding="{TemplateBinding Padding}"
+                                      CornerRadius="{TemplateBinding CornerRadius}"
+                                      Background="{DynamicResource SettingsSidebar}"
+                                      HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                      VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
+                </ControlTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="ListBox.navigation ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource SettingsHover}" />
+        </Style>
+        <Style Selector="ListBox.navigation ListBoxItem:selected">
+            <Setter Property="Foreground" Value="{DynamicResource SettingsAccent}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style Selector="ListBox.navigation ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource SettingsSelection}" />
+        </Style>
+        <Style Selector="ListBox.navigation ListBoxItem:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource SettingsPress}" />
+        </Style>
+        <Style Selector="ListBox.navigation ListBoxItem:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="BorderBrush" Value="{DynamicResource SettingsAccent}" />
+            <Setter Property="BorderThickness" Value="1" />
+        </Style>
+        <Style Selector="TextBlock.pageTitle">
+            <Setter Property="FontSize" Value="30" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Margin" Value="0,0,0,8" />
+        </Style>
+        <Style Selector="TextBlock.section">
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Margin" Value="2,9,0,0" />
+        </Style>
+        <Style Selector="Border.card">
+            <Setter Property="Background" Value="{DynamicResource SettingsSurface}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource SettingsStroke}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="12" />
+            <Setter Property="Padding" Value="16,12" />
+        </Style>
+        <Style Selector="Border.group">
+            <Setter Property="Padding" Value="0" />
+        </Style>
+        <Style Selector="Border.row">
+            <Setter Property="Padding" Value="16,10" />
+            <Setter Property="MinHeight" Value="59" />
+        </Style>
+        <Style Selector="Border.divided">
+            <Setter Property="BorderThickness" Value="0,1,0,0" />
+            <Setter Property="BorderBrush" Value="{DynamicResource SettingsStroke}" />
+        </Style>
+        <Style Selector="TextBlock.icon">
+            <Setter Property="FontFamily" Value="Segoe MDL2 Assets" />
+            <Setter Property="FontSize" Value="16" />
+            <Setter Property="Width" Value="20" />
+            <Setter Property="TextAlignment" Value="Center" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Border.row TextBlock.icon">
+            <Setter Property="Foreground" Value="{DynamicResource SettingsAccent}" />
+        </Style>
+        <Style Selector="TextBlock.cardTitle">
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="FontWeight" Value="Medium" />
+        </Style>
+        <Style Selector="TextBlock.secondary">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="{DynamicResource SettingsMuted}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="LineHeight" Value="18" />
+        </Style>
+        <Style Selector="Button.danger">
+            <Setter Property="Foreground" Value="{DynamicResource SettingsError}" />
+        </Style>
+        <Style Selector="TextBlock.error">
+            <Setter Property="Foreground" Value="{DynamicResource SettingsError}" />
+        </Style>
+        <Style Selector="TextBlock.error">
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+        <Style Selector="ComboBox.settingChoice">
+            <Setter Property="Width" Value="132" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="BorderBrush" Value="{DynamicResource SettingsStroke}" />
+            <Setter Property="CornerRadius" Value="6" />
+        </Style>
+        <Style Selector="TextBlock.previewLabel">
+            <Setter Property="Foreground" Value="#203833" />
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="TextAlignment" Value="Center" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+        </Style>
+        <Style Selector="Window.previewLightText TextBlock.previewLabel">
+            <Setter Property="Foreground" Value="#F4FAF6" />
+        </Style>
+        <Style Selector="Button.settingAction">
+            <Setter Property="Background" Value="{DynamicResource SettingsSidebar}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource SettingsStroke}" />
+            <Setter Property="CornerRadius" Value="7" />
+            <Setter Property="Padding" Value="11,6" />
+        </Style>
+        <Style Selector="Button.settingAction:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource SettingsHover}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource SettingsStroke}" />
+        </Style>
+        <Style Selector="Button.settingAction:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource SettingsPress}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource SettingsStroke}" />
+        </Style>
+    </Window.Styles>
+    <Grid ColumnDefinitions="Auto,*" Background="{DynamicResource SettingsCanvas}">
+        <Border Classes="sidebar">
+            <StackPanel Spacing="24">
+                <StackPanel Classes="navItem" Orientation="Horizontal" Spacing="10" Margin="0,0,0,2">
+                    <Border Width="32" Height="32" CornerRadius="9" Background="{DynamicResource SettingsSelection}">
+                        <TextBlock Text="&#xE8A9;" Classes="icon" HorizontalAlignment="Center"
+                                   Foreground="{DynamicResource SettingsAccent}" />
+                    </Border>
+                    <TextBlock Classes="navLabel" Text="DeskContainer" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
+                </StackPanel>
+                <ListBox x:Name="Navigation" Classes="navigation" AutomationProperties.Name="设置页面"
+                         SelectionChanged="OnNavigationChanged">
+                    <ListBoxItem AutomationProperties.Name="外观" ToolTip.Tip="外观">
+                        <StackPanel Classes="navItem" Orientation="Horizontal" Spacing="10">
+                            <TextBlock Text="&#xE790;" Classes="icon" />
+                            <TextBlock Text="外观" Classes="navLabel" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </ListBoxItem>
+                    <ListBoxItem AutomationProperties.Name="布局与吸附" ToolTip.Tip="布局与吸附">
+                        <StackPanel Classes="navItem" Orientation="Horizontal" Spacing="10">
+                            <TextBlock Text="&#xE8A9;" Classes="icon" />
+                            <TextBlock Text="布局与吸附" Classes="navLabel" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </ListBoxItem>
+                    <ListBoxItem AutomationProperties.Name="分组管理" ToolTip.Tip="分组管理">
+                        <StackPanel Classes="navItem" Orientation="Horizontal" Spacing="10">
+                            <TextBlock Text="&#xE8F1;" Classes="icon" />
+                            <TextBlock Text="分组管理" Classes="navLabel" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </ListBoxItem>
+                    <ListBoxItem AutomationProperties.Name="常规" ToolTip.Tip="常规">
+                        <StackPanel Classes="navItem" Orientation="Horizontal" Spacing="10">
+                            <TextBlock Text="&#xE713;" Classes="icon" />
+                            <TextBlock Text="常规" Classes="navLabel" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </ListBoxItem>
+                </ListBox>
+            </StackPanel>
+        </Border>
+        <Grid Grid.Column="1">
+            <ScrollViewer x:Name="ContentScroll"
+                          HorizontalScrollBarVisibility="Disabled"
+                          VerticalScrollBarVisibility="Auto">
+                <Border x:Name="PageContainer" Padding="36,28,36,36">
+                    <StackPanel x:Name="PagesHost" MaxWidth="740" HorizontalAlignment="Stretch">
+                        <StackPanel x:Name="AppearancePage" Spacing="12">
+                            <TextBlock Text="外观" Classes="pageTitle" />
+
+                            <TextBlock Text="实时预览" Classes="section" />
+                            <Border Classes="card group">
+                                <StackPanel>
+                                    <Border CornerRadius="9" Height="174" Margin="12,12,12,0">
+                                        <Border.Background>
+                                            <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
+                                                <GradientStop Color="#203833" Offset="0" />
+                                                <GradientStop Color="#365B51" Offset="0.35" />
+                                                <GradientStop Color="#5A8778" Offset="0.7" />
+                                                <GradientStop Color="#B7C9A6" Offset="1" />
+                                            </LinearGradientBrush>
+                                        </Border.Background>
+                                        <Border x:Name="CurrentPreview" Width="284"
+                                                VerticalAlignment="Center" HorizontalAlignment="Center"
+                                                BorderThickness="1">
+                                            <StackPanel>
+                                                <Border x:Name="CurrentPreviewHeader" Padding="12,7">
+                                                    <TextBlock x:Name="PreviewTitle" Text="工作区" FontSize="12" FontWeight="SemiBold" />
+                                                </Border>
+                                                <Border x:Name="CurrentPreviewBody" Padding="14,12,14,14">
+                                                    <Grid ColumnSpacing="12">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="*" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <StackPanel Grid.Column="0" Spacing="6">
+                                                            <TextBlock Text="&#xE8B7;" FontFamily="Segoe MDL2 Assets" FontSize="22" Foreground="#E8B84B" HorizontalAlignment="Center" />
+                                                            <TextBlock Text="项目资料" Classes="previewLabel" />
+                                                        </StackPanel>
+                                                        <StackPanel Grid.Column="1" Spacing="6">
+                                                            <TextBlock Text="&#xE8A5;" FontFamily="Segoe MDL2 Assets" FontSize="22" Foreground="#5CA4F0" HorizontalAlignment="Center" />
+                                                            <TextBlock Text="计划.docx" Classes="previewLabel" />
+                                                        </StackPanel>
+                                                        <StackPanel Grid.Column="2" Spacing="6">
+                                                            <TextBlock Text="&#xEB9F;" FontFamily="Segoe MDL2 Assets" FontSize="22" Foreground="#48B8A8" HorizontalAlignment="Center" />
+                                                            <TextBlock Text="截图.png" Classes="previewLabel" />
+                                                        </StackPanel>
+                                                    </Grid>
+                                                </Border>
+                                            </StackPanel>
+                                        </Border>
+                                    </Border>
+                                    <Border Classes="row">
+                                        <Grid ColumnSpacing="16">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="&#xE81E;" Classes="icon" />
+                                            <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
+                                                <TextBlock Text="背景透明度" Classes="cardTitle" />
+                                                <TextBlock Text="拖动时同步预览桌面分组" Classes="secondary" />
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                                                <Slider x:Name="BackgroundTransparency" Width="128" Minimum="0" Maximum="100" AutomationProperties.Name="背景透明度"
+                                                        TickFrequency="1" IsSnapToTickEnabled="True"
+                                                        ValueChanged="OnTransparencyChanged" />
+                                                <TextBlock x:Name="TransparencyValue" Text="0%" Width="42"
+                                                           TextAlignment="Right" VerticalAlignment="Center"
+                                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+                                </StackPanel>
+                            </Border>
+                            <TextBlock Text="显示样式" Classes="section" />
+                            <Border Classes="card group">
+                                <StackPanel>
+                                    <Border Classes="row">
+                                        <Grid ColumnSpacing="16">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="&#xE793;" Classes="icon" />
+                                            <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
+                                                <TextBlock Text="主题" Classes="cardTitle" />
+                                                <TextBlock Text="同时应用于桌面分组和设置窗口" Classes="secondary" />
+                                            </StackPanel>
+                                            <ComboBox x:Name="ThemeChoice" AutomationProperties.Name="主题" Grid.Column="2" Classes="settingChoice"
+                                                      SelectionChanged="OnThemeChanged">
+                                                <ComboBoxItem Content="跟随系统" />
+                                                <ComboBoxItem Content="浅色" />
+                                                <ComboBoxItem Content="深色" />
+                                            </ComboBox>
+                                        </Grid>
+                                    </Border>
+
+                                    <Border Classes="row divided">
+                                        <Grid ColumnSpacing="16">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="&#xE739;" Classes="icon" />
+                                            <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
+                                                <TextBlock Text="圆角样式" Classes="cardTitle" />
+                                                <TextBlock Text="应用于所有桌面分组" Classes="secondary" />
+                                            </StackPanel>
+                                            <ComboBox x:Name="CornerStyle" AutomationProperties.Name="圆角样式" Grid.Column="2" Classes="settingChoice"
+                                                      SelectionChanged="OnCornerStyleChanged">
+                                                <ComboBoxItem Content="直角" />
+                                                <ComboBoxItem Content="圆角" />
+                                            </ComboBox>
+                                        </Grid>
+                                    </Border>
+
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+
+                        <StackPanel x:Name="LayoutPage" IsVisible="False" Spacing="12">
+                            <TextBlock Text="布局与吸附" Classes="pageTitle" />
+
+                            <TextBlock Text="边缘吸附" Classes="section" />
+                            <Border Classes="card group">
+                                <StackPanel>
+                                    <Border Classes="row">
+                                        <Grid ColumnSpacing="16">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="&#xE71B;" Classes="icon" />
+                                            <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
+                                                <TextBlock Text="启用边缘吸附" Classes="cardTitle" />
+                                                <TextBlock Text="拖动分组靠近其他分组或屏幕边缘时自动对齐" Classes="secondary" />
+                                            </StackPanel>
+                                            <ToggleSwitch x:Name="SnapEnabled" AutomationProperties.Name="启用边缘吸附" Grid.Column="2" MinWidth="0" VerticalAlignment="Center"
+                                                          OnContent="开" OffContent="关" IsCheckedChanged="OnSnapEnabledToggled" />
+                                        </Grid>
+                                    </Border>
+
+                                    <Border x:Name="GlowCard" Classes="row divided">
+                                        <Grid ColumnSpacing="16">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="&#xE706;" Classes="icon" />
+                                            <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
+                                                <TextBlock Text="显示吸附光效" Classes="cardTitle" />
+                                                <TextBlock Text="触发边缘吸附时在对齐边显示高亮提示" Classes="secondary" />
+                                            </StackPanel>
+                                            <ToggleSwitch x:Name="GlowEnabled" AutomationProperties.Name="显示吸附光效" Grid.Column="2" MinWidth="0" VerticalAlignment="Center"
+                                                          OnContent="开" OffContent="关" IsCheckedChanged="OnGlowEnabledToggled" />
+                                        </Grid>
+                                    </Border>
+
+                                    <Border Classes="divided">
+                                        <Expander x:Name="SnapAdvancedExpander" Background="Transparent" BorderThickness="0" HorizontalAlignment="Stretch"
+                                                  HorizontalContentAlignment="Stretch">
+                                            <Expander.Resources>
+                                                <Thickness x:Key="ExpanderHeaderBorderThickness">0</Thickness>
+                                                <Thickness x:Key="ExpanderContentDownBorderThickness">0</Thickness>
+                                                <Thickness x:Key="ExpanderContentPadding">0</Thickness>
+                                                <SolidColorBrush x:Key="ExpanderHeaderBackground" Color="Transparent" />
+                                                <SolidColorBrush x:Key="ExpanderHeaderBackgroundPointerOver" Color="Transparent" />
+                                            </Expander.Resources>
+                                            <Expander.Header>
+                                                <Border Padding="0,12">
+                                                    <Grid ColumnSpacing="16">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="*" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock Text="&#xE9E9;" Classes="icon" />
+                                                        <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
+                                                            <TextBlock Text="间距与距离微调" Classes="cardTitle" />
+                                                            <TextBlock x:Name="SnapSummaryText" Classes="secondary" />
+                                                        </StackPanel>
+                                                    </Grid>
+                                                </Border>
+                                            </Expander.Header>
+                                            <Expander.Content>
+                                                <StackPanel>
+                                                    <Border Padding="48,12,16,12">
+                                                        <Grid ColumnSpacing="16">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <StackPanel Spacing="3" VerticalAlignment="Center">
+                                                                <TextBlock Text="分组间距" Classes="cardTitle" />
+                                                                <TextBlock Text="吸附对齐后相邻分组之间的缝隙（px，按系统缩放自适应）" Classes="secondary" />
+                                                            </StackPanel>
+                                                            <NumericUpDown x:Name="SnapGap" AutomationProperties.Name="分组间距" Grid.Column="1" Width="132" Minimum="0" Maximum="10000"
+                                                                           Increment="2" ClipValueToMinMax="True" FormatString="0"
+                                                                           VerticalAlignment="Center"
+                                                                           ValueChanged="OnSnapNumberChanged" LostFocus="OnNumericUpDownLostFocus" />
+                                                        </Grid>
+                                                    </Border>
+                                                    <Border Height="1" Background="{DynamicResource SettingsStroke}" />
+                                                    <Border Padding="48,12,16,12">
+                                                        <Grid ColumnSpacing="16">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <StackPanel Spacing="3" VerticalAlignment="Center">
+                                                                <TextBlock Text="吸附距离" Classes="cardTitle" />
+                                                                <TextBlock Text="拖动到此距离内自动吸附对齐（px）" Classes="secondary" />
+                                                            </StackPanel>
+                                                            <NumericUpDown x:Name="SnapDistance" AutomationProperties.Name="吸附距离" Grid.Column="1" Width="132" Minimum="0" Maximum="10000"
+                                                                           Increment="2" ClipValueToMinMax="True" FormatString="0"
+                                                                           VerticalAlignment="Center"
+                                                                           ValueChanged="OnSnapNumberChanged" LostFocus="OnNumericUpDownLostFocus" />
+                                                        </Grid>
+                                                    </Border>
+                                                    <Border Height="1" Background="{DynamicResource SettingsStroke}" />
+                                                    <Border Padding="48,12,16,12">
+                                                        <Grid ColumnSpacing="16">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <StackPanel Spacing="3" VerticalAlignment="Center">
+                                                                <TextBlock Text="脱离距离" Classes="cardTitle" />
+                                                                <TextBlock Text="需大于等于吸附距离，拖动超过此值解除吸附（px）" Classes="secondary" />
+                                                            </StackPanel>
+                                                            <NumericUpDown x:Name="ReleaseDistance" AutomationProperties.Name="脱离距离" Grid.Column="1" Width="132" Minimum="0" Maximum="10000"
+                                                                           Increment="2" ClipValueToMinMax="True" FormatString="0"
+                                                                           VerticalAlignment="Center"
+                                                                           ValueChanged="OnSnapNumberChanged" LostFocus="OnNumericUpDownLostFocus" />
+                                                        </Grid>
+                                                    </Border>
+                                                </StackPanel>
+                                            </Expander.Content>
+                                        </Expander>
+                                    </Border>
+                                </StackPanel>
+                            </Border>
+
+                            <TextBlock Text="分组折叠" Classes="section" />
+                            <Border Classes="card group">
+                                <StackPanel>
+                                    <Border Classes="row">
+                                        <Grid ColumnSpacing="16">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="&#xE70D;" Classes="icon" />
+                                            <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
+                                                <TextBlock Text="允许折叠到标题栏" Classes="cardTitle" />
+                                                <TextBlock Text="点击箭头收起或展开。若展开时覆盖其他分组，可从标题栏右键菜单固定展开。" Classes="secondary" />
+                                            </StackPanel>
+                                            <ToggleSwitch x:Name="CollapseEnabled" Grid.Column="2" VerticalAlignment="Center"
+                                                          OnContent="开" OffContent="关"
+                                                          AutomationProperties.Name="允许折叠到标题栏" IsCheckedChanged="OnCollapseEnabledChanged" />
+                                        </Grid>
+                                    </Border>
+                                    <Border Classes="row divided">
+                                        <Grid ColumnSpacing="16">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="&#xE823;" Classes="icon" />
+                                            <TextBlock Grid.Column="1" Text="折叠动画速度" Classes="cardTitle" VerticalAlignment="Center" />
+                                            <ComboBox x:Name="CollapseSpeed" Grid.Column="2" Classes="settingChoice"
+                                                      AutomationProperties.Name="折叠动画速度" SelectionChanged="OnCollapseSpeedChanged">
+                                                <ComboBoxItem Content="快" />
+                                                <ComboBoxItem Content="适中" />
+                                            </ComboBox>
+                                        </Grid>
+                                    </Border>
+                                </StackPanel>
+                            </Border>
+
+                            <TextBlock Text="新建分组" Classes="section" />
+                            <Border Classes="card group">
+                                <StackPanel>
+                                    <Border Classes="row">
+                                        <Grid ColumnSpacing="16">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="&#xE740;" Classes="icon" />
+                                            <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
+                                                <TextBlock Text="新建分组默认尺寸" Classes="cardTitle" />
+                                                <TextBlock Text="此后创建的分组将使用此初始宽高（px，按系统缩放自适应）" Classes="secondary" />
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                <NumericUpDown x:Name="GroupWidth" AutomationProperties.Name="默认宽度（px）" Width="132" Minimum="140" Maximum="10000"
+                                                               Increment="20" ClipValueToMinMax="True" FormatString="0"
+                                                               ToolTip.Tip="默认宽度（px）"
+                                                               ValueChanged="OnNewGroupSizeChanged" LostFocus="OnNumericUpDownLostFocus" />
+                                                <TextBlock Text="×" VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                <NumericUpDown x:Name="GroupHeight" AutomationProperties.Name="默认高度（px）" Width="132" Minimum="100" Maximum="10000"
+                                                               Increment="20" ClipValueToMinMax="True" FormatString="0"
+                                                               ToolTip.Tip="默认高度（px）"
+                                                               ValueChanged="OnNewGroupSizeChanged" LostFocus="OnNumericUpDownLostFocus" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+
+                        <StackPanel x:Name="GroupsPage" IsVisible="False" Spacing="12">
+                            <Grid ColumnSpacing="16" Margin="0,0,0,4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="分组管理" Classes="pageTitle" />
+                                    <TextBlock Text="修改当前桌面分组的显示标题，不会影响桌面上的实际文件。" Classes="secondary" />
+                                </StackPanel>
+                                <Button x:Name="RefreshGroupsButton" Classes="settingAction" Grid.Column="1" VerticalAlignment="Bottom"
+                                        Click="OnRefreshGroups" ToolTip.Tip="重新读取桌面分组列表">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <TextBlock Text="&#xE72C;" FontFamily="Segoe MDL2 Assets" FontSize="13" VerticalAlignment="Center" />
+                                        <TextBlock Text="刷新" />
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
+
+                            <TextBlock x:Name="GroupsCountHeader" Text="桌面分组" Classes="section" />
+                            <StackPanel x:Name="GroupEditors" Spacing="4" />
+                        </StackPanel>
+
+                        <StackPanel x:Name="GeneralPage" IsVisible="False" Spacing="12">
+                            <TextBlock Text="常规" Classes="pageTitle" />
+
+                            <TextBlock Text="启动" Classes="section" />
+                            <Border Classes="card group">
+                                <StackPanel>
+                                    <Border Classes="row">
+                                        <Grid ColumnSpacing="16">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="&#xE7E8;" Classes="icon" />
+                                            <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
+                                                <TextBlock Text="登录 Windows 时自动启动" Classes="cardTitle" />
+                                                <TextBlock x:Name="StartupDescription" Text="登录系统后自动启动 DeskContainer"
+                                                           Classes="secondary" />
+                                            </StackPanel>
+                                            <ToggleSwitch x:Name="LaunchAtSignIn" AutomationProperties.Name="登录 Windows 时自动启动" Grid.Column="2" MinWidth="0" VerticalAlignment="Center"
+                                                          OnContent="开" OffContent="关" IsCheckedChanged="OnLaunchAtSignInToggled" />
+                                        </Grid>
+                                    </Border>
+
+                                    <Border x:Name="StartupStatusBar" Classes="row divided" IsVisible="False">
+                                        <StackPanel Spacing="6">
+                                            <TextBlock x:Name="StartupStatusTitle" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                            <TextBlock x:Name="StartupStatusMessage" Classes="secondary" />
+                                            <Button x:Name="StartupAction" Classes="settingAction" HorizontalAlignment="Left" Click="OnRepairStartupRegistration" />
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+                            </Border>
+
+                            <TextBlock Text="配置与维护" Classes="section" />
+                            <Border Classes="card group">
+                                <StackPanel>
+                                    <Border Classes="row">
+                                        <Grid ColumnSpacing="16">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="&#xE8A5;" Classes="icon" />
+                                            <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
+                                                <TextBlock Text="配置文件" Classes="cardTitle" />
+                                                <TextBlock x:Name="ConfigPathText" Classes="secondary"
+                                                           TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                            </StackPanel>
+                                            <Button Grid.Column="2" Content="打开所在目录" Classes="settingAction" VerticalAlignment="Center"
+                                                    Click="OnOpenConfigFolder" />
+                                        </Grid>
+                                    </Border>
+
+                                    <Border Classes="row divided">
+                                        <Grid ColumnSpacing="16">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="&#xE777;" Classes="icon" />
+                                            <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
+                                                <TextBlock Text="恢复默认设置" Classes="cardTitle" />
+                                                <TextBlock Text="将外观、布局与吸附及开机启动恢复为初始值，不会更改已有桌面分组"
+                                                           Classes="secondary" />
+                                            </StackPanel>
+                                            <Button Grid.Column="2" Content="恢复默认…" Classes="settingAction danger" VerticalAlignment="Center"
+                                                    Click="OnResetRequested" />
+                                        </Grid>
+                                    </Border>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+            </ScrollViewer>
+
+            <Border x:Name="StatusBanner" Classes="card" IsVisible="False"
+                    Background="{DynamicResource SettingsSurface}"
+                    VerticalAlignment="Bottom" HorizontalAlignment="Right" Margin="20" MaxWidth="380"
+                    BoxShadow="0 4 16 0 #26000000">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                    <StackPanel Spacing="4">
+                        <TextBlock x:Name="StatusTitle" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        <TextBlock x:Name="StatusMessage" Classes="secondary" />
+                    </StackPanel>
+                    <Button Grid.Column="1" Content="✕" Classes="settingAction" AutomationProperties.Name="关闭提示" Click="OnDismissStatus" />
+                </Grid>
+            </Border>
+        </Grid>
+    </Grid>
+</Window>

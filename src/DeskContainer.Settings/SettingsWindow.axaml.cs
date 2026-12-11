@@ -1,24 +1,17 @@
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Numerics;
 using System.Security;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Styling;
+using Avalonia.Threading;
 using DeskContainer.Core;
 using DeskContainer.Windows;
-using Microsoft.UI;
-using Microsoft.UI.Composition;
-using Microsoft.UI.Composition.SystemBackdrops;
-using Microsoft.UI.Dispatching;
-using Microsoft.UI.Windowing;
-using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Controls.Primitives;
-using Microsoft.UI.Xaml.Documents;
-using Microsoft.UI.Xaml.Hosting;
-using Microsoft.UI.Xaml.Input;
-using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Media.Imaging;
-using Windows.Graphics;
-using Windows.UI.ViewManagement;
 
 namespace DeskContainer.Settings;
 
@@ -29,9 +22,8 @@ public sealed partial class SettingsWindow : Window
     private readonly string _startupExecutable;
     private readonly nint _desktopOwner;
     private readonly Dictionary<Guid, GroupEditorRow> _editors = [];
-    private readonly UISettings _systemColors = new();
-    private readonly DispatcherQueueTimer _transparencySaveTimer;
-    private readonly DispatcherQueueTimer _statusHideTimer;
+    private readonly DispatcherTimer _transparencySaveTimer;
+    private readonly DispatcherTimer _statusHideTimer;
     private readonly SolidColorBrush _previewBorderBrush = new();
     private readonly SolidColorBrush _previewHeaderBrush = new();
     private readonly SolidColorBrush _previewBodyBrush = new();
@@ -41,10 +33,6 @@ public sealed partial class SettingsWindow : Window
     private int _suppressDepth;
     private bool _transparencyDirty;
     private bool _dialogOpen;
-    private DropShadow? _titleShadow;
-    private DropShadow? _itemShadow1;
-    private DropShadow? _itemShadow2;
-    private DropShadow? _itemShadow3;
 
     public SettingsWindow(string configPath, string layoutPath, nint desktopOwner)
     {
@@ -52,27 +40,25 @@ public sealed partial class SettingsWindow : Window
         _layoutPath = layoutPath;
         _startupExecutable = Path.Combine(Path.GetDirectoryName(configPath)!, "DeskContainer.exe");
         _desktopOwner = desktopOwner;
-        InitializeComponent();
+        RunSuppressed(() => InitializeComponent());
 
-        ConfigureWindowChrome();
+        Icon = new WindowIcon(Path.Combine(AppContext.BaseDirectory, "DeskContainer.ico"));
         BackgroundTransparency.Maximum = GroupAppearanceSettings.MaximumBackgroundTransparency;
         ConfigPathText.Text = _configPath;
-        ToolTipService.SetToolTip(ConfigPathText, _configPath);
+        ToolTip.SetTip(ConfigPathText, _configPath);
 
-        _transparencySaveTimer = DispatcherQueue.CreateTimer();
+        _transparencySaveTimer = new DispatcherTimer();
         _transparencySaveTimer.Interval = TimeSpan.FromMilliseconds(220);
-        _transparencySaveTimer.IsRepeating = false;
         _transparencySaveTimer.Tick += (_, _) => FlushPendingTransparency();
 
-        _statusHideTimer = DispatcherQueue.CreateTimer();
+        _statusHideTimer = new DispatcherTimer();
         _statusHideTimer.Interval = TimeSpan.FromMilliseconds(3500);
-        _statusHideTimer.IsRepeating = false;
-        _statusHideTimer.Tick += (_, _) => StatusBanner.IsOpen = false;
+        _statusHideTimer.Tick += (_, _) => HideStatus();
 
         SizeAndCenterWindow();
-        ContentScroll.SizeChanged += OnContentScrollSizeChanged;
-        BackgroundTransparency.AddHandler(UIElement.PointerCaptureLostEvent,
-            new PointerEventHandler(OnTransparencyPointerCaptureLost), true);
+        SizeChanged += OnWindowSizeChanged;
+        UpdateLayoutDensity(Width);
+        BackgroundTransparency.PointerCaptureLost += (_, _) => FlushPendingTransparency();
         BackgroundTransparency.LostFocus += (_, _) => FlushPendingTransparency();
 
         CurrentPreview.BorderBrush = _previewBorderBrush;
@@ -82,85 +68,46 @@ public sealed partial class SettingsWindow : Window
 
         _currentSettings = AppSettingsStore.LoadOrCreate(Path.GetDirectoryName(_configPath)!, out string? notice);
         Display(_currentSettings);
-        Navigation.SelectedItem = AppearanceTab;
-        _systemColors.ColorValuesChanged += OnSystemColorsChanged;
+        Navigation.SelectedIndex = 0;
+        ActualThemeVariantChanged += (_, _) => UpdateTransparencyPreview();
         Closed += OnWindowClosed;
 
-        LoadGroups(_currentSettings);
         if (notice is not null)
         {
-            ShowStatus("配置读取失败", notice, InfoBarSeverity.Warning, autoHide: false);
+            ShowStatus("配置读取失败", notice, StatusSeverity.Warning, autoHide: false);
         }
     }
 
     private bool IsSuppressed => _suppressDepth > 0;
 
-    private void ConfigureWindowChrome()
-    {
-        ExtendsContentIntoTitleBar = true;
-        SetTitleBar(AppTitleBar);
-
-        if (AppWindowTitleBar.IsCustomizationSupported())
-        {
-            AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
-            AppWindow.TitleBar.ButtonBackgroundColor = Colors.Transparent;
-            AppWindow.TitleBar.ButtonInactiveBackgroundColor = Colors.Transparent;
-        }
-
-        if (MicaController.IsSupported())
-        {
-            SystemBackdrop = new MicaBackdrop { Kind = MicaKind.BaseAlt };
-            RootGrid.Background = null;
-        }
-
-        string iconPath = Path.Combine(AppContext.BaseDirectory, "DeskContainer.ico");
-        if (File.Exists(iconPath))
-        {
-            AppWindow.SetIcon(iconPath);
-            TitleBarIcon.Source = new BitmapImage(new Uri(iconPath));
-            TitleBarIcon.Visibility = Visibility.Visible;
-        }
-    }
-
     private void SizeAndCenterWindow()
     {
         if (DesktopCoordinates.GetMonitorAtCursor() is not { } monitor)
         {
-            AppWindow.Resize(new SizeInt32(900, 650));
-            if (AppWindow.Presenter is OverlappedPresenter fallbackPresenter)
-            {
-                fallbackPresenter.PreferredMinimumWidth = 620;
-                fallbackPresenter.PreferredMinimumHeight = 480;
-            }
+            WindowStartupLocation = WindowStartupLocation.CenterScreen;
             return;
         }
 
         var workArea = monitor.WorkArea;
         uint dpi = monitor.Dpi;
         var bounds = new LayoutRect(workArea.Left, workArea.Top, workArea.Width, workArea.Height)
-            .CenteredWindow(LayoutScale.ToPixels(900, dpi), LayoutScale.ToPixels(650, dpi), LayoutScale.ToPixels(16, dpi));
-        AppWindow.MoveAndResize(new RectInt32(bounds.Left, bounds.Top, bounds.Width, bounds.Height));
-        if (AppWindow.Presenter is OverlappedPresenter presenter)
-        {
-            presenter.PreferredMinimumWidth = LayoutScale.ToPixels(620, dpi);
-            presenter.PreferredMinimumHeight = LayoutScale.ToPixels(480, dpi);
-        }
+            .CenteredWindow(LayoutScale.ToPixels((int)Width, dpi), LayoutScale.ToPixels((int)Height, dpi), LayoutScale.ToPixels(16, dpi));
+        Width = bounds.Width * 96.0 / dpi;
+        Height = bounds.Height * 96.0 / dpi;
+        Position = new PixelPoint(bounds.Left, bounds.Top);
     }
 
-    private void OnContentScrollSizeChanged(object sender, SizeChangedEventArgs args)
+    private void OnWindowSizeChanged(object? sender, SizeChangedEventArgs args) => UpdateLayoutDensity(args.NewSize.Width);
+
+    private void UpdateLayoutDensity(double width)
     {
-        var padding = args.NewSize.Width < 560
-            ? new Thickness(20, 16, 20, 24)
-            : new Thickness(36, 24, 36, 36);
-        if (PageContainer.Padding != padding)
-        {
-            PageContainer.Padding = padding;
-        }
+        bool compact = width < 780;
+        Classes.Set("compact", compact);
+        PageContainer.Padding = compact ? new Thickness(22, 20, 22, 26) : new Thickness(36, 28, 36, 36);
     }
 
-    private void OnWindowClosed(object sender, WindowEventArgs args)
+    private void OnWindowClosed(object? sender, EventArgs args)
     {
-        _systemColors.ColorValuesChanged -= OnSystemColorsChanged;
         _transparencySaveTimer.Stop();
         _statusHideTimer.Stop();
         FlushPendingTransparency();
@@ -168,37 +115,42 @@ public sealed partial class SettingsWindow : Window
         PostPreview(0);
     }
 
-    private void OnNavigationChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
+    private void OnNavigationChanged(object? sender, SelectionChangedEventArgs args)
     {
+        if (IsSuppressed || !ReferenceEquals(args.Source, Navigation))
+        {
+            return;
+        }
+
         CommitPendingGroupEdits();
         FlushPendingTransparency();
 
-        string? page = (args.SelectedItem as NavigationViewItem)?.Tag as string;
-        AppearancePage.Visibility = page == "appearance" ? Visibility.Visible : Visibility.Collapsed;
-        LayoutPage.Visibility = page == "layout" ? Visibility.Visible : Visibility.Collapsed;
-        GroupsPage.Visibility = page == "groups" ? Visibility.Visible : Visibility.Collapsed;
-        GeneralPage.Visibility = page == "general" ? Visibility.Visible : Visibility.Collapsed;
+        int page = Navigation.SelectedIndex;
+        AppearancePage.IsVisible = page == 0;
+        LayoutPage.IsVisible = page == 1;
+        GroupsPage.IsVisible = page == 2;
+        GeneralPage.IsVisible = page == 3;
 
-        if (page == "groups")
+        if (page == 2)
         {
             LoadGroups(_currentSettings);
         }
-        else if (page == "general")
+        else if (page == 3)
         {
             RefreshStartupRegistration();
         }
 
-        ContentScroll.ChangeView(null, 0, null, disableAnimation: true);
+        ContentScroll.Offset = default;
     }
 
     private void Display(AppSettings settings)
     {
         RunSuppressed(() =>
         {
-            LaunchAtSignIn.IsOn = settings.LaunchAtSignIn;
-            TakeOverDesktopIcons.IsOn = settings.TakeOverDesktopIcons;
-            SnapEnabled.IsOn = settings.GroupSnap.Enabled;
-            GlowEnabled.IsOn = settings.GroupSnap.GlowEnabled;
+            LaunchAtSignIn.IsChecked = settings.LaunchAtSignIn;
+            SnapEnabled.IsChecked = settings.GroupSnap.Enabled;
+            GlowEnabled.IsChecked = settings.GroupSnap.GlowEnabled;
+            PopulateCollapseSettings(settings);
             SnapGap.Value = settings.GroupSnap.GapDip;
             SnapDistance.Value = settings.GroupSnap.SnapDistanceDip;
             ReleaseDistance.Minimum = settings.GroupSnap.SnapDistanceDip;
@@ -220,7 +172,7 @@ public sealed partial class SettingsWindow : Window
         ApplyTheme();
     }
 
-    private void OnThemeChanged(object sender, SelectionChangedEventArgs args)
+    private void OnThemeChanged(object? sender, SelectionChangedEventArgs args)
     {
         if (IsSuppressed || ThemeChoice.SelectedIndex < 0)
         {
@@ -241,7 +193,7 @@ public sealed partial class SettingsWindow : Window
         }
     }
 
-    private void OnCornerStyleChanged(object sender, SelectionChangedEventArgs args)
+    private void OnCornerStyleChanged(object? sender, SelectionChangedEventArgs args)
     {
         if (IsSuppressed || CornerStyle.SelectedIndex < 0)
         {
@@ -260,7 +212,7 @@ public sealed partial class SettingsWindow : Window
         }
     }
 
-    private void OnTransparencyChanged(object sender, RangeBaseValueChangedEventArgs args)
+    private void OnTransparencyChanged(object? sender, RangeBaseValueChangedEventArgs args)
     {
         UpdateTransparencyPreview();
         if (IsSuppressed)
@@ -273,9 +225,6 @@ public sealed partial class SettingsWindow : Window
         _transparencySaveTimer.Stop();
         _transparencySaveTimer.Start();
     }
-
-    private void OnTransparencyPointerCaptureLost(object sender, PointerRoutedEventArgs args) =>
-        FlushPendingTransparency();
 
     private void FlushPendingTransparency()
     {
@@ -298,6 +247,7 @@ public sealed partial class SettingsWindow : Window
         {
             RunSuppressed(() => BackgroundTransparency.Value = previous);
             UpdateTransparencyPreview();
+            PostPreview(0);
         }
     }
 
@@ -308,16 +258,14 @@ public sealed partial class SettingsWindow : Window
         return GroupAppearanceSettings.ClampBackgroundTransparency((int)Math.Round(BackgroundTransparency.Value));
     }
 
-    private void OnPreviewLoaded(object sender, RoutedEventArgs args) => UpdateTransparencyPreview();
-
     private void ApplyTheme()
     {
-        bool light = new GroupAppearanceSettings { Theme = _theme }.IsLight(DesktopAppearance.IsSystemLight);
-        RootGrid.RequestedTheme = light ? ElementTheme.Light : ElementTheme.Dark;
-        if (AppWindowTitleBar.IsCustomizationSupported())
+        RequestedThemeVariant = _theme switch
         {
-            AppWindow.TitleBar.PreferredTheme = light ? TitleBarTheme.Light : TitleBarTheme.Dark;
-        }
+            GroupTheme.Light => ThemeVariant.Light,
+            GroupTheme.Dark => ThemeVariant.Dark,
+            _ => ThemeVariant.Default,
+        };
         UpdateTransparencyPreview();
     }
 
@@ -331,10 +279,11 @@ public sealed partial class SettingsWindow : Window
         int percent = GroupAppearanceSettings.ClampBackgroundTransparency((int)Math.Round(BackgroundTransparency.Value));
         TransparencyValue.Text = $"{percent}%";
 
-        bool light = RootGrid.RequestedTheme == ElementTheme.Light;
+        bool light = ActualThemeVariant == ThemeVariant.Light;
         var palette = GroupPalette.ForTheme(light);
         byte bodyAlpha = (byte)GroupAppearanceSettings.GetBackgroundAlpha(percent);
         byte headerAlpha = (byte)GroupAppearanceSettings.GetTitleBarAlpha(percent);
+        Classes.Set("previewLightText", !light || bodyAlpha < 160);
 
         int radius = GroupAppearanceSettings.GetCornerRadiusDip(CornerStyle.SelectedIndex == 1 ? GroupCornerStyle.Small : GroupCornerStyle.Square);
         CurrentPreview.CornerRadius = new CornerRadius(radius);
@@ -346,79 +295,41 @@ public sealed partial class SettingsWindow : Window
         _previewBodyBrush.Color = ToColor(palette.Body, bodyAlpha);
         _previewTitleBrush.Color = ToColor(palette.Text, 255);
 
-        var titleShadowColor = light ? Colors.White : Colors.Black;
-        float titleShadowOpacity = (float)GroupAppearanceSettings.GetTextShadowOpacity(percent);
-        UpdateTextShadow(PreviewTitle, PreviewTitleShadowHost, ref _titleShadow, titleShadowColor, titleShadowOpacity, Vector3.Zero);
-
-        var itemShadowOffset = new Vector3(1, 1, 0);
-        UpdateTextShadow(PreviewItemLabel1, PreviewItemShadowHost1, ref _itemShadow1, Colors.Black, 1, itemShadowOffset);
-        UpdateTextShadow(PreviewItemLabel2, PreviewItemShadowHost2, ref _itemShadow2, Colors.Black, 1, itemShadowOffset);
-        UpdateTextShadow(PreviewItemLabel3, PreviewItemShadowHost3, ref _itemShadow3, Colors.Black, 1, itemShadowOffset);
     }
 
-    private static void UpdateTextShadow(
-        TextBlock label,
-        Border host,
-        ref DropShadow? shadow,
-        global::Windows.UI.Color color,
-        float opacity,
-        Vector3 offset)
-    {
-        if (shadow is null && opacity > 0 && label.IsLoaded)
-        {
-            var compositor = ElementCompositionPreview.GetElementVisual(host).Compositor;
-            var visual = compositor.CreateSpriteVisual();
-            visual.RelativeSizeAdjustment = Vector2.One;
-            shadow = compositor.CreateDropShadow();
-            shadow.Mask = label.GetAlphaMask();
-            shadow.BlurRadius = GroupAppearanceSettings.TextShadowRadiusDip;
-            visual.Shadow = shadow;
-            ElementCompositionPreview.SetElementChildVisual(host, visual);
-        }
-
-        if (shadow is null)
-        {
-            return;
-        }
-
-        shadow.Color = color;
-        shadow.Opacity = opacity;
-        shadow.Offset = offset;
-    }
-
-    private void OnSnapEnabledToggled(object sender, RoutedEventArgs args)
+    private void OnSnapEnabledToggled(object? sender, RoutedEventArgs args)
     {
         if (IsSuppressed)
         {
             return;
         }
 
-        bool enabled = SnapEnabled.IsOn;
+        bool enabled = SnapEnabled.IsChecked == true;
         UpdateSnapDependentState();
         if (!TryPersist(current => WithGroupSnap(current, enabled: enabled)))
         {
-            RunSuppressed(() => SnapEnabled.IsOn = !enabled);
+            RunSuppressed(() => SnapEnabled.IsChecked = !enabled);
             UpdateSnapDependentState();
         }
     }
 
-    private void OnGlowEnabledToggled(object sender, RoutedEventArgs args)
+    private void OnGlowEnabledToggled(object? sender, RoutedEventArgs args)
     {
         if (IsSuppressed)
         {
             return;
         }
 
-        bool enabled = GlowEnabled.IsOn;
+        bool enabled = GlowEnabled.IsChecked == true;
         if (!TryPersist(current => WithGroupSnap(current, glowEnabled: enabled)))
         {
-            RunSuppressed(() => GlowEnabled.IsOn = !enabled);
+            RunSuppressed(() => GlowEnabled.IsChecked = !enabled);
         }
     }
 
     private void UpdateSnapDependentState()
     {
-        bool enabled = SnapEnabled.IsOn;
+        bool enabled = SnapEnabled.IsChecked == true;
         GlowEnabled.IsEnabled = enabled;
         GlowCard.Opacity = enabled ? 1.0 : 0.55;
         SnapAdvancedExpander.IsEnabled = enabled;
@@ -428,21 +339,21 @@ public sealed partial class SettingsWindow : Window
         }
     }
 
-    private void OnSnapNumberChanged(NumberBox sender, NumberBoxValueChangedEventArgs args)
+    private void OnSnapNumberChanged(object? sender, NumericUpDownValueChangedEventArgs args)
     {
         if (IsSuppressed)
         {
             return;
         }
 
-        if (!double.IsFinite(SnapGap.Value) || !double.IsFinite(SnapDistance.Value) || !double.IsFinite(ReleaseDistance.Value))
+        if (SnapGap.Value is not { } gapValue || SnapDistance.Value is not { } snapValue || ReleaseDistance.Value is not { } releaseValue)
         {
             return;
         }
 
-        int gap = ClampToInt(SnapGap.Value, 0, 10_000);
-        int snapDistance = ClampToInt(SnapDistance.Value, 0, 10_000);
-        int releaseDistance = ClampToInt(ReleaseDistance.Value, snapDistance, 10_000);
+        int gap = ClampToInt(gapValue, 0, 10_000);
+        int snapDistance = ClampToInt(snapValue, 0, 10_000);
+        int releaseDistance = ClampToInt(releaseValue, snapDistance, 10_000);
 
         RunSuppressed(() =>
         {
@@ -466,15 +377,51 @@ public sealed partial class SettingsWindow : Window
         }
     }
 
-    private void OnNewGroupSizeChanged(NumberBox sender, NumberBoxValueChangedEventArgs args)
+    private void PopulateCollapseSettings(AppSettings settings)
     {
-        if (IsSuppressed || !double.IsFinite(GroupWidth.Value) || !double.IsFinite(GroupHeight.Value))
+        CollapseEnabled.IsChecked = settings.EnableCollapse;
+        CollapseSpeed.IsEnabled = settings.EnableCollapse;
+        CollapseSpeed.SelectedIndex = (int)settings.CollapseAnimationSpeed;
+    }
+
+    private void OnCollapseEnabledChanged(object? sender, RoutedEventArgs args)
+    {
+        if (IsSuppressed || CollapseEnabled.IsChecked == _currentSettings.EnableCollapse) return;
+        bool enabled = CollapseEnabled.IsChecked == true;
+        TryPersist(current => WithCollapse(current, enabled, current.CollapseAnimationSpeed));
+        RunSuppressed(() => PopulateCollapseSettings(_currentSettings));
+    }
+
+    private void OnCollapseSpeedChanged(object? sender, SelectionChangedEventArgs args)
+    {
+        if (IsSuppressed || CollapseSpeed.SelectedIndex < 0) return;
+        var speed = (CollapseAnimationSpeed)CollapseSpeed.SelectedIndex;
+        if (speed == _currentSettings.CollapseAnimationSpeed) return;
+        TryPersist(current => WithCollapse(current, current.EnableCollapse, speed));
+        RunSuppressed(() => PopulateCollapseSettings(_currentSettings));
+    }
+
+    private static AppSettings WithCollapse(AppSettings current, bool enabled, CollapseAnimationSpeed speed) =>
+        new()
+        {
+            LaunchAtSignIn = current.LaunchAtSignIn,
+            EnableCollapse = enabled,
+            CollapseAnimationSpeed = speed,
+            Appearance = current.Appearance,
+            GroupSnap = current.GroupSnap,
+            NewGroup = current.NewGroup,
+            Groups = current.Groups,
+        };
+
+    private void OnNewGroupSizeChanged(object? sender, NumericUpDownValueChangedEventArgs args)
+    {
+        if (IsSuppressed || GroupWidth.Value is not { } widthValue || GroupHeight.Value is not { } heightValue)
         {
             return;
         }
 
-        int width = ClampToInt(GroupWidth.Value, 140, 10_000);
-        int height = ClampToInt(GroupHeight.Value, 100, 10_000);
+        int width = ClampToInt(widthValue, 140, 10_000);
+        int height = ClampToInt(heightValue, 100, 10_000);
 
         RunSuppressed(() =>
         {
@@ -498,9 +445,9 @@ public sealed partial class SettingsWindow : Window
         }
     }
 
-    private void OnNumberBoxLostFocus(object sender, RoutedEventArgs args)
+    private void OnNumericUpDownLostFocus(object? sender, RoutedEventArgs args)
     {
-        if (sender is not NumberBox box || double.IsFinite(box.Value))
+        if (sender is not NumericUpDown { Value: null } box)
         {
             return;
         }
@@ -530,34 +477,26 @@ public sealed partial class SettingsWindow : Window
     private void UpdateSnapSummary(int gap, int snapDistance, int releaseDistance) =>
         SnapSummaryText.Text = $"间距 {gap} px · 吸附 {snapDistance} px · 脱离 {releaseDistance} px";
 
-    private void OnLaunchAtSignInToggled(object sender, RoutedEventArgs args)
+    private void OnLaunchAtSignInToggled(object? sender, RoutedEventArgs args)
     {
         if (IsSuppressed)
         {
             return;
         }
 
-        bool enabled = LaunchAtSignIn.IsOn;
+        bool enabled = LaunchAtSignIn.IsChecked == true;
         try
         {
             if (!TryPersist(current => WithLaunchAtSignIn(current, enabled),
                     (_, updated) => SignInStartup.Apply(_startupExecutable, updated.LaunchAtSignIn)))
             {
-                RunSuppressed(() => LaunchAtSignIn.IsOn = !enabled);
+                RunSuppressed(() => LaunchAtSignIn.IsChecked = !enabled);
             }
         }
         finally
         {
             RefreshStartupRegistration();
         }
-    }
-
-    private void OnTakeOverDesktopIconsToggled(object sender, RoutedEventArgs args)
-    {
-        if (IsSuppressed) return;
-        bool enabled = TakeOverDesktopIcons.IsOn;
-        if (!TryPersist(current => current.WithDesktopTakeover(enabled)))
-            RunSuppressed(() => TakeOverDesktopIcons.IsOn = !enabled);
     }
 
     private void RefreshStartupRegistration()
@@ -578,7 +517,7 @@ public sealed partial class SettingsWindow : Window
                 case StartupRegistration.LegacyRegistration:
                     StartupDescription.Text = "登录系统后自动启动 DeskContainer";
                     ShowStartupActionBar(
-                        InfoBarSeverity.Informational,
+                        StatusSeverity.Informational,
                         "检测到旧版注册表启动项",
                         "建议迁移到 Windows 任务计划程序，确保便携目录移动后仍可正常管理。",
                         "迁移到任务计划");
@@ -586,7 +525,7 @@ public sealed partial class SettingsWindow : Window
                 case StartupRegistration.OtherExecutable:
                     StartupDescription.Text = "登录系统后自动启动 DeskContainer";
                     ShowStartupActionBar(
-                        InfoBarSeverity.Warning,
+                        StatusSeverity.Warning,
                         "登录启动项指向其他位置",
                         "当前系统注册的启动路径不是此便携目录。",
                         "切换到当前目录");
@@ -594,7 +533,7 @@ public sealed partial class SettingsWindow : Window
                 case StartupRegistration.NeedsRepair:
                     StartupDescription.Text = "登录系统后自动启动 DeskContainer";
                     ShowStartupActionBar(
-                        InfoBarSeverity.Warning,
+                        StatusSeverity.Warning,
                         "登录任务需要修复",
                         "检测到开机启动任务已停用或配置与当前目录不一致。",
                         "立即修复");
@@ -604,47 +543,36 @@ public sealed partial class SettingsWindow : Window
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or SecurityException)
         {
             StartupDescription.Text = "登录系统后自动启动 DeskContainer";
-            StartupStatusBar.Severity = InfoBarSeverity.Error;
-            StartupStatusBar.Title = "无法查询 Windows 登录任务";
-            StartupStatusBar.Message = exception.Message;
-            StartupStatusBar.ActionButton = null;
-            StartupStatusBar.Visibility = Visibility.Visible;
-            StartupStatusBar.IsOpen = true;
+            ShowStartupActionBar(StatusSeverity.Error, "无法查询 Windows 登录任务", exception.Message);
         }
     }
 
-    private void HideStartupStatusBar()
+    private void HideStartupStatusBar() => StartupStatusBar.IsVisible = false;
+
+    private void ShowStartupActionBar(StatusSeverity severity, string title, string message, string? actionText = null)
     {
-        StartupStatusBar.IsOpen = false;
-        StartupStatusBar.Visibility = Visibility.Collapsed;
-        StartupStatusBar.ActionButton = null;
+        StartupStatusTitle.Text = title;
+        StartupStatusTitle.Classes.Set("error", severity == StatusSeverity.Error);
+        StartupStatusMessage.Text = message;
+        StartupAction.Content = actionText;
+        StartupAction.IsVisible = actionText is not null;
+        StartupStatusBar.IsVisible = true;
     }
 
-    private void ShowStartupActionBar(InfoBarSeverity severity, string title, string message, string actionText)
-    {
-        var actionButton = new Button { Content = actionText };
-        actionButton.Click += (_, _) => RepairStartupRegistration();
-
-        StartupStatusBar.Severity = severity;
-        StartupStatusBar.Title = title;
-        StartupStatusBar.Message = message;
-        StartupStatusBar.ActionButton = actionButton;
-        StartupStatusBar.Visibility = Visibility.Visible;
-        StartupStatusBar.IsOpen = true;
-    }
+    private void OnRepairStartupRegistration(object? sender, RoutedEventArgs args) => RepairStartupRegistration();
 
     private void RepairStartupRegistration()
     {
         if (TryPersist(current => WithLaunchAtSignIn(current, true),
                 (_, _) => SignInStartup.Apply(_startupExecutable, true)))
         {
-            RunSuppressed(() => LaunchAtSignIn.IsOn = true);
-            ShowStatus("已更新开机启动项", "已配置为从当前便携目录登录启动。", InfoBarSeverity.Success);
+            RunSuppressed(() => LaunchAtSignIn.IsChecked = true);
+            ShowStatus("已更新开机启动项", "已配置为从当前便携目录登录启动。", StatusSeverity.Success);
         }
         RefreshStartupRegistration();
     }
 
-    private void OnOpenConfigFolder(object sender, RoutedEventArgs args)
+    private void OnOpenConfigFolder(object? sender, RoutedEventArgs args)
     {
         try
         {
@@ -666,13 +594,13 @@ public sealed partial class SettingsWindow : Window
         }
         catch (Exception exception) when (exception is Win32Exception or IOException)
         {
-            ShowStatus("无法打开目录", exception.Message, InfoBarSeverity.Error, autoHide: false);
+            ShowStatus("无法打开目录", exception.Message, StatusSeverity.Error, autoHide: false);
         }
     }
 
-    private async void OnResetRequested(object sender, RoutedEventArgs args)
+    private async void OnResetRequested(object? sender, RoutedEventArgs args)
     {
-        if (_dialogOpen || RootGrid.XamlRoot is null)
+        if (_dialogOpen)
         {
             return;
         }
@@ -680,32 +608,21 @@ public sealed partial class SettingsWindow : Window
         _dialogOpen = true;
         try
         {
-            var dialog = new ContentDialog
-            {
-                XamlRoot = RootGrid.XamlRoot,
-                RequestedTheme = RootGrid.RequestedTheme,
-                Title = "恢复默认设置？",
-                Content = "这会将外观、布局与吸附、新建分组尺寸和开机启动恢复为默认设置。现有的桌面分组和文件不会被更改。",
-                PrimaryButtonText = "恢复默认",
-                CloseButtonText = "取消",
-                DefaultButton = ContentDialogButton.Close,
-            };
-
-            if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+            if (!await ConfirmResetAsync())
             {
                 return;
             }
 
             FlushPendingTransparency();
             if (TryPersist(
-                    current => new AppSettings { TakeOverDesktopIcons = current.TakeOverDesktopIcons, Groups = new Dictionary<Guid, GroupPreferences>(current.Groups) },
+                    current => new AppSettings { Groups = new Dictionary<Guid, GroupPreferences>(current.Groups) },
                     (current, updated) => current.LaunchAtSignIn != updated.LaunchAtSignIn
                         ? SignInStartup.Apply(_startupExecutable, updated.LaunchAtSignIn)
                         : null))
             {
                 Display(_currentSettings);
                 RefreshStartupRegistration();
-                ShowStatus("已恢复默认设置", "", InfoBarSeverity.Success);
+                ShowStatus("已恢复默认设置", "", StatusSeverity.Success);
             }
         }
         finally
@@ -714,7 +631,47 @@ public sealed partial class SettingsWindow : Window
         }
     }
 
-    private void OnRefreshGroups(object sender, RoutedEventArgs args)
+    private Task<bool> ConfirmResetAsync()
+    {
+        var confirm = new Button { Content = "恢复默认" };
+        var cancel = new Button { Content = "取消", IsDefault = true, IsCancel = true };
+        var dialog = new Window
+        {
+            Title = "恢复默认设置？",
+            Width = 400,
+            SizeToContent = SizeToContent.Height,
+            CanResize = false,
+            ShowInTaskbar = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            RequestedThemeVariant = ActualThemeVariant,
+            Content = new StackPanel
+            {
+                Margin = new Thickness(24),
+                Spacing = 20,
+                Children =
+                {
+                    new TextBlock
+                    {
+                        Text = "这会将外观、布局与吸附、新建分组尺寸和开机启动恢复为默认设置。现有的桌面分组和文件不会被更改。",
+                        TextWrapping = TextWrapping.Wrap,
+                    },
+                    new StackPanel
+                    {
+                        Orientation = Orientation.Horizontal,
+                        HorizontalAlignment = HorizontalAlignment.Right,
+                        Spacing = 8,
+                        Children = { cancel, confirm },
+                    },
+                },
+            },
+        };
+        confirm.Click += (_, _) => dialog.Close(true);
+        cancel.Click += (_, _) => dialog.Close(false);
+        dialog.Opened += (_, _) => cancel.Focus();
+        return dialog.ShowDialog<bool>(this);
+    }
+
+    private void OnRefreshGroups(object? sender, RoutedEventArgs args)
     {
         CommitPendingGroupEdits();
         LoadGroups(_currentSettings);
@@ -735,47 +692,48 @@ public sealed partial class SettingsWindow : Window
                 return;
             }
 
-            for (int index = 0; index < groups.Count; index++)
+            foreach (var group in groups)
             {
-                var group = groups[index];
                 settings.Groups.TryGetValue(group.Id, out var preferences);
                 var original = preferences ?? new GroupPreferences(group.Title);
-                var card = CreateGroupEditorCard(group.Id, original, index + 1, out var row);
+                var card = CreateGroupEditorCard(group.Id, original, out var row);
                 GroupEditors.Children.Add(card);
                 _editors.Add(group.Id, row);
             }
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
         {
-            ShowStatus("无法读取分组", error.Message, InfoBarSeverity.Warning, autoHide: false);
+            ShowStatus("无法读取分组", error.Message, StatusSeverity.Warning, autoHide: false);
         }
     }
 
     private Border CreateEmptyGroupsCard()
     {
-        var icon = new FontIcon
+        var icon = new TextBlock
         {
-            Glyph = "\uE8F1",
-            Style = (Style)RootGrid.Resources["SettingsEmptyIconStyle"],
+            Text = "\uE8F1",
+            FontFamily = new FontFamily("Segoe MDL2 Assets"),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Classes = { "icon" },
         };
         var title = new TextBlock
         {
             Text = "当前桌面上还没有分组",
-            Style = (Style)RootGrid.Resources["SettingsCardTitleStyle"],
-            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Classes = { "cardTitle" },
+            FontWeight = FontWeight.SemiBold,
             HorizontalAlignment = HorizontalAlignment.Center,
         };
         var description = new TextBlock
         {
             Text = "右键点击系统托盘中的 DeskContainer 图标，选择“创建分组”即可开始整理桌面。",
-            Style = (Style)RootGrid.Resources["SettingsCardDescriptionStyle"],
+            Classes = { "secondary" },
             HorizontalAlignment = HorizontalAlignment.Center,
             TextAlignment = TextAlignment.Center,
         };
 
         return new Border
         {
-            Style = (Style)RootGrid.Resources["SettingsCardStyle"],
+            Classes = { "card" },
             Padding = new Thickness(24, 28, 24, 28),
             Child = new StackPanel
             {
@@ -786,12 +744,13 @@ public sealed partial class SettingsWindow : Window
         };
     }
 
-    private Border CreateGroupEditorCard(Guid groupId, GroupPreferences original, int displayIndex, out GroupEditorRow row)
+    private Border CreateGroupEditorCard(Guid groupId, GroupPreferences original, out GroupEditorRow row)
     {
-        var icon = new FontIcon
+        var icon = new TextBlock
         {
-            Glyph = "\uE8B7",
-            Style = (Style)RootGrid.Resources["SettingsCardIconStyle"],
+            Text = "\uE8B7",
+            FontFamily = new FontFamily("Segoe MDL2 Assets"),
+            Classes = { "icon" },
         };
 
         var input = new TextBox
@@ -805,8 +764,8 @@ public sealed partial class SettingsWindow : Window
         var errorLabel = new TextBlock
         {
             Text = "分组名称不能为空，按 Esc 可恢复原名称",
-            Style = (Style)RootGrid.Resources["SettingsInlineErrorStyle"],
-            Visibility = Visibility.Collapsed,
+            Classes = { "error" },
+            IsVisible = false,
         };
 
         var editorStack = new StackPanel
@@ -815,25 +774,14 @@ public sealed partial class SettingsWindow : Window
             Children = { input, errorLabel },
         };
 
-        var indexBadge = new TextBlock
-        {
-            Text = $"#{displayIndex}",
-            Style = (Style)RootGrid.Resources["SettingsCardDescriptionStyle"],
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        Typography.SetNumeralAlignment(indexBadge, FontNumeralAlignment.Tabular);
-
         var grid = new Grid { ColumnSpacing = 16 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         Grid.SetColumn(icon, 0);
         Grid.SetColumn(editorStack, 1);
-        Grid.SetColumn(indexBadge, 2);
         grid.Children.Add(icon);
         grid.Children.Add(editorStack);
-        grid.Children.Add(indexBadge);
 
         var editorRow = new GroupEditorRow(input, errorLabel, original);
         row = editorRow;
@@ -842,22 +790,22 @@ public sealed partial class SettingsWindow : Window
         {
             if (!string.IsNullOrWhiteSpace(input.Text))
             {
-                editorRow.ErrorLabel.Visibility = Visibility.Collapsed;
+                editorRow.ErrorLabel.IsVisible = false;
             }
         };
 
         input.KeyDown += (_, e) =>
         {
-            if (e.Key == global::Windows.System.VirtualKey.Enter)
+            if (e.Key == Key.Enter)
             {
                 e.Handled = true;
                 CommitGroupEditor(groupId, editorRow, showSavedFeedback: true);
             }
-            else if (e.Key == global::Windows.System.VirtualKey.Escape)
+            else if (e.Key == Key.Escape)
             {
                 e.Handled = true;
                 editorRow.Input.Text = editorRow.Initial.Title;
-                editorRow.ErrorLabel.Visibility = Visibility.Collapsed;
+                editorRow.ErrorLabel.IsVisible = false;
             }
         };
 
@@ -865,7 +813,7 @@ public sealed partial class SettingsWindow : Window
 
         return new Border
         {
-            Style = (Style)RootGrid.Resources["SettingsCardStyle"],
+            Classes = { "card" },
             Child = grid,
         };
     }
@@ -880,14 +828,14 @@ public sealed partial class SettingsWindow : Window
 
     private void CommitGroupEditor(Guid groupId, GroupEditorRow row, bool showSavedFeedback)
     {
-        string trimmed = row.Input.Text.Trim();
+        string? trimmed = row.Input.Text?.Trim();
         if (string.IsNullOrWhiteSpace(trimmed))
         {
-            row.ErrorLabel.Visibility = Visibility.Visible;
+            row.ErrorLabel.IsVisible = true;
             return;
         }
 
-        row.ErrorLabel.Visibility = Visibility.Collapsed;
+        row.ErrorLabel.IsVisible = false;
         if (trimmed == row.Initial.Title)
         {
             if (row.Input.Text != trimmed)
@@ -904,7 +852,7 @@ public sealed partial class SettingsWindow : Window
             row.Input.Text = trimmed;
             if (showSavedFeedback)
             {
-                ShowStatus("已重命名分组", $"“{trimmed}”已保存。", InfoBarSeverity.Success);
+                ShowStatus("已重命名分组", $"“{trimmed}”已保存。", StatusSeverity.Success);
             }
         }
         else
@@ -925,7 +873,7 @@ public sealed partial class SettingsWindow : Window
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException or SecurityException)
         {
-            ShowStatus("无法保存设置", exception.Message, InfoBarSeverity.Error, autoHide: false);
+            ShowStatus("无法保存设置", exception.Message, StatusSeverity.Error, autoHide: false);
             return false;
         }
     }
@@ -937,15 +885,6 @@ public sealed partial class SettingsWindow : Window
             Win32.PostMessage(_desktopOwner, DesktopAppearance.TransparencyPreviewMessage, value, Environment.ProcessId);
         }
     }
-
-    private void OnSystemColorsChanged(UISettings sender, object args) =>
-        DispatcherQueue.TryEnqueue(() =>
-        {
-            if (_theme == GroupTheme.System)
-            {
-                ApplyTheme();
-            }
-        });
 
     private void RunSuppressed(Action action)
     {
@@ -960,29 +899,47 @@ public sealed partial class SettingsWindow : Window
         }
     }
 
-    private void ShowStatus(string title, string message, InfoBarSeverity severity, bool autoHide = true)
+    private void ShowStatus(string title, string message, StatusSeverity severity, bool autoHide = true)
     {
         _statusHideTimer.Stop();
-        StatusBanner.Title = title;
-        StatusBanner.Message = message;
-        StatusBanner.Severity = severity;
-        StatusBanner.IsOpen = true;
-        if (autoHide && severity != InfoBarSeverity.Error)
+        StatusTitle.Text = title;
+        StatusTitle.Classes.Set("error", severity == StatusSeverity.Error);
+        StatusMessage.Text = message;
+        StatusMessage.IsVisible = message.Length > 0;
+        StatusBanner.IsVisible = true;
+        if (autoHide && severity != StatusSeverity.Error)
         {
             _statusHideTimer.Start();
         }
     }
 
-    private static int ClampToInt(double value, int minimum, int maximum) =>
+    private void OnDismissStatus(object? sender, RoutedEventArgs args) => HideStatus();
+
+    private void HideStatus()
+    {
+        _statusHideTimer.Stop();
+        StatusBanner.IsVisible = false;
+    }
+
+    private enum StatusSeverity
+    {
+        Informational,
+        Success,
+        Warning,
+        Error,
+    }
+
+    private static int ClampToInt(decimal value, int minimum, int maximum) =>
         Math.Clamp((int)Math.Round(value), minimum, maximum);
 
-    private static global::Windows.UI.Color ToColor(uint color, byte alpha) =>
-        global::Windows.UI.Color.FromArgb(alpha, (byte)(color & 255), (byte)(color >> 8 & 255), (byte)(color >> 16 & 255));
+    private static Color ToColor(uint color, byte alpha) =>
+        Color.FromArgb(alpha, (byte)(color & 255), (byte)(color >> 8 & 255), (byte)(color >> 16 & 255));
 
     private static AppSettings WithLaunchAtSignIn(AppSettings current, bool launchAtSignIn) =>
         new()
         {
-            TakeOverDesktopIcons = current.TakeOverDesktopIcons,
+            EnableCollapse = current.EnableCollapse,
+            CollapseAnimationSpeed = current.CollapseAnimationSpeed,
             LaunchAtSignIn = launchAtSignIn,
             Appearance = current.ResolveAppearance(),
             GroupSnap = current.GroupSnap,
@@ -999,7 +956,8 @@ public sealed partial class SettingsWindow : Window
         var previous = current.ResolveAppearance();
         return new AppSettings
         {
-            TakeOverDesktopIcons = current.TakeOverDesktopIcons,
+            EnableCollapse = current.EnableCollapse,
+            CollapseAnimationSpeed = current.CollapseAnimationSpeed,
             LaunchAtSignIn = current.LaunchAtSignIn,
             Appearance = new GroupAppearanceSettings
             {
@@ -1024,7 +982,8 @@ public sealed partial class SettingsWindow : Window
         var previous = current.GroupSnap;
         return new AppSettings
         {
-            TakeOverDesktopIcons = current.TakeOverDesktopIcons,
+            EnableCollapse = current.EnableCollapse,
+            CollapseAnimationSpeed = current.CollapseAnimationSpeed,
             LaunchAtSignIn = current.LaunchAtSignIn,
             Appearance = current.ResolveAppearance(),
             GroupSnap = new GroupSnapSettings
@@ -1045,7 +1004,8 @@ public sealed partial class SettingsWindow : Window
         var previous = current.NewGroup;
         return new AppSettings
         {
-            TakeOverDesktopIcons = current.TakeOverDesktopIcons,
+            EnableCollapse = current.EnableCollapse,
+            CollapseAnimationSpeed = current.CollapseAnimationSpeed,
             LaunchAtSignIn = current.LaunchAtSignIn,
             Appearance = current.ResolveAppearance(),
             GroupSnap = current.GroupSnap,

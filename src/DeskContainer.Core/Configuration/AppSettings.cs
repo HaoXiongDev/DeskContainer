@@ -6,7 +6,8 @@ namespace DeskContainer.Core;
 public sealed class AppSettings
 {
     public bool LaunchAtSignIn { get; init; }
-    public bool TakeOverDesktopIcons { get; init; }
+    public bool EnableCollapse { get; init; } = true;
+    public CollapseAnimationSpeed CollapseAnimationSpeed { get; init; } = CollapseAnimationSpeed.Moderate;
     public GroupSnapSettings GroupSnap { get; init; } = new();
     public NewGroupSettings NewGroup { get; init; } = new();
     public GroupAppearanceSettings? Appearance { get; init; }
@@ -15,26 +16,19 @@ public sealed class AppSettings
     public GroupAppearanceSettings ResolveAppearance() =>
         Appearance ?? new() { CornerStyle = NewGroup.CornerStyle };
 
-    public AppSettings WithDesktopTakeover(bool enabled) => new()
-    {
-        TakeOverDesktopIcons = enabled,
-        LaunchAtSignIn = LaunchAtSignIn,
-        Appearance = Appearance,
-        GroupSnap = GroupSnap,
-        NewGroup = NewGroup,
-        Groups = Groups,
-    };
-
     public AppSettings WithGroupTitle(Guid groupId, string title) => new()
     {
         LaunchAtSignIn = LaunchAtSignIn,
-        TakeOverDesktopIcons = TakeOverDesktopIcons,
+        EnableCollapse = EnableCollapse,
+        CollapseAnimationSpeed = CollapseAnimationSpeed,
         Appearance = ResolveAppearance(),
         GroupSnap = GroupSnap,
         NewGroup = NewGroup,
         Groups = new Dictionary<Guid, GroupPreferences>(Groups) { [groupId] = new(title) },
     };
 }
+
+public enum CollapseAnimationSpeed { Fast, Moderate }
 
 public enum GroupTheme { System, Light, Dark }
 
@@ -97,6 +91,7 @@ public sealed class NewGroupSettings
 [JsonSourceGenerationOptions(WriteIndented = true, PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     PropertyNameCaseInsensitive = true, RespectNullableAnnotations = true, UseStringEnumConverter = true)]
 [JsonSerializable(typeof(AppSettings))]
+[JsonSerializable(typeof(CollapseAnimationSpeed))]
 [JsonSerializable(typeof(SettingsLayout))]
 internal partial class AppSettingsJsonContext : JsonSerializerContext;
 
@@ -203,6 +198,8 @@ public static class AppSettingsStore
 
     private static void Validate(AppSettings settings)
     {
+        if (!Enum.IsDefined(settings.CollapseAnimationSpeed))
+            throw new InvalidDataException("折叠动画速度应为 Fast 或 Moderate。");
         var snap = settings.GroupSnap;
         if (snap.GapDip is < 0 or > 10_000 || snap.SnapDistanceDip is < 0 or > 10_000 ||
             snap.ReleaseDistanceDip < snap.SnapDistanceDip || snap.ReleaseDistanceDip > 10_000)

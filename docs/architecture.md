@@ -1,6 +1,6 @@
 # DeskContainer 架构设计
 
-DeskContainer 在 Windows 交互会话中管理桌面分组。主程序使用 .NET Native AOT、Win32 和 Windows Shell COM，设置界面由独立的 WinUI 3 进程提供。
+DeskContainer 在 Windows 交互会话中管理桌面分组。主程序使用 .NET Native AOT、Win32 和 Windows Shell COM，绘制使用 Avalonia 12，设置界面运行在独立进程中。
 
 ## 项目依赖与职责
 
@@ -34,22 +34,18 @@ Core 和 Windows 独立编译。App 在 [LayoutCoordinates](../src/DeskContainer
 
 ### Shell 拖放、桌面裁剪和恢复
 
-以下是当前版本的组内绘制路径。为解决原生图标格子占用而选择的全量接管设计，见 [ADR 0004 桌面图标布局接管](adr/0004-desktop-icon-layout-ownership.md)。
-
-1. Windows 的 OLE 拖放适配器读取 Shell ID 列表或文件路径，通过应用提供的策略选择拖放效果。App 验证桌面快照中存在该项，再调用 Core 更新分组引用及顺序。组内排序、跨组移动和移出提交的是布局引用，Explorer 继续管理实际桌面文件。
-2. App 的恢复子进程读取已提交的布局与 Explorer 图标边界，并向 Core 提供文件身份信息。Core 计算要扣除的图标矩形。入组范围与散落图标或未识别项目重叠时，保留对应范围的原生绘制。
-3. Windows 在当前图标窗口上应用区域，并记录恢复所需的原区域与状态。恢复子进程监听正常退出请求和宿主进程退出。Explorer 重建后，宿主重新检查视图、重建 Shell 会话并接上新的恢复流程。 [FileDropTarget](../src/DeskContainer.Windows/Shell/FileDropTarget.cs) · [DesktopTakeoverLayout](../src/DeskContainer.Core/Layout/DesktopTakeoverLayout.cs) · [DesktopTakeoverWatch](../src/DeskContainer.App/Desktop/DesktopTakeoverWatch.cs) · [DesktopIconClip](../src/DeskContainer.Windows/Shell/DesktopIconClip.cs) · [桌面接管 ADR](adr/0003-group-only-desktop-takeover.md)
+启动后，DeskContainer 枚举 Explorer 桌面并准备合成首帧。恢复进程保存原生可见性并暂时隐藏 Explorer 图标层。分组和散落区共享布局，每个图标由其所属区域绘制。OLE 负责 Shell 拖放，跨区移动提交布局引用。退出时恢复进程归还原生图标层。 [桌面接管与恢复](desktop-icon-takeover.md) · [DesktopTakeoverWatch](../src/DeskContainer.App/Desktop/DesktopTakeoverWatch.cs)
 
 主 STA 处理窗口和 OLE 消息。独立 Shell STA 创建、使用和释放主进程的 Shell 会话，负责枚举、图标提取和系统打开操作。恢复进程在自己的 STA 持有独立会话。 [ShellDispatcher](../src/DeskContainer.App/Desktop/ShellDispatcher.cs) · [Program](../src/DeskContainer.App/Program.cs)
 
 ### 分组渲染
 
-App 按窗口状态绘制分组背景、标题和图标，并使用 Core 计算像素混合和文字阴影。Windows 层分配和释放原生位图。 [LayeredGroupSurface](../src/DeskContainer.App/Groups/LayeredGroupSurface.cs) · [PixelCompositing](../src/DeskContainer.Core/Rendering/PixelCompositing.cs) · [GroupBitmap](../src/DeskContainer.Windows/Rendering/GroupBitmap.cs)
+桌面和分组画在 DeskContainer 自有的 Avalonia 顶层窗口中。Win32 负责栈序、输入和交互区域裁切。散落图标逐项保留绘制内容，框选使用独立视觉元素。Shell 提取图标，WIC 将原生图标转换为 Avalonia 位图。接管前等待 Avalonia 合成批次完成。原生 OLE 和专用 Shell 菜单窗口沿用现有逻辑，打开及菜单相关命令使用当前桌面快照中的 PIDL。 [桌面窗口](../src/DeskContainer.Windows/Rendering/DesktopSurfaceWindow.cs) · [分组绘制](../src/DeskContainer.App/Groups/GroupCompositionFrame.cs)
 
 ## 数据、兼容与验证
 
 - App 将布局保存到 `%LOCALAPPDATA%\DeskContainer\layout.json`。布局包含版本、分组 ID、显示器、DIP 矩形和有序成员引用。文件通过同目录临时文件提交，保留有效备份及高版本只读保护。旧版实体移入记录继续随布局保存。 [LayoutStore](../src/DeskContainer.App/Infrastructure/LayoutStore.cs) · [旧版分区存储](copy-based-zone-storage.md)
 - 主程序与设置程序通过 `AppSettingsStore` 共享便携目录中的 `DeskContainer.config.json`。配置更新在命名互斥量下读取、修改并替换文件。布局、配置和恢复记录使用源生成 JSON。 [AppSettingsStore](../src/DeskContainer.Core/Configuration/AppSettings.cs) · [DesktopIconClip](../src/DeskContainer.Windows/Shell/DesktopIconClip.cs)
 - `launchAtSignIn` 默认关闭。在设置的「常规」页开启后，设置程序通过 Windows 任务计划程序为当前用户注册无延迟的「登录时」触发器，并迁移旧版注册表启动项。登录启动复用分组恢复流程，遇到尚未就绪的 Explorer 时自动重试。移动便携目录后，可在新目录打开设置，在「常规」页重新注册启动项。 [SignInStartup](../src/DeskContainer.Windows/Windowing/SignInStartup.cs)
-- 旧配置中的 Dock 字段会在读取时忽略。用户保存设置后，配置文件按当前模型写入。
+- 旧配置中的 Dock 和桌面模式开关字段会在读取时忽略。用户保存设置后，配置文件按当前模型写入。
 - Release 构建与测试覆盖配置和旧布局兼容、分组吸附与网格和裁剪区域恢复。完整便携版包含主程序和独立设置程序。系统版本矩阵及发布方式见 [发布与打包](publishing.md)。

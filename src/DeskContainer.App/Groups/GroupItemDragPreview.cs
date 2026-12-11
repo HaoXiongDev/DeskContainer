@@ -1,38 +1,56 @@
+using System.ComponentModel;
 using DeskContainer.Windows;
+
 
 namespace DeskContainer.App;
 
-// The catalog owns the icon. Mouse capture keeps the catalog stable until this window is disposed.
+internal readonly record struct DragIcon(DesktopItemVisual? Visual, Win32.Rect Bounds, Win32.Point Origin,
+    Win32.Rect Cell)
+{
+    public Win32.Point Offset => new(Bounds.Left - Origin.X, Bounds.Top - Origin.Y);
+}
+
+// The catalog owns the icon. Mouse capture keeps the catalog stable until the preview closes.
 internal sealed class GroupItemDragPreview : IDisposable
 {
-    private readonly NativeWindow _window;
-    private readonly DesktopItemVisual? _visual;
-    private readonly string? _label;
-    private readonly Win32.Point _size, _offset;
+    private readonly DesktopSurfaceWindow _window;
+    private readonly CompositionCanvas _canvas;
+    private readonly Win32.Point _offset;
 
-    public GroupItemDragPreview(DesktopItemVisual? visual, Win32.Point point, int size)
-        : this(visual, null, point, new(size, size), new(12, 12))
-    {
-    }
+    public GroupItemDragPreview(DragIcon icon, Win32.Point point)
+        : this(icon.Visual, null, point, new(icon.Bounds.Width, icon.Bounds.Height), icon.Offset) { }
 
     public GroupItemDragPreview(string label, Win32.Point point, Win32.Point size, Win32.Point offset)
-        : this(null, label, point, size, offset)
-    {
-    }
+        : this(null, label, point, size, offset) { }
 
-    private GroupItemDragPreview(DesktopItemVisual? visual, string? label, Win32.Point point, Win32.Point size, Win32.Point offset)
+    private GroupItemDragPreview(DesktopItemVisual? visual, string? label,
+        Win32.Point point, Win32.Point size, Win32.Point offset)
     {
-        _visual = visual;
-        _label = label;
-        _size = size;
         _offset = offset;
-        // Layered, transparent to hit testing, topmost, tool window, and never activated.
-        _window = new NativeWindow("", 0x80000000, 0x080800A8,
+        _window = new DesktopSurfaceWindow("", 0x080000A8,
             new(point.X + offset.X, point.Y + offset.Y, size.X, size.Y), 0, Procedure, AppLog.WindowProcedureFailed);
-        if (Win32.SetLayeredWindowAttributes(_window.Handle, 0xFF00FF, 190, 3) == 0)
+        _canvas = new CompositionCanvas { Opacity = 190 / 255f };
+        try
         {
+            ExcludeCursorFromWindow(size, offset);
+            _canvas.Draw(size.X, size.Y, ink =>
+            {
+            var bounds = new Win32.Rect(0, 0, size.X, size.Y);
+            if (visual is not null) ink.DrawIcon(visual, bounds);
+            if (label is not null)
+            {
+                ink.Fill(bounds, 0xFF404040, 4);
+                ink.DrawText(label, new(5, 0, size.X - 10, size.Y),
+                    Math.Max(11, size.Y / 2f), 400, 0xFFFFFFFF, centered: true, middle: true);
+            }
+            });
+            _window.Surface.Children.Add(_canvas);
+        }
+        catch
+        {
+            _canvas.Dispose();
             _window.Dispose();
-            throw new InvalidOperationException("无法创建拖动预览。");
+            throw;
         }
         Win32.ShowWindow(_window.Handle, 4);
     }
@@ -40,30 +58,37 @@ internal sealed class GroupItemDragPreview : IDisposable
     public void Move(Win32.Point point) =>
         Win32.SetWindowPos(_window.Handle, -1, point.X + _offset.X, point.Y + _offset.Y, 0, 0, 0x11);
 
-    private nint? Procedure(uint message, nuint wp, nint lp)
+    private void ExcludeCursorFromWindow(Win32.Point size, Win32.Point offset)
     {
-        if (message == 0x0084) return -1; // HTTRANSPARENT
-        if (message == 0x0021) return 3; // MA_NOACTIVATE
-        if (message != 0x000F) return null;
-        nint dc = Win32.BeginPaint(_window.Handle, out var paint);
-        nint brush = Win32.CreateSolidBrush(_label is null ? 0xFF00FFu : 0x404040u);
+        int x = -offset.X, y = -offset.Y;
+        if (x < 0 || x >= size.X || y < 0 || y >= size.Y) return;
+        // OLE must see the window under the cursor even when it is owned by another UI thread.
+        nint visible = Win32.CreateRectRgn(0, 0, size.X, size.Y);
+        nint hotspot = Win32.CreateRectRgn(x - 1, y - 1, x + 2, y + 2);
         try
         {
-            var rect = new Win32.Rect(0, 0, _size.X, _size.Y);
-            Win32.FillRect(dc, in rect, brush);
-            if (_visual is not null)
-                Win32.DrawIconEx(dc, 0, 0, _visual.Icon, _size.X, _size.Y, 0, 0, 3);
-            if (_label is not null)
-            {
-                Win32.SetBkMode(dc, 1);
-                Win32.SetTextColor(dc, 0xFFFFFF);
-                var text = new Win32.Rect(5, 0, _size.X - 10, _size.Y);
-                Win32.DrawText(dc, _label, _label.Length, ref text, 0x8825);
-            }
+            if (visible == 0 || hotspot == 0 || Win32.CombineRgn(visible, visible, hotspot, 4) == 0 ||
+                Win32.SetWindowRgn(_window.Handle, visible, 0) == 0)
+                throw new Win32Exception("无法设置拖动预览的鼠标穿透区域。");
+            visible = 0; // SetWindowRgn takes ownership.
         }
-        finally { Win32.DeleteObject(brush); Win32.EndPaint(_window.Handle, in paint); }
-        return 0;
+        finally
+        {
+            if (visible != 0) Win32.DeleteObject(visible);
+            if (hotspot != 0) Win32.DeleteObject(hotspot);
+        }
     }
 
-    public void Dispose() => _window.Dispose();
+    private static nint? Procedure(uint message, nuint wp, nint lp) => message switch
+    {
+        0x0084 => -1, // HTTRANSPARENT
+        0x0021 => 3, // MA_NOACTIVATE
+        _ => null,
+    };
+
+    public void Dispose()
+    {
+        _canvas.Dispose();
+        _window.Dispose();
+    }
 }

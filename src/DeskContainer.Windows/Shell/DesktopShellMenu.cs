@@ -81,7 +81,7 @@ public sealed unsafe partial class DesktopShellMenu : IDisposable
             if (menu3.HandleMenuMsg2(message, wp, lp, out nint result) == 0)
                 return message is 0x002B or 0x002C ? 1 : result;
         }
-        else if (message != 0x0120 && _context is IShellContextMenu2 menu2 &&
+        if (message != 0x0120 && _context is IShellContextMenu2 menu2 &&
             menu2.HandleMenuMsg(message, wp, lp) == 0)
             return message is 0x002B or 0x002C ? 1 : 0;
         return null;
@@ -111,7 +111,8 @@ public sealed unsafe partial class DesktopShellMenu : IDisposable
     public void Invoke(uint command, nint owner, Win32.Point point)
     {
         if (command is < First or > Last) throw new ArgumentOutOfRangeException(nameof(command));
-        InvokeCore(owner, (nint)(command - First), (nint)(command - First), point);
+        bool launch = ReadVerb(command)?.ToLowerInvariant() is "open" or "runas";
+        InvokeCore(owner, (nint)(command - First), (nint)(command - First), point, suppressErrorUi: launch);
     }
 
     public void InvokeVerb(string verb, nint owner)
@@ -125,12 +126,13 @@ public sealed unsafe partial class DesktopShellMenu : IDisposable
         finally { Marshal.FreeCoTaskMem(ansi); }
     }
 
-    private void InvokeCore(nint owner, nint verb, nint verbW, Win32.Point? point)
+    private void InvokeCore(nint owner, nint verb, nint verbW, Win32.Point? point, bool suppressErrorUi = false)
     {
+        const uint unicode = 0x4000, pointInvoke = 0x20000000, noErrorUi = 0x400;
         var command = new ShellMenuCommand
         {
             Size = (uint)sizeof(ShellMenuCommand),
-            Mask = 0x4000u | (point.HasValue ? 0x20000000u : 0u), // CMIC_MASK_UNICODE | CMIC_MASK_PTINVOKE
+            Mask = unicode | (point.HasValue ? pointInvoke : 0u) | (suppressErrorUi ? noErrorUi : 0u),
             Owner = owner,
             Verb = verb,
             VerbW = verbW,

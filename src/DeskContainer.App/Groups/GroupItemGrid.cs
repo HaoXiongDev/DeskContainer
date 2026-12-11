@@ -29,6 +29,14 @@ internal sealed class GroupItemGrid(Func<string, DesktopItemVisual?> findVisual,
         return index < 0 ? null : members[index];
     }
 
+    public Win32.Rect CellAt(Win32.Point point, Win32.Rect client, int count, Func<int, int> scale)
+    {
+        var viewport = client.ToLayout();
+        var grid = Layout.Geometry.Measure(count, viewport, scale);
+        int index = Layout.Geometry.Hit(point.ToLayout(), viewport, count, _firstRow, scale);
+        return Layout.Geometry.CellBounds(grid, index, _firstRow, scale).ToWin32();
+    }
+
     public void Scroll(int rows, Win32.Rect client, int count, Func<int, int> scale)
     {
         var grid = Layout.Geometry.Measure(count, client.ToLayout(), scale);
@@ -42,53 +50,51 @@ internal sealed class GroupItemGrid(Func<string, DesktopItemVisual?> findVisual,
         return true;
     }
 
-    public void Paint(nint dc, Win32.Rect client, IReadOnlyList<string> members, Func<int, int> scale,
-        DesktopSelectionTheme? selectionTheme, string? insertBefore = null)
+    public void Paint(CompositionInk ink, Win32.Rect client, IReadOnlyList<string> members, Func<int, int> scale,
+        int header, string? insertBefore)
     {
         var viewport = client.ToLayout();
         var grid = Layout.Geometry.Measure(members.Count, viewport, scale);
         _firstRow = Math.Min(_firstRow, grid.LastFirstRow);
         int first = _firstRow * grid.Columns;
         int last = Math.Min(members.Count, first + grid.VisibleRows * grid.Columns);
-        var (geometry, font) = Layout;
-        nint previous = Win32.SelectObject(dc, font.DangerousGetHandle());
-        try
+        for (int index = first; index < last; index++)
         {
-            Win32.SetBkMode(dc, 1);
-            for (int index = first; index < last; index++)
-            {
-                string name = members[index];
-                var cell = geometry.CellBounds(grid, index, _firstRow, scale).ToWin32();
-                if (string.Equals(name, Selected, StringComparison.OrdinalIgnoreCase)) selectionTheme?.Draw(dc, in cell);
-
-                PaintIcon(dc, cell, Layout, scale, name, findVisual(name));
-                if (string.Equals(name, insertBefore, StringComparison.OrdinalIgnoreCase))
-                    Fill(dc, new(cell.Left, cell.Top + scale(3), scale(2), cell.Height - scale(6)), 0xDC7829);
-            }
-            if (GroupGridLayout.ScrollThumb(grid, viewport, _firstRow, scale) is { } thumb)
-                Fill(dc, thumb.ToWin32(), 0x929190);
+            string name = members[index];
+            var cell = Layout.Geometry.CellBounds(grid, index, _firstRow, scale).ToWin32();
+            cell.Top -= header;
+            cell.Bottom -= header;
+            if (string.Equals(name, Selected, StringComparison.OrdinalIgnoreCase))
+                ink.Fill(cell, 0x66429FD8, scale(3));
+            PaintIcon(ink, cell, Layout, scale, name, findVisual(name));
+            if (string.Equals(name, insertBefore, StringComparison.OrdinalIgnoreCase))
+                ink.Fill(new(cell.Left, cell.Top + scale(3), scale(2), cell.Height - scale(6)), 0xFF2978DC);
         }
-        finally { if (previous != 0) Win32.SelectObject(dc, previous); }
+        if (GroupGridLayout.ScrollThumb(grid, viewport, _firstRow, scale) is { } thumb)
+            ink.Fill(new(thumb.Left, thumb.Top - header, thumb.Width, thumb.Height), 0xFF909192, scale(1));
     }
 
-    internal static void PaintIcon(nint dc, Win32.Rect cell, Metrics metrics, Func<int, int> scale,
-        string name, DesktopItemVisual? visual)
+    internal static void PaintIcon(CompositionInk ink, Win32.Rect cell, Metrics metrics, Func<int, int> scale,
+        string name, DesktopItemVisual? visual, float opacity = 1, int labelLines = 2, uint highlight = 0)
     {
         int size = metrics.Geometry.IconSize;
-        if (visual is not null)
-            Win32.DrawIconEx(dc, cell.Left + (cell.Width - size) / 2, cell.Top + scale(2), visual.Icon, size, size, 0, 0, 3);
-        else
-            DesktopIconFont.DrawLabel(dc, "·", new(cell.Left, cell.Top, cell.Width, size), 0x25, scale(1));
+        string label = visual?.DisplayName ?? Path.GetFileName(name);
         var text = new Win32.Rect(cell.Left + scale(3), cell.Top + size + scale(4), cell.Width - scale(6),
-            2 * metrics.Font.LineHeight);
-        const uint labelFlags = 0x8811; // DT_CENTER | DT_WORDBREAK | DT_NOPREFIX | DT_END_ELLIPSIS
-        DesktopIconFont.DrawLabel(dc, visual?.DisplayName ?? Path.GetFileName(name), text, labelFlags, scale(1));
+            labelLines * metrics.Font.LineHeight);
+        if (highlight != 0)
+        {
+            int labelHeight = ink.MeasureWrappedTextHeight(label, text, metrics.Font);
+            int bottom = Math.Min(cell.Bottom, text.Top + labelHeight + scale(3));
+            ink.Fill(new(cell.Left, cell.Top, cell.Width, bottom - cell.Top), highlight, scale(3));
+        }
+        if (visual is not null)
+            ink.DrawIcon(visual, IconBounds(cell, size, scale), opacity);
+        else
+            ink.DrawText("·", new(cell.Left, cell.Top, cell.Width, size), scale(12), 400, 0xFFFFFFFF, centered: true);
+        ink.DrawText(label, text, metrics.Font.PixelSize, metrics.Font.Weight, 0xFFFFFFFF,
+            centered: true, wrap: true, shadow: scale(1), family: metrics.Font.Family);
     }
 
-    internal static void Fill(nint dc, Win32.Rect bounds, uint color)
-    {
-        nint brush = Win32.CreateSolidBrush(color);
-        try { Win32.FillRect(dc, in bounds, brush); }
-        finally { Win32.DeleteObject(brush); }
-    }
+    public static Win32.Rect IconBounds(Win32.Rect cell, int size, Func<int, int> scale) =>
+        new(cell.Left + (cell.Width - size) / 2, cell.Top + scale(2), size, size);
 }

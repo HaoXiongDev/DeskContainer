@@ -8,53 +8,12 @@ internal sealed record GroupClipRecord(WindowVisibilityState Window, string? Bef
 [JsonSerializable(typeof(GroupClipRecord))]
 internal partial class GroupClipJsonContext : JsonSerializerContext;
 
-/// <summary>Applies an icon window region and records enough state to restore it.</summary>
+/// <summary>Restores regions recorded by releases that supported group-only desktop mode.</summary>
 public sealed class DesktopIconClip(string recordPath)
 {
-    private string? _applied;
-    private byte[]? _original;
-
     public DesktopIconClip(int sessionId) : this(Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DeskContainer",
         $"desktop-group-clip-{sessionId}.json")) { }
-
-    public bool Update(DesktopIconViewState view, IReadOnlyList<Win32.Rect> holes)
-    {
-        nint window = view.IconWindow;
-        if (WindowVisibilityState.Read(window) is not { } state || state.ProcessId != view.ExplorerProcessId ||
-            state.ProcessStartTimeUtc != view.ExplorerStartTimeUtc || state.SessionId != view.SessionId)
-            return false;
-
-        byte[]? current = WindowDrawingRegion.ReadData(window);
-        string? currentSignature = WindowDrawingRegion.SignatureOf(current);
-        if (_applied is not null && currentSignature != _applied)
-        {
-            // Another program replaced our region. Treat its new region as the baseline.
-            File.Delete(recordPath);
-            _applied = null;
-            _original = null;
-        }
-        byte[]? original = _applied is not null ? _original : current;
-        using var next = WindowDrawingRegion.Create(window, holes, original);
-        string? signature = next?.Signature();
-        if (signature is null || signature == WindowDrawingRegion.SignatureOf(original))
-        {
-            if (_applied is null) return true;
-            if (!Restore(view)) return false;
-            _applied = null;
-            _original = null;
-            return true;
-        }
-        if (signature == currentSignature) return true;
-
-        WriteRecord(new(state, currentSignature, signature, original));
-        if (WindowVisibilityState.Read(window) != state || WindowDrawingRegion.ReadSignature(window) != currentSignature ||
-            !next!.Apply(window))
-            return false;
-        _applied = signature;
-        _original = original;
-        return WindowDrawingRegion.ReadSignature(window) == signature;
-    }
 
     public bool Restore(DesktopIconViewState? view)
     {
@@ -87,18 +46,4 @@ public sealed class DesktopIconClip(string recordPath)
         return true;
     }
 
-    private void WriteRecord(GroupClipRecord record)
-    {
-        string temporary = recordPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try
-        {
-            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            {
-                JsonSerializer.Serialize(stream, record, GroupClipJsonContext.Default.GroupClipRecord);
-                stream.Flush(flushToDisk: true);
-            }
-            File.Move(temporary, recordPath, overwrite: true);
-        }
-        finally { File.Delete(temporary); }
-    }
 }

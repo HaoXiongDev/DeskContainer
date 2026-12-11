@@ -10,22 +10,21 @@ internal sealed partial class GroupWindow
     private Win32.Rect _pressedTabBounds;
     private int _tabOffset;
     private GroupWindow? _mergeTarget;
-    private bool _mergeHighlight;
 
-    private GroupTabStrip MeasureTabs(int width) => GroupTabStrip.Measure(width, Tabs.Count, _tabOffset, _dpi);
+    private GroupTabStrip MeasureTabs(int width) => GroupTabStrip.Measure(width - CollapseControlsWidth, Tabs.Count, _tabOffset, _dpi);
 
     public bool IsMergeHeader(Win32.Point point)
     {
-        var bounds = Bounds;
+        var client = CardPoint(point);
         int edge = Scale(8);
-        return point.X >= bounds.Left + edge && point.X < bounds.Right - edge &&
-            point.Y >= bounds.Top + edge && point.Y < bounds.Top + Scale(GroupGridLayout.HeaderHeight);
+        return client.X >= edge && client.X < Client.Width - edge &&
+            client.Y >= edge && client.Y < HeaderHeight;
     }
 
     public Guid? TabAtScreen(Win32.Point point)
     {
         if (Tabs.Count <= 1 || !IsMergeHeader(point)) return null;
-        int index = MeasureTabs(Client.Width).IndexAt(point.X - Bounds.Left);
+        int index = MeasureTabs(Client.Width).IndexAt(CardPoint(point).X);
         return index < 0 ? null : Tabs[index].Id;
     }
 
@@ -36,7 +35,7 @@ internal sealed partial class GroupWindow
         while (index < Tabs.Count && Tabs[index].Id != tabId) index++;
         int header = Scale(GroupGridLayout.HeaderHeight);
         var bounds = strip.BoundsFor(index - strip.First, Scale(7), header - Scale(9));
-        var origin = ToScreen(new(bounds.Left, bounds.Top));
+        var origin = CardToScreen(new(bounds.Left, bounds.Top));
         return new(origin.X, origin.Y, bounds.Width, bounds.Height);
     }
 
@@ -71,13 +70,13 @@ internal sealed partial class GroupWindow
         return false;
     }
 
-    private void UpdateTabDrag(Win32.Point point, int dx, int dy)
+    private void UpdateTabDrag(Win32.Point point)
     {
         if (_dragPreview is null)
         {
-            if (Math.Abs(dx) < Scale(4) && Math.Abs(dy) < Scale(4)) return;
+            if (!DesktopMouse.IsOutsideDragArea(_pointerOrigin, point, _startDpi)) return;
             var tab = Tabs.Single(group => group.Id == _pressedTab);
-            var offset = ToScreen(new(_pressedTabBounds.Left, _pressedTabBounds.Top));
+            var offset = CardToScreen(new(_pressedTabBounds.Left, _pressedTabBounds.Top));
             try
             {
                 _dragPreview = new GroupItemDragPreview(tab.Title, point,
@@ -89,26 +88,43 @@ internal sealed partial class GroupWindow
         _dragPreview.Move(point);
         var reorderTarget = TabAtScreen(point);
         _tabReorderTarget = reorderTarget == _pressedTab ? null : reorderTarget;
-        SetMergeTarget(Bounds.ToLayout().Contains(point.ToLayout()) ? null : _actions.FindMergeTarget(this, point));
+        SetMergeTarget(Bounds.ToLayout().Contains(point.ToLayout()) ? null : _actions.FindMergeTarget(this, point), point);
         Invalidate();
     }
 
     private Win32.Rect DetachedBounds(Win32.Point point) =>
         GroupPlacement.DragBounds(_beforeDrag.ToLayout(), _pointerOrigin.ToLayout(), point.ToLayout(), 1).ToWin32();
 
-    private void SetMergeTarget(GroupWindow? target)
+    private void SetMergeTarget(GroupWindow? target, Win32.Point pointer = default, Win32.Rect? movingBounds = null)
     {
-        if (_mergeTarget == target) return;
-        if (_mergeTarget is { } old) old.HighlightMerge(false);
-        _mergeTarget = target;
-        if (_mergeTarget is { } current) current.HighlightMerge(true);
-        Invalidate();
+        if (_mergeTarget != target)
+        {
+            _mergeTarget?.HighlightMerge(null);
+            _mergeTarget = target;
+            if (target is not null && movingBounds.HasValue) _window.PlaceAbove(target.Handle);
+        }
+        GroupContact? reflected = null;
+        if (target is not null)
+        {
+            if (movingBounds is { } source)
+            {
+                target.HighlightMerge(GroupContact.Between(target.Bounds, source));
+                reflected = GroupContact.Between(source, target.Bounds);
+            }
+            else target.HighlightMerge(GroupContact.AtPointer(target.Bounds, pointer, target._mergeContact?.Side));
+        }
+        if (_reflectedContact == reflected) return;
+        bool headerChanged = _reflectedContact.HasValue != reflected.HasValue;
+        _reflectedContact = reflected;
+        if (headerChanged) Invalidate();
+        else Win32.InvalidateRect(Handle, 0, 0);
     }
 
-    private void HighlightMerge(bool highlight)
+    private void HighlightMerge(GroupContact? contact)
     {
-        _mergeHighlight = highlight;
-        Invalidate();
+        if (_mergeContact == contact) return;
+        _mergeContact = contact;
+        Win32.InvalidateRect(Handle, 0, 0);
     }
 
     private void ScrollTabs(int offset)
@@ -133,22 +149,21 @@ internal sealed partial class GroupWindow
             UpdateLayout(_layout with { Active = group });
     }
 
-    private void DrawTabs(nint dc, int width, int header, GroupPalette palette, bool textMask)
+    private void DrawTabs(CompositionInk ink, int width, int header, GroupPalette palette)
     {
         var strip = MeasureTabs(width);
         int tabTop = Scale(7);
         int tabHeight = header - Scale(9);
-        uint foreground = textMask ? 0xFFFFFFu : palette.Text;
-        uint secondary = textMask ? foreground : palette.SecondaryText;
+        uint foreground = palette.Text;
+        uint secondary = palette.SecondaryText;
         int gripLeft = Scale(8);
-        if (!textMask)
-            DrawTabGrip(dc, new(gripLeft, tabTop, strip.Left - strip.ArrowWidth - gripLeft, tabHeight), foreground);
+        DrawTabGrip(ink, new(gripLeft, tabTop, strip.Left - strip.ArrowWidth - gripLeft, tabHeight), foreground);
         if (strip.ArrowWidth != 0)
         {
             if (strip.First > 0)
-                DrawLabel(dc, "‹", new(strip.Left - strip.ArrowWidth, 0, strip.ArrowWidth, header), 14, 600, secondary);
+                DrawLabel(ink, "‹", new(strip.Left - strip.ArrowWidth, 0, strip.ArrowWidth, header), 14, 600, secondary);
             if (strip.First + strip.Visible < Tabs.Count)
-                DrawLabel(dc, "›", new(strip.Right, 0, strip.ArrowWidth, header), 14, 600, secondary);
+                DrawLabel(ink, "›", new(strip.Right, 0, strip.ArrowWidth, header), 14, 600, secondary);
         }
 
         for (int slot = 0; slot < strip.Visible; slot++)
@@ -158,36 +173,22 @@ internal sealed partial class GroupWindow
             bool active = tab.Id == Group.Id;
             int padding = Math.Min(Scale(6), bounds.Width / 4);
             var label = new Win32.Rect(bounds.Left + padding, bounds.Top, bounds.Width - 2 * padding, bounds.Height);
-            DrawLabel(dc, tab.Title, label, 12, active ? 600 : 400, active ? foreground : secondary);
-            if (!textMask && (active || tab.Id == _tabReorderTarget))
-                Fill(dc, new(label.Left, bounds.Bottom - Scale(2), label.Width, Scale(2)),
-                    active ? palette.AccentText : palette.SecondaryText);
+            DrawLabel(ink, tab.Title, label, 12, active ? 600 : 400, active ? foreground : secondary);
+            if (active || tab.Id == _tabReorderTarget)
+                ink.Fill(new(label.Left, bounds.Bottom - Scale(2), label.Width, Scale(2)),
+                    GroupCompositionFrame.Argb(active ? palette.AccentText : palette.SecondaryText));
         }
     }
 
-    private void DrawTabGrip(nint dc, Win32.Rect bounds, uint color)
+    private void DrawTabGrip(CompositionInk ink, Win32.Rect bounds, uint color)
     {
         int diameter = Math.Max(3, Scale(3));
         int pitch = Math.Max(diameter + 1, Scale(5));
         int x = bounds.Left + (bounds.Width - (pitch + diameter)) / 2;
         int y = bounds.Top + (bounds.Height - (2 * pitch + diameter)) / 2;
-        nint brush = Win32.CreateSolidBrush(color);
-        try
-        {
-            for (int row = 0; row < 3; row++)
-                for (int column = 0; column < 2; column++)
-                {
-                    int left = x + column * pitch;
-                    int top = y + row * pitch;
-                    // Keep a solid center and trim only the corners at small sizes.
-                    var middle = new Win32.Rect(left, top + 1, diameter, diameter - 2);
-                    var upper = new Win32.Rect(left + 1, top, diameter - 2, 1);
-                    var lower = new Win32.Rect(left + 1, top + diameter - 1, diameter - 2, 1);
-                    Win32.FillRect(dc, in middle, brush);
-                    Win32.FillRect(dc, in upper, brush);
-                    Win32.FillRect(dc, in lower, brush);
-                }
-        }
-        finally { Win32.DeleteObject(brush); }
+        for (int row = 0; row < 3; row++)
+            for (int column = 0; column < 2; column++)
+                ink.Fill(new(x + column * pitch, y + row * pitch, diameter, diameter),
+                    GroupCompositionFrame.Argb(color), diameter / 2f);
     }
 }

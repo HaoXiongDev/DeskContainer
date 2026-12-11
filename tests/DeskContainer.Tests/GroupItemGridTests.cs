@@ -13,7 +13,7 @@ public sealed class GroupItemGridTests
     [InlineData(96, 192, 192)]
     public void GridFitsAndHitsItemsAtTheDesktopIconSize(int iconSizeDip, int dpi, int expectedPixels)
     {
-        using var font = new DesktopIconFont((uint)dpi);
+        var font = new DesktopIconFont((uint)dpi);
         var metrics = GroupItemGrid.Metrics.Create(iconSizeDip, (uint)dpi, font);
         var grid = new GroupItemGrid(_ => null, metrics);
         int Scale(int value) => (int)Math.Round(value * dpi / 96d);

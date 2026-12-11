@@ -7,9 +7,9 @@ public sealed unsafe partial class DesktopShellSession
 {
     private static readonly Guid DataObjectId = new("0000010E-0000-0000-C000-000000000046");
 
-    public void CopySelection(IReadOnlyList<string> names, nint owner, DesktopShellClipboard clipboard, bool cut)
+    public void CopySelection(IReadOnlyList<string> names, nint owner, DesktopShellClipboard clipboard, bool cut, IReadOnlyList<ReadOnlyMemory<byte>>? expectedIds = null)
     {
-        nint data = GetSelectionObject(names, owner, DataObjectId);
+        nint data = GetSelectionObject(names, owner, DataObjectId, expectedIds: expectedIds);
         try { clipboard.Set(data, cut); }
         finally { ComVtbl.Release(data); }
     }
@@ -21,7 +21,7 @@ public sealed unsafe partial class DesktopShellSession
         if (hr < 0) throw new DesktopShellException("IShellView::Refresh", hr);
     }
 
-    public DesktopShellMenu CreateMenu(IReadOnlyList<string> names, nint owner)
+    public DesktopShellMenu CreateMenu(IReadOnlyList<string> names, nint owner, IReadOnlyList<ReadOnlyMemory<byte>>? expectedIds = null)
     {
         EnsureUsable();
         nint pointer = 0;
@@ -34,7 +34,7 @@ public sealed unsafe partial class DesktopShellSession
             if (hr < 0 || pointer == 0)
                 throw new DesktopShellException("IShellView::GetItemObject", hr < 0 ? hr : NativeMethods.E_NOINTERFACE);
         }
-        else pointer = GetSelectionObject(names, owner, iid, local: true);
+        else pointer = GetSelectionObject(names, owner, iid, local: true, expectedIds);
 
         try { return new DesktopShellMenu(pointer, names.Count == 0, names.Count == 0 ? () => TryCreateLocalBackgroundMenu(owner) : null); }
         finally { ComVtbl.Release(pointer); }
@@ -60,16 +60,21 @@ public sealed unsafe partial class DesktopShellSession
         }
     }
 
-    private nint GetSelectionObject(IReadOnlyList<string> names, nint owner, Guid iid, bool local = false)
+    private nint GetSelectionObject(IReadOnlyList<string> names, nint owner, Guid iid, bool local = false, IReadOnlyList<ReadOnlyMemory<byte>>? expectedIds = null)
     {
         EnsureUsable();
         using var enumeration = Enumerate(NativeMethods.SVGIO_ALLVIEW);
         var items = enumeration.Items.ToDictionary(item => item.ParsingName, item => item.ChildPidl,
             StringComparer.OrdinalIgnoreCase);
+        if (expectedIds is not null && expectedIds.Count != names.Count)
+            throw new ArgumentException("选区与 Shell 标识数量不一致。", nameof(expectedIds));
         var children = new nint[names.Count];
         for (int i = 0; i < names.Count; i++)
-            if (!items.TryGetValue(names[i], out children[i]))
+        {
+            if (!items.TryGetValue(names[i], out children[i]) ||
+                (expectedIds is not null && !CopyDesktopIdList(children[i]).Span.SequenceEqual(expectedIds[i].Span)))
                 throw new InvalidOperationException("选区中的项目已更改。请刷新桌面后重试。");
+        }
 
         int hr = local ? SHGetDesktopFolder(out nint folder) : _folderView.GetFolder(in NativeMethods.IID_IShellFolder, out folder);
         if (hr < 0 || folder == 0)
@@ -95,9 +100,9 @@ public sealed unsafe partial class DesktopShellSession
         return result;
     }
 
-    public uint DragSelection(IReadOnlyList<string> names, nint owner, Func<bool> cancelled, Action<nint> setData)
+    public uint DragSelection(IReadOnlyList<string> names, nint owner, Func<bool> cancelled, Action<nint> setData, IReadOnlyList<ReadOnlyMemory<byte>>? expectedIds = null)
     {
-        nint data = GetSelectionObject(names, owner, DataObjectId);
+        nint data = GetSelectionObject(names, owner, DataObjectId, expectedIds: expectedIds);
         try
         {
             setData(data);
@@ -150,10 +155,10 @@ public sealed unsafe partial class DesktopShellSession
     public bool DeleteSelection(IReadOnlyList<string> names, nint owner)
         => DeleteSelection(names, owner, permanent: false);
 
-    public bool DeleteSelection(IReadOnlyList<string> names, nint owner, bool permanent)
+    public bool DeleteSelection(IReadOnlyList<string> names, nint owner, bool permanent, IReadOnlyList<ReadOnlyMemory<byte>>? expectedIds = null)
     {
         Guid arrayId = new("B63EA76D-1F85-456F-A19C-48159EFA858B");
-        nint data = GetSelectionObject(names, owner, DataObjectId);
+        nint data = GetSelectionObject(names, owner, DataObjectId, expectedIds: expectedIds);
         nint items = 0, operation = 0;
         try
         {

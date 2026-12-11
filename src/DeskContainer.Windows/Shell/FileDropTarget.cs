@@ -19,9 +19,10 @@ public sealed partial class FileDropTarget : IFileDropTarget, IDisposable
     private readonly nint _window;
     private readonly Func<bool> _canDrop;
     private readonly Action<string[]> _drop;
-    private readonly Action<bool> _highlight;
+    private readonly Action<Win32.Point?> _highlight;
     private readonly Func<uint, uint> _chooseEffect;
     private readonly Action<Exception> _reportFailure;
+    private readonly ShellDragImage _dragImage;
     private readonly SynchronizationContext _context;
     private readonly ushort _shellIdListFormat;
     private readonly Func<nint, uint, uint?>? _localEffect;
@@ -57,7 +58,13 @@ public sealed partial class FileDropTarget : IFileDropTarget, IDisposable
         Func<nint, Win32.Point, bool>? localDrop = null)
         : this(window, canDrop, drop, highlight, chooseEffect, reportFailure, localEffect, localDrop, null, null) { }
 
-    public unsafe FileDropTarget(nint window, Func<bool> canDrop, Action<string[]> drop, Action<bool> highlight,
+    public FileDropTarget(nint window, Func<bool> canDrop, Action<string[]> drop, Action<bool> highlight,
+        Func<uint, uint> chooseEffect, Action<Exception> reportFailure, Func<nint, uint, uint?>? localEffect,
+        Func<nint, Win32.Point, bool>? localDrop, Func<string[], bool>? acceptPaths, Action<Win32.Point?>? previewAt)
+        : this(window, canDrop, drop, point => highlight(point.HasValue), chooseEffect, reportFailure,
+            localEffect, localDrop, acceptPaths, previewAt) { }
+
+    public unsafe FileDropTarget(nint window, Func<bool> canDrop, Action<string[]> drop, Action<Win32.Point?> highlight,
         Func<uint, uint> chooseEffect, Action<Exception> reportFailure, Func<nint, uint, uint?>? localEffect,
         Func<nint, Win32.Point, bool>? localDrop, Func<string[], bool>? acceptPaths, Action<Win32.Point?>? previewAt)
     {
@@ -67,6 +74,7 @@ public sealed partial class FileDropTarget : IFileDropTarget, IDisposable
         _highlight = highlight;
         _chooseEffect = chooseEffect;
         _reportFailure = reportFailure;
+        _dragImage = new(reportFailure);
         _localEffect = localEffect;
         _localDrop = localDrop;
         _acceptPaths = acceptPaths;
@@ -88,7 +96,8 @@ public sealed partial class FileDropTarget : IFileDropTarget, IDisposable
         {
             _currentData = data;
             _paths = null;
-            if (_localEffect?.Invoke(data, effect) is not null) return DragOver(keys, point, ref effect);
+            ShellDropDescription.Reset(data);
+            if (_localEffect?.Invoke(data, effect) is not null) return EnterWithPreview(data, keys, point, ref effect);
             var query = (delegate* unmanaged[Stdcall]<nint, Format*, int>)(*(nint**)data)[5];
             var dropFormat = CreateFormat(15);
             _hasDrop = query(data, &dropFormat) >= 0;
@@ -104,9 +113,16 @@ public sealed partial class FileDropTarget : IFileDropTarget, IDisposable
                 _paths = ReadPaths(data, _hasShellIdList ? _shellIdListFormat : (ushort)0, _hasDrop);
                 _supported = _paths.Length != 0 && _acceptPaths(_paths);
             }
-            return DragOver(keys, point, ref effect);
+            return EnterWithPreview(data, keys, point, ref effect);
         }
         catch (Exception exception) { return Fail(exception, ref effect); }
+    }
+
+    private int EnterWithPreview(nint data, uint keys, Win32.Point point, ref uint effect)
+    {
+        int result = DragOver(keys, point, ref effect);
+        if (result >= 0) _dragImage.Enter(_window, data, point, effect);
+        return result;
     }
 
     public int DragOver(uint keys, Win32.Point point, ref uint effect)
@@ -115,8 +131,9 @@ public sealed partial class FileDropTarget : IFileDropTarget, IDisposable
         {
             uint? local = _localEffect?.Invoke(_currentData, effect);
             effect = local ?? (_supported && _canDrop() ? _chooseEffect(effect) : 0);
-            _highlight(effect != 0);
+            _highlight(effect != 0 ? point : null);
             _previewAt?.Invoke(local is > 0 ? point : null);
+            _dragImage.Over(point, effect);
             return 0;
         }
         catch (Exception exception) { return Fail(exception, ref effect); }
@@ -129,7 +146,8 @@ public sealed partial class FileDropTarget : IFileDropTarget, IDisposable
         _hasDrop = false;
         _hasShellIdList = false;
         _paths = null;
-        try { _highlight(false); _previewAt?.Invoke(null); return 0; }
+        _dragImage.Leave();
+        try { _highlight(null); _previewAt?.Invoke(null); return 0; }
         catch (Exception exception) { uint effect = 0; return Fail(exception, ref effect); }
     }
 
@@ -140,13 +158,13 @@ public sealed partial class FileDropTarget : IFileDropTarget, IDisposable
             _previewAt?.Invoke(null);
             if (_localEffect?.Invoke(data, effect) is uint local)
             {
-                _highlight(false);
+                _highlight(null);
                 effect = local != 0 && _localDrop?.Invoke(data, point) == true ? local : 0;
                 return 0;
             }
 
             uint hoverEffect = _supported && _canDrop() ? _chooseEffect(effect) : 0;
-            _highlight(false);
+            _highlight(null);
             if (hoverEffect == 0) { effect = 0; return 0; }
 
             string[] paths = _paths ?? ReadPaths(data, _hasShellIdList ? _shellIdListFormat : (ushort)0, _hasDrop);
@@ -162,6 +180,7 @@ public sealed partial class FileDropTarget : IFileDropTarget, IDisposable
         catch (Exception exception) { return Fail(exception, ref effect); }
         finally
         {
+            _dragImage.Drop(data, point, effect);
             _currentData = 0;
             _supported = false;
             _hasDrop = false;
@@ -224,9 +243,15 @@ public sealed partial class FileDropTarget : IFileDropTarget, IDisposable
     private int Fail(Exception exception, ref uint effect)
     {
         effect = 0;
+        try { _highlight(null); _previewAt?.Invoke(null); }
+        catch (Exception cleanupError) { _reportFailure(cleanupError); }
         _reportFailure(exception);
         return unchecked((int)0x80004005);
     }
 
-    public void Dispose() => RevokeDragDrop(_window);
+    public void Dispose()
+    {
+        RevokeDragDrop(_window);
+        _dragImage.Dispose();
+    }
 }

@@ -89,20 +89,19 @@ public sealed class DesktopIconInteractionTests
     }
 
     [Fact]
-    public void OldSettingsDefaultToGroupsAndTitleChangesPreserveTakeover()
+    public void TitleChangesIgnoreOldDesktopModeSetting()
     {
         using var workspace = new TestWorkspace();
         string path = Path.Combine(workspace.Root, AppSettingsStore.FileName);
-        File.WriteAllText(path, "{}");
-        var original = AppSettingsStore.LoadOrCreate(workspace.Root, out string? notice);
+        File.WriteAllText(path, """{ "takeOverDesktopIcons": false }""");
+        AppSettingsStore.LoadOrCreate(workspace.Root, out string? notice);
         Assert.Null(notice);
-        Assert.False(original.TakeOverDesktopIcons);
 
         Guid groupId = Guid.NewGuid();
-        AppSettingsStore.Update(path, current => current.WithDesktopTakeover(true).WithGroupTitle(groupId, "existing tab"));
+        AppSettingsStore.Update(path, current => current.WithGroupTitle(groupId, "existing tab"));
         var reloaded = AppSettingsStore.LoadOrCreate(workspace.Root, out notice);
         Assert.Null(notice);
-        Assert.True(reloaded.TakeOverDesktopIcons);
+        Assert.DoesNotContain("takeOverDesktopIcons", File.ReadAllText(path), StringComparison.OrdinalIgnoreCase);
         Assert.Equal("existing tab", reloaded.Groups[groupId].Title);
     }
 }

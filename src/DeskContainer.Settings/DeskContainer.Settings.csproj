@@ -1,19 +1,17 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net11.0-windows10.0.26100.0</TargetFramework>
-    <SupportedOSPlatformVersion>10.0.19044.0</SupportedOSPlatformVersion>
-    <TargetPlatformMinVersion>10.0.19044.0</TargetPlatformMinVersion>
+    <TargetFramework>$(DeskContainerWindowsTargetFramework)</TargetFramework>
+    <SupportedOSPlatformVersion>$(DeskContainerWindowsMinimumVersion)</SupportedOSPlatformVersion>
+    <TargetPlatformMinVersion>$(DeskContainerWindowsMinimumVersion)</TargetPlatformMinVersion>
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == '' and '$(Platform)' == 'ARM64'">win-arm64</RuntimeIdentifier>
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
     <PlatformTarget Condition="'$(RuntimeIdentifier)' == 'win-x64'">x64</PlatformTarget>
     <PlatformTarget Condition="'$(RuntimeIdentifier)' == 'win-arm64'">ARM64</PlatformTarget>
-    <UseWinUI>true</UseWinUI>
-    <EnableMsixTooling>true</EnableMsixTooling>
-    <WindowsPackageType>None</WindowsPackageType>
-    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <SelfContained>true</SelfContained>
     <PublishAot>true</PublishAot>
+    <OptimizationPreference>Size</OptimizationPreference>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>..\DeskContainer.App\resources\icons\DeskContainer.ico</ApplicationIcon>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -22,8 +20,17 @@
   <ItemGroup>
     <Content Include="$(ApplicationIcon)" Link="DeskContainer.ico"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.0" />
+    <PackageReference Include="Avalonia.Win32" Version="12.2.0" />
+    <PackageReference Include="Avalonia.HarfBuzz" Version="12.2.0" />
+    <PackageReference Include="Avalonia.Skia" Version="12.2.0" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.0" />
     <ProjectReference Include="..\DeskContainer.Core\DeskContainer.Core.csproj" />
     <ProjectReference Include="..\DeskContainer.Windows\DeskContainer.Windows.csproj" />
   </ItemGroup>
+  <Target Name="TrimSettingsPublishFiles" AfterTargets="ComputeFilesToPublish">
+    <ItemGroup>
+      <!-- Software rendering does not load ANGLE. Keep debug symbols in the build output. -->
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(Filename)%(Extension)' == 'av_libglesv2.dll' Or '%(Extension)' == '.pdb'" />
+    </ItemGroup>
+  </Target>
 </Project>

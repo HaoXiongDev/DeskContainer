@@ -15,6 +15,12 @@ public sealed class DesktopItem
     /// </summary>
     public required string ParsingName { get; init; }
 
+    [System.Text.Json.Serialization.JsonIgnore]
+    public ReadOnlyMemory<byte> DesktopIdList { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public ReadOnlyMemory<byte> AbsoluteIdList { get; init; }
+
     /// <summary>X in Shell view coordinates, or null when IFolderView::GetItemPosition failed.</summary>
     public int? X { get; init; }
 

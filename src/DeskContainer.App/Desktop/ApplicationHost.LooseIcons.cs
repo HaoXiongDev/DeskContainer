@@ -21,44 +21,9 @@ internal sealed partial class ApplicationHost
         _pendingDesktopPlacement = new(point, expected, Environment.TickCount64 + (names is null ? 3000 : 60_000));
     }
 
-    private void SwitchDesktopMode(bool full, bool persist = true)
-    {
-        if (_fullDesktop == full) return;
-        RunOperation(async () =>
-        {
-            bool previous = _fullDesktop;
-            try
-            {
-                await StopTakeover();
-                _fullDesktop = full;
-                _takeoverRequested = true;
-                await RefreshTakeover();
-                if (!_takeoverActive) throw new InvalidOperationException("桌面模式未完成切换。");
-                if (persist) SaveDesktopMode(full);
-                SetStatus(full ? "已接管桌面图标。" : "已切换为仅管理分组。");
-            }
-            catch
-            {
-                await StopTakeover();
-                _fullDesktop = persist ? previous : full;
-                _takeoverRequested = !ReadOnly && _store.Notice is null;
-                _resetShell = true;
-                _nextShellConnect = 0;
-                throw;
-            }
-        });
-    }
-
-    private void SaveDesktopMode(bool full)
-    {
-        string path = Path.Combine(AppContext.BaseDirectory, AppSettingsStore.FileName);
-        _settings = AppSettingsStore.Update(path, current => current.WithDesktopTakeover(full));
-        _settingsWriteTime = File.GetLastWriteTimeUtc(path);
-    }
-
     public GroupItemGrid.Metrics GetLooseIconMetrics(uint dpi)
     {
-        var font = GetItemGridMetrics(dpi).Font;
+        var font = GetItemFont(dpi);
         int iconSize = _layout.LooseIconSizeDip ?? _nativeDesktopMetrics.IconSizeDip;
         int delta = iconSize - _nativeDesktopMetrics.IconSizeDip;
         return new(LooseIconGrid.Measure(iconSize, _nativeDesktopMetrics.SpacingXDip + delta,
@@ -229,7 +194,7 @@ internal sealed partial class ApplicationHost
 
     private bool RenderDesktopLayers(Dictionary<LayoutMonitor, List<DesktopIconCell>>? cells = null)
     {
-        if (!_fullDesktop || _takeoverRead is not { } read) return true;
+        if (_takeoverRead is not { } read) return true;
         if (_looseIconsSuppressed)
         {
             ClearDesktopLayers();
@@ -274,7 +239,8 @@ internal sealed partial class ApplicationHost
         _desktopSelection.SetCells([]);
     }
 
-    private void StoreLooseDrop(DesktopLayout next, IReadOnlyList<string> names, string anchor, Win32.Point end, GridPoint grab)
+    private void StoreLooseDrop(DesktopLayout next, IReadOnlyList<string> names, string anchor, Win32.Point end,
+        GridPoint grab, DragIcon icon = default)
     {
         if (_takeoverRead is not { } read) return;
         var moving = names.ToHashSet(DesktopNames);
@@ -290,8 +256,9 @@ internal sealed partial class ApplicationHost
             var item = read.Items[name];
             var template = PreferredCell(new(name, monitor.Id, 0, 0, item.Identity), monitor);
             var old = prior.GetValueOrDefault(name).Bounds;
-            int x = end.X + (old.Width == 0 ? -template.Width / 2 : (int)Math.Round((old.Left - anchorCell.Left - grab.X) * ratio));
-            int y = end.Y + (old.Height == 0 ? -template.Height / 3 : (int)Math.Round((old.Top - anchorCell.Top - grab.Y) * ratio));
+            var targetGrab = old.Width == 0 ? GrabOnTargetDesktop(icon, template, monitor) : default;
+            int x = end.X + (old.Width == 0 ? -targetGrab.X : (int)Math.Round((old.Left - anchorCell.Left - grab.X) * ratio));
+            int y = end.Y + (old.Height == 0 ? -targetGrab.Y : (int)Math.Round((old.Top - anchorCell.Top - grab.Y) * ratio));
             var bounds = LooseIconGrid.FindSpace(monitor.WorkArea, new(x, y, template.Width, template.Height),
                 occupied[monitor], next.AlignLooseIcons);
             if (bounds is not { } free) throw new InvalidOperationException("目标显示器没有足够的空格，布局已保留。");
@@ -300,6 +267,17 @@ internal sealed partial class ApplicationHost
             placements.Add(Placement(item, monitor, free));
         }
         foreach (var placement in placements) DesktopTakeoverLayout.Put(next, placement);
+    }
+
+    private GridPoint GrabOnTargetDesktop(DragIcon source, LayoutRect template, LayoutMonitor monitor)
+    {
+        if (source.Bounds.Width <= 0) return new(template.Width / 2, template.Height / 3);
+        int size = GetLooseIconMetrics(monitor.Dpi).Geometry.IconSize;
+        var target = GroupItemGrid.IconBounds(new(0, 0, template.Width, template.Height),
+            size, dip => LayoutScale.ToPixels(dip, monitor.Dpi));
+        double ratio = (double)size / source.Bounds.Width;
+        return new(target.Left + (int)Math.Round(-source.Offset.X * ratio),
+            target.Top + (int)Math.Round(-source.Offset.Y * ratio));
     }
 
     private void ArrangeDesktop<T>(Func<DesktopIconCell, T> key, IComparer<T>? comparer = null)

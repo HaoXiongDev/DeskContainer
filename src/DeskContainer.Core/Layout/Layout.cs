@@ -34,6 +34,8 @@ public sealed class DesktopGroup
     public double Width { get; set; } = 420;
     public double Height { get; set; } = 340;
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsCollapsed { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public GroupCornerStyle CornerStyle { get; set; }
     public List<string> Members { get; set; } = [];
 

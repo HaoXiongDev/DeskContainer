@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net11.0-windows</TargetFramework>
+    <TargetFramework>$(DeskContainerWindowsTargetFramework)</TargetFramework>
+    <SupportedOSPlatformVersion>$(DeskContainerWindowsMinimumVersion)</SupportedOSPlatformVersion>
     <IsPackable>false</IsPackable>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>

@@ -6,6 +6,7 @@ DeskContainer 是一个 Windows 桌面图标整理工具。它把桌面上的文
 
 ## 主要功能
 
+- 启动后接管桌面图标，入组的项目从散落区移除。
 - 从系统托盘创建分组，拖入桌面项，按名称排序或在分组之间移动。
 - 拖动或缩放分组时自动吸附相邻边缘，可在设置里调整间距、吸附距离和提示光效。
 - 保存分组的位置、尺寸、显示器和成员顺序，下次启动后恢复布局。
@@ -42,9 +43,9 @@ dotnet test DeskContainer.slnx -c Release --no-build
 | `DeskContainer.Core` | 配置、布局模型、网格和吸附计算 |
 | `DeskContainer.Windows` | Win32、Explorer Shell、OLE 拖放和原生资源 |
 | `DeskContainer.App` | 托盘、分组窗口、布局保存和桌面接管 |
-| `DeskContainer.Settings` | 独立的 WinUI 3 设置界面 |
+| `DeskContainer.Settings` | 独立的 Avalonia 12 设置界面 |
 
-[架构设计](docs/architecture.md) · [桌面接管设计](docs/adr/0003-group-only-desktop-takeover.md)
+[架构设计](docs/architecture.md) · [桌面接管设计](docs/desktop-icon-takeover.md)
 
 ## 许可证
 

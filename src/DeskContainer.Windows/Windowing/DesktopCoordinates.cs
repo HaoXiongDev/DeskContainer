@@ -13,6 +13,19 @@ public static unsafe partial class DesktopCoordinates
     [LibraryImport("user32.dll")]
     private static partial nint MonitorFromPoint(Win32.Point point, uint flags);
 
+    [LibraryImport("user32.dll")]
+    private static partial nint MonitorFromWindow(nint window, uint flags);
+
+    public static Win32.Rect? GetWorkArea(nint window, Win32.Point titleAnchor)
+    {
+        var info = new Win32.MonitorInfo { Size = (uint)sizeof(Win32.MonitorInfo) };
+        if (Win32.GetMonitorInfo(MonitorFromWindow(window, 2), ref info) != 0 &&
+            titleAnchor.X >= info.Bounds.Left && titleAnchor.X < info.Bounds.Right &&
+            titleAnchor.Y >= info.Bounds.Top && titleAnchor.Y < info.Bounds.Bottom)
+            return info.Work;
+        return Win32.GetMonitorInfo(MonitorFromPoint(titleAnchor, 2), ref info) != 0 ? info.Work : null;
+    }
+
     public static DesktopMonitor? GetMonitorAtCursor()
     {
         bool hasCursor = Win32.GetCursorPos(out var point) != 0;

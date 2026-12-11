@@ -149,5 +149,6 @@ public static class GroupTabs
         target.Y = source.Y;
         target.Width = source.Width;
         target.Height = source.Height;
+        target.IsCollapsed = source.IsCollapsed;
     }
 }

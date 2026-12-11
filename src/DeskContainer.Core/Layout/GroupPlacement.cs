@@ -6,7 +6,10 @@ public static class GroupPlacement
         monitors.FirstOrDefault(monitor => monitor.Id == group.MonitorId) ??
         monitors.FirstOrDefault(monitor => monitor.Primary) ?? monitors[0];
 
-    public static LayoutRect RestoreBounds(DesktopGroup group, LayoutMonitor monitor, GridPoint minimum)
+    public static LayoutRect RestoreBounds(DesktopGroup group, LayoutMonitor monitor, GridPoint minimum) =>
+        RestoreBounds(group, monitor, minimum, keepTitleInWorkArea: false);
+
+    public static LayoutRect RestoreBounds(DesktopGroup group, LayoutMonitor monitor, GridPoint minimum, bool keepTitleInWorkArea)
     {
         double scale = monitor.Dpi / 96d;
         var workArea = monitor.WorkArea;
@@ -14,13 +17,17 @@ public static class GroupPlacement
         int height = Math.Min(workArea.Height, Math.Max(minimum.Y, (int)Math.Round(group.Height * scale)));
         int x = workArea.Left + (int)Math.Round(group.X * scale);
         int y = workArea.Top + (int)Math.Round(group.Y * scale);
+        int visibleHeight = keepTitleInWorkArea ? Math.Min(height, LayoutScale.ToPixels(GroupGridLayout.HeaderHeight, monitor.Dpi)) : height;
         return new(Math.Clamp(x, workArea.Left, workArea.Right - width),
-            Math.Clamp(y, workArea.Top, workArea.Bottom - height), width, height);
+            Math.Clamp(y, workArea.Top, workArea.Bottom - visibleHeight), width, height);
     }
 
-    public static void StoreBounds(DesktopGroup group, LayoutRect bounds, IReadOnlyList<LayoutMonitor> monitors)
+    public static void StoreBounds(DesktopGroup group, LayoutRect bounds, IReadOnlyList<LayoutMonitor> monitors) =>
+        StoreBounds(group, bounds, monitors, bounds.Center);
+
+    public static void StoreBounds(DesktopGroup group, LayoutRect bounds, IReadOnlyList<LayoutMonitor> monitors, GridPoint monitorPoint)
     {
-        var monitor = monitors.FirstOrDefault(m => m.WorkArea.Contains(bounds.Center)) ??
+        var monitor = monitors.FirstOrDefault(m => m.WorkArea.Contains(monitorPoint)) ??
             monitors.First(m => m.Primary);
         double scale = monitor.Dpi / 96d;
         group.MonitorId = monitor.Id;

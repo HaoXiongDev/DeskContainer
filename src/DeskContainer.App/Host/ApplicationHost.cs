@@ -22,8 +22,6 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
     private readonly GroupItemCatalog _catalog;
     private readonly Dictionary<uint, DesktopIconFont> _itemFonts = [];
     private double _desktopIconSize = 48;
-    private bool _readingDesktopIcons;
-    private readonly bool _bufferedPaintInitialized;
     private AppSettings _settings;
     private GroupAppearanceSettings _appearance;
     private bool _light;
@@ -54,16 +52,15 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
     {
         _startedAtSignIn = startedAtSignIn;
         _settings = settings ?? new AppSettings();
-        _fullDesktop = _settings.TakeOverDesktopIcons;
         _appearance = _settings.ResolveAppearance();
         _light = _appearance.IsLight(DesktopAppearance.IsSystemLight);
         _settingsWriteTime = File.GetLastWriteTimeUtc(Path.Combine(AppContext.BaseDirectory, AppSettingsStore.FileName));
         _store = store ?? new LayoutStore();
         _catalog = new GroupItemCatalog(_shell);
         _window = new NativeWindow("DeskContainer", 0, 0x80, new(0, 0, 0, 0), 0, Procedure, AppLog.WindowProcedureFailed);
+        DesktopRendering.Initialize();
         _context = new WindowSynchronizationContext(Handle, DispatchMessage);
         SynchronizationContext.SetSynchronizationContext(_context);
-        _bufferedPaintInitialized = Win32.BufferedPaintInit() >= 0;
     }
 
     public void Run(string? settingsNotice = null)
@@ -105,25 +102,41 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         switch (message)
         {
             case DesktopFocusMessage:
-                if (_fullDesktop && !_closing) RedrawDesktop();
+                if (!_closing) RedrawDesktop();
                 return 0;
             case DesktopForegroundMessage:
-                if (!_closing && !_resetShell && !_menuOpen && (_takeoverRead is null || _takeoverActive) &&
-                    (lp == _desktopRoot || lp == Win32.GetShellWindow()))
-                    PlaceGroupsAboveDesktop();
+                if (!_closing && !_resetShell && !_menuOpen)
+                {
+                    if (lp != _desktopFocus && lp != _desktopRoot && lp != Win32.GetShellWindow() &&
+                        !_groups.Any(group => group.Handle == lp)) DismissGroupOverlay();
+                    if ((_takeoverRead is null || _takeoverActive) && (lp == _desktopRoot || lp == Win32.GetShellWindow()))
+                        PlaceGroupsAboveDesktop();
+                }
                 return 0;
             case 0x031D: // WM_CLIPBOARDUPDATE
                 if (!_desktopClipboard.IsCurrent) ClearDesktopCut();
                 return 0;
             case MouseClickMessage:
+                if (_overlayCandidate is { } overlay && lp != overlay.Handle) DismissGroupOverlay();
                 foreach (var group in _groups)
                     if (group.Handle != lp) group.ClearSelection();
-                if (_fullDesktop && !_desktopLayers.Any(layer => layer.Handle == lp) && _desktopPress is null &&
+                if (!_desktopLayers.Any(layer => layer.Handle == lp) && _desktopPress is null &&
                     !_desktopDragging && !_menuOpen && (_desktopSelection.Focus is not null || _desktopSelection.HasSelection))
                 {
                     _desktopSelection.Clear();
                     RedrawDesktop();
                 }
+                return 0;
+            case GroupEscapeMessage:
+                if (_overlayCandidate is { IsTemporaryExpanded: true }) DismissGroupOverlay();
+                return 0;
+            case GroupPointerLeaveMessage:
+                _mouseClicks?.AcknowledgePointerLeave(lp);
+                if (_overlayCandidate is { } pointerGroup && pointerGroup.Handle == lp) GroupPointerLeft(pointerGroup);
+                return 0;
+            case GroupFrameMessage:
+                try { TickGroupAnimations(); }
+                finally { _groupFrameTimer?.AcknowledgeFrame(); }
                 return 0;
             case DispatchMessage: _context.Dispatch(); return 0;
             case DesktopAppearance.TransparencyPreviewMessage:
@@ -163,6 +176,9 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
             case 0x0113 when wp == DesktopCaptureTimer:
                 TickDesktopCapture();
                 return 0;
+            case 0x0113 when wp == GroupFallbackTimer:
+                TickGroupAnimations();
+                return 0;
             case 0x0113 when wp == DesktopChangeTimer:
                 if (!Busy && !_menuOpen)
                 {
@@ -182,8 +198,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                 if (!_menuOpen && !Busy && !_resetShell)
                 {
                     PlaceGroupsAboveDesktop();
-                    if (_groups.Count != 0 && !_fullDesktop && _desktopRoot != 0)
-                        RefreshDesktopIconSize();
+                    ApplyDesktopZoom();
                 }
                 return 0;
             case 0x007E:
@@ -238,32 +253,6 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         _takeoverRequested = !ReadOnly && _store.Notice is null;
     }
 
-    private async void RefreshDesktopIconSize()
-    {
-        if (_readingDesktopIcons || _closing) return;
-        _readingDesktopIcons = true;
-        try
-        {
-            // Explorer can change the size with Ctrl+wheel without sending this window WM_SETTINGCHANGE.
-            var size = await _shell.Invoke(session => session.ReadIconSizeDip());
-            if (size is not double iconSize || iconSize == _desktopIconSize || Busy || _menuOpen || _closing) return;
-            RunOperation(async () =>
-            {
-                SetDesktopIconSize(iconSize);
-                await RefreshItems(reload: true);
-            }, notifyErrors: false, allowReadOnly: true);
-        }
-        catch (Exception exception)
-        {
-            if (!_closing)
-            {
-                _resetShell = true;
-                AppLog.Write("WARN", "无法读取桌面图标大小。", exception);
-            }
-        }
-        finally { _readingDesktopIcons = false; }
-    }
-
     private void SetDesktopIconSize(double iconSize)
     {
         if (_desktopIconSize == iconSize) return;
@@ -278,18 +267,21 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
     private void EnsureGroupFitsItems(GroupWindow group)
     {
         var minimum = group.MinimumSize;
-        var bounds = group.Bounds;
+        var bounds = group.ExpandedBounds;
         if (bounds.Width < minimum.X || bounds.Height < minimum.Y) group.SetBounds(BoundsFor(group.Anchor, group.Tabs));
     }
 
-    public GroupItemGrid.Metrics GetItemGridMetrics(uint dpi)
+    public GroupItemGrid.Metrics GetItemGridMetrics(uint dpi) =>
+        GroupItemGrid.Metrics.Create(_desktopIconSize, dpi, GetItemFont(dpi));
+
+    private DesktopIconFont GetItemFont(uint dpi)
     {
         if (!_itemFonts.TryGetValue(dpi, out var font))
         {
             font = new DesktopIconFont(dpi);
             _itemFonts.Add(dpi, font);
         }
-        return GroupItemGrid.Metrics.Create(_desktopIconSize, dpi, font);
+        return font;
     }
 
     private bool PlaceGroupsAboveDesktop()
@@ -304,8 +296,10 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         for (int index = _groups.Count - 1; index >= 0; index--)
         {
             var group = _groups[index];
+            if (group == _stackFront) continue;
             if (group.PlaceAboveDesktop(below)) below = group.Handle;
         }
+        _stackFront?.PlaceAboveDesktop(below);
         return placed;
     }
 
@@ -315,7 +309,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         {
             _monitors = DesktopCoordinates.GetMonitors().Select(LayoutCoordinates.ToLayout).ToArray();
             RebuildGroups();
-            if (_fullDesktop && _takeoverRead is not null)
+            if (_takeoverRead is not null)
                 RunOperation(async () =>
                 {
                     if (!await RefreshItems(desktopFirstFrame: true) || !PlaceGroupsAboveDesktop())
@@ -369,13 +363,25 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                 SetStatus(error.Message, notify: true, exception: error);
                 return;
             }
+            bool collapseChanged = settings.EnableCollapse != _settings.EnableCollapse;
             _settings = settings;
             _appearance = settings.ResolveAppearance();
             _settingsWriteTime = writeTime;
             _light = _appearance.IsLight(DesktopAppearance.IsSystemLight);
-            foreach (var group in _groups) group.SetAppearance(_appearance, _light);
-            if (!ReadOnly && settings.TakeOverDesktopIcons != _fullDesktop)
-                SwitchDesktopMode(settings.TakeOverDesktopIcons, persist: false);
+            if (collapseChanged)
+            {
+                _overlayCandidate = null;
+                _stackFront = null;
+                _coveredGroups.Clear();
+                WatchGroupEscape(false);
+            }
+            foreach (var group in _groups)
+            {
+                group.ConfigureCollapse(settings.EnableCollapse, settings.CollapseAnimationSpeed);
+                group.SetAppearance(_appearance, _light);
+                if (collapseChanged) group.SetBounds(BoundsFor(group.Anchor, group.Tabs));
+            }
+            if (collapseChanged) PlaceGroupsAboveDesktop();
             return;
         }
         bool light = _appearance.IsLight(DesktopAppearance.IsSystemLight);
@@ -419,7 +425,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
     private LayoutMonitor MonitorFor(DesktopGroup group) => GroupPlacement.MonitorFor(group, _monitors);
 
     public GroupSnap CreateGroupSnap(GroupWindow source) =>
-        new(_groups.Where(group => group != source).Select(group => group.Bounds.ToLayout()).ToArray(),
+        new(_groups.Where(group => group != source).Select(group => group.RestingBounds.ToLayout()).ToArray(),
             _monitors, _settings.GroupSnap);
 
     public void UpdateGroupSnapGlow(GroupWindow source, SnapGlow? horizontal, SnapGlow? vertical)
@@ -454,22 +460,21 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         bool hasMembers = (tabs ?? [group]).Any(tab => DesktopTakeoverLayout.ReferenceMembers(tab).Any());
         var minimum = GetItemGridMetrics(monitor.Dpi).Geometry.MinimumSize(hasMembers ? 1 : 0,
             value => (int)Math.Round(value * scale));
-        return GroupPlacement.RestoreBounds(group, monitor, minimum).ToWin32();
+        return GroupPlacement.RestoreBounds(group, monitor, minimum, _settings.EnableCollapse).ToWin32();
     }
 
     private void RebuildGroups()
     {
+        _overlayCandidate = _stackFront = null;
+        _coveredGroups.Clear();
+        WatchGroupEscape(false);
         foreach (var group in _groups) group.Dispose();
         _groups.Clear();
         ClearItemFonts();
         ApplyCommittedLayout(_layout);
     }
 
-    private void ClearItemFonts()
-    {
-        foreach (var font in _itemFonts.Values) font.Dispose();
-        _itemFonts.Clear();
-    }
+    private void ClearItemFonts() => _itemFonts.Clear();
 
     private async void RunOperation(Func<Task> operation, bool notifyErrors = true, bool allowReadOnly = false)
     {
@@ -547,8 +552,6 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                 Win32.AppendMenu(menu, 1, 0, Busy ? "正在处理桌面操作…" : _status);
                 Win32.AppendMenu(menu, 0x800, 0, null);
                 Item("创建分组", CreateGroup, editable);
-                Item((_fullDesktop ? "✓ " : "") + "接管桌面图标", () => SwitchDesktopMode(true), editable && !_fullDesktop);
-                Item((!_fullDesktop ? "✓ " : "") + "仅管理分组", () => SwitchDesktopMode(false), !Busy && _fullDesktop);
                 if (!_takeoverActive) Item("重新连接桌面", ReconnectDesktop, !Busy && !ReadOnly);
                 if (_takeoverActive && _takeoverRead is not null)
                     Item("检查未找到的布局图标…", () => RunOperation(async () => await ReviewMissing(await ReadTakeover(), force: true)), editable);
@@ -560,6 +563,18 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
             else
             {
                 int visibleCount = VisibleMembers(target.Group).Count;
+                if (target.CanCollapse)
+                {
+                    if (target.Anchor.IsCollapsed)
+                        Item("固定展开", () => SaveGroupCollapse(target, collapsed: false), editable);
+                    if (!target.IsCollapsed)
+                        Item("折叠为标题栏", () =>
+                        {
+                            if (target.IsTemporaryExpanded) target.DismissTemporaryExpansion();
+                            else SaveGroupCollapse(target, collapsed: true);
+                        }, target.IsTemporaryExpanded || editable);
+                    Win32.AppendMenu(menu, 0x800, 0, null);
+                }
                 Item("紧凑包裹图标", () => RunOperation(() => CompactGroup(target)), editable && visibleCount > 0);
                 Item("按名称排序", () => RunOperation(() => SortGroup(target)), editable && visibleCount > 1);
                 Win32.AppendMenu(menu, 0x800, 0, null);
@@ -576,7 +591,12 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
             if (actions.TryGetValue(chosen, out var action)) action();
         }
         catch (Exception exception) { SetStatus(exception.Message, notify: true, exception: exception); }
-        finally { if (menu != 0) Win32.DestroyMenu(menu); _menuOpen = false; }
+        finally
+        {
+            if (menu != 0) Win32.DestroyMenu(menu);
+            _menuOpen = false;
+            if (_overlayCandidate is { } overlay) GroupPointerLeft(overlay);
+        }
     }
 
     private void OpenSettings()
@@ -644,10 +664,10 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         SetStatus("已加入分组。");
     }
 
-    private void Commit(DesktopLayout next)
+    private void Commit(DesktopLayout next, bool refreshDesktop = true)
     {
         _store.Save(next);
-        ApplyCommittedLayout(next);
+        ApplyCommittedLayout(next, refreshDesktop);
     }
 
     private void ApplyCommittedLayout(DesktopLayout next, bool refreshDesktop = true)
@@ -677,11 +697,13 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         foreach (var layout in pendingGroups.Values)
         {
             var window = new GroupWindow(this, Handle, layout, BoundsFor(layout.Anchor, layout.Tabs), _appearance, _light);
+            window.ConfigureCollapse(_settings.EnableCollapse, _settings.CollapseAnimationSpeed);
             window.SetTransparencyPreview(_transparencyPreview);
             _groups.Add(window);
         }
-        if (refreshDesktop && _fullDesktop && _takeoverActive) RenderDesktopLayers();
+        if (refreshDesktop && _takeoverActive) RenderDesktopLayers();
         if (_groups.Count != existingCount) PlaceGroupsAboveDesktop();
+        if (_overlayCandidate is not null || _stackFront is not null) RefreshGroupOverlap();
     }
 
     private void SetStatus(string message, bool notify = false, Exception? exception = null)
@@ -723,6 +745,8 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         _closing = true;
         _settingsProcess?.Dispose();
         _mouseClicks?.Dispose();
+        _groupFrameTimer?.Dispose();
+        Win32.KillTimer(Handle, GroupFallbackTimer);
         Win32.RemoveClipboardFormatListener(Handle);
         Win32.KillTimer(Handle, 1);
         Win32.KillTimer(Handle, DesktopChangeTimer);
@@ -738,7 +762,6 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         SynchronizationContext.SetSynchronizationContext(null);
         _menuWindow?.Dispose();
         _window.Dispose();
-        if (_bufferedPaintInitialized) Win32.BufferedPaintUnInit();
         _ole.Dispose();
         _sessionEnding.Dispose();
     }

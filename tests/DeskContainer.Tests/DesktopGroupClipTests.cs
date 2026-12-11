@@ -1,3 +1,4 @@
+using System.Text.Json;
 using DeskContainer.App;
 using DeskContainer.Windows;
 using Xunit;
@@ -7,48 +8,27 @@ namespace DeskContainer.Tests;
 public sealed class DesktopGroupClipTests
 {
     [Fact]
-    public void StartupRecoveryRestoresTheOriginalCustomRegionAfterMultipleUpdates()
+    public void StartupRecoveryRestoresTheRegionSavedByAnOlderRelease()
     {
         using var workspace = new TestWorkspace();
         string record = Path.Combine(workspace.DataDirectory, "clip.json");
         using var fixture = new IconWindow();
         fixture.SetRegion(280);
-        string? original = WindowDrawingRegion.ReadSignature(fixture.Handle);
-        var clip = new DesktopIconClip(record);
-
-        Assert.True(clip.Update(fixture.View, [fixture.Hole(30)]));
-        Assert.False(fixture.DrawsAt(35));
-        Assert.True(fixture.DrawsAt(75));
-        Assert.False(fixture.DrawsAt(300));
-
-        Assert.True(clip.Update(fixture.View, [fixture.Hole(70)]));
-        Assert.True(fixture.DrawsAt(35));
+        byte[]? original = WindowDrawingRegion.ReadData(fixture.Handle);
+        string? before = WindowDrawingRegion.SignatureOf(original);
+        var state = WindowVisibilityState.Read(fixture.Handle) ?? throw new InvalidOperationException("Fixture window has no visibility state.");
+        using var clipped = WindowDrawingRegion.Create(fixture.Handle, [fixture.Hole(70)], original);
+        Assert.NotNull(clipped);
+        string applied = clipped.Signature()!;
+        Assert.True(clipped.Apply(fixture.Handle));
+        File.WriteAllText(record, JsonSerializer.Serialize(new GroupClipRecord(state, before, applied, original),
+            GroupClipJsonContext.Default.GroupClipRecord));
         Assert.False(fixture.DrawsAt(75));
-        Assert.False(fixture.DrawsAt(300));
 
         Assert.True(new DesktopIconClip(record).Restore(fixture.View));
-        Assert.Equal(original, WindowDrawingRegion.ReadSignature(fixture.Handle));
-        Assert.False(File.Exists(record));
-    }
-
-    [Fact]
-    public void RemovingTheLastHoleRestoresTheLatestRegionFromAnotherOwner()
-    {
-        using var workspace = new TestWorkspace();
-        string record = Path.Combine(workspace.DataDirectory, "clip.json");
-        using var fixture = new IconWindow();
-        fixture.SetRegion(280);
-        var clip = new DesktopIconClip(record);
-        Assert.True(clip.Update(fixture.View, [fixture.Hole(30)]));
-
-        fixture.SetRegion(250);
-        string? replacement = WindowDrawingRegion.ReadSignature(fixture.Handle);
-        Assert.True(clip.Update(fixture.View, [fixture.Hole(70)]));
-        Assert.False(fixture.DrawsAt(75));
-        Assert.False(fixture.DrawsAt(260));
-
-        Assert.True(clip.Update(fixture.View, []));
-        Assert.Equal(replacement, WindowDrawingRegion.ReadSignature(fixture.Handle));
+        Assert.Equal(before, WindowDrawingRegion.ReadSignature(fixture.Handle));
+        Assert.True(fixture.DrawsAt(75));
+        Assert.False(fixture.DrawsAt(300));
         Assert.False(File.Exists(record));
     }
 

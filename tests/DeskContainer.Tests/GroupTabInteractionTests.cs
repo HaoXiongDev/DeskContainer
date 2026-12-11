@@ -1,3 +1,6 @@
+using System.Runtime.InteropServices;
+using Avalonia;
+using Avalonia.Media.Imaging;
 using DeskContainer.App;
 using DeskContainer.Core;
 using DeskContainer.Windows;
@@ -5,8 +8,11 @@ using Xunit;
 
 namespace DeskContainer.Tests;
 
-public sealed class GroupTabInteractionTests
+public sealed partial class GroupTabInteractionTests
 {
+    [LibraryImport("user32.dll", EntryPoint = "GetClassLongPtrW")]
+    private static partial nuint GetClassLongPtr(nint window, int index);
+
     [Fact]
     public async Task NativeWindowRoutesTitleDragTabClickDetachAndRename()
     {
@@ -25,11 +31,46 @@ public sealed class GroupTabInteractionTests
         await result.Task.WaitAsync(TimeSpan.FromSeconds(15));
     }
 
+    private static void VerifyIconsAtMultipleOffsets()
+    {
+        const int size = 32;
+        const int stride = size * 4;
+        const int byteCount = stride * size;
+        using var icon = DesktopShellItem.LoadDesktopVisual(Environment.SystemDirectory, size);
+        using var canvas = new CompositionCanvas();
+        canvas.Draw(192, 128, ink =>
+        {
+            ink.DrawIcon(icon, new(4, 4, size, size));
+            ink.DrawIcon(icon, new(97, 73, size, size));
+        });
+
+        using var target = new RenderTargetBitmap(new PixelSize(192, 128));
+        using (var context = target.CreateDrawingContext())
+            canvas.Render(context);
+
+        var first = ReadIcon(new PixelRect(4, 4, size, size));
+        Assert.Contains(Enumerable.Range(0, size * size), pixel => first[pixel * 4 + 3] > 0);
+        Assert.Equal(first, ReadIcon(new PixelRect(97, 73, size, size)));
+
+        byte[] ReadIcon(PixelRect rect)
+        {
+            var result = new byte[byteCount];
+            nint buffer = Marshal.AllocHGlobal(byteCount);
+            try
+            {
+                target.CopyPixels(rect, buffer, byteCount, stride);
+                Marshal.Copy(buffer, result, 0, byteCount);
+                return result;
+            }
+            finally { Marshal.FreeHGlobal(buffer); }
+        }
+    }
+
     private static void ExerciseWindow()
     {
         SynchronizationContext.SetSynchronizationContext(new SynchronizationContext());
         using var ole = new OleApartment();
-        using var font = new DesktopIconFont(96);
+        var font = new DesktopIconFont(96);
         var actions = new WindowActions(font);
         var source = new DesktopGroup { Title = "截图" };
         var secondTab = new DesktopGroup { Title = "临时文件" };
@@ -37,15 +78,30 @@ public sealed class GroupTabInteractionTests
         using var first = new GroupWindow(actions, 0, new(source, [source, secondTab], source), new(0, 0, 530, 260), new(), true);
         using var second = new GroupWindow(actions, 0, new(destination, [destination], destination),
             new(180, 190, 530, 260), new(), true);
+        Assert.NotEqual((nuint)0, GetClassLongPtr(first.Handle, -26) & 0x0008); // GCL_STYLE / CS_DBLCLKS
+        VerifyIconsAtMultipleOffsets();
         actions.Target = second;
         int Scale(int value) => LayoutScale.ToPixels(value, Math.Max(96u, Win32.GetDpiForWindow(first.Handle)));
         var grab = new Win32.Point(Scale(20), Scale(20));
         var original = first.Bounds;
         var target = second.Bounds;
+        var move = new Win32.Point(target.Left - Scale(60) - original.Left, target.Top + Scale(100) - original.Top);
         Mouse(first, 0x0201, grab);
-        Mouse(first, 0x0200, new(target.Left - Scale(60) - original.Left, target.Top + Scale(100) - original.Top));
+        Mouse(first, 0x0200, move);
+        var droppedBounds = first.Bounds;
+        Assert.NotEqual(original, droppedBounds);
         Mouse(first, 0x0202, grab);
         Assert.Same(second, actions.MergedInto);
+        Assert.Equal(droppedBounds, actions.BoundsAtMerge);
+        Assert.Equal(droppedBounds, first.Bounds);
+
+        first.SetBounds(original);
+        actions.AcceptMerge = false;
+        Mouse(first, 0x0201, grab);
+        Mouse(first, 0x0200, move);
+        Mouse(first, 0x0202, grab);
+        Assert.Null(actions.MergedInto);
+        Assert.Equal(droppedBounds, actions.BoundsAtMerge);
         Assert.Equal(original, first.Bounds);
 
         first.UpdateLayout(new(source, [source, destination], source));
@@ -132,6 +188,8 @@ public sealed class GroupTabInteractionTests
     {
         public GroupWindow? Target { get; set; }
         public GroupWindow? MergedInto { get; private set; }
+        public Win32.Rect BoundsAtMerge { get; private set; }
+        public bool AcceptMerge { get; set; } = true;
         public Guid? Selected { get; private set; }
         public Guid? Detached { get; private set; }
         public List<Guid> Renamed { get; } = [];
@@ -143,7 +201,12 @@ public sealed class GroupTabInteractionTests
         public GroupWindow? FindWindowMergeTarget(GroupWindow source, Win32.Rect proposedBounds) =>
             Target is { } target && GroupTabs.MergeOverlap(proposedBounds.ToLayout(), target.Bounds.ToLayout()) >=
                 GroupTabs.MergeThreshold ? target : null;
-        public void MergeGroups(GroupWindow source, GroupWindow target) => MergedInto = target;
+        public bool MergeGroups(GroupWindow source, GroupWindow target)
+        {
+            BoundsAtMerge = source.Bounds;
+            MergedInto = AcceptMerge ? target : null;
+            return AcceptMerge;
+        }
         public void SelectTab(GroupWindow window, Guid tabId) => Selected = tabId;
         public void DropTab(GroupWindow source, Guid tabId, Win32.Point point, Win32.Rect detachedBounds) => Detached = tabId;
         public DesktopItemVisual? FindVisual(string name) => null;
@@ -159,7 +222,7 @@ public sealed class GroupTabInteractionTests
             Renamed.Add(groupId);
             RenameAnchors.Add(anchor);
         }
-        public void OpenItem(string name) { }
+        public void OpenItem(GroupWindow source, string name) { }
         public void AddDroppedFiles(Guid groupId, string[] paths) { }
     }
 }
