@@ -40,6 +40,8 @@ internal sealed partial class GroupWindow : IDisposable
     private string? _insertBefore;
     private GroupWindow? _hoveredGroup;
     private GroupContact? _fileDropContact, _itemDropContact, _mergeContact, _reflectedContact;
+    private Win32.Point _mergePointer;
+    private int _mergeIncomingCount;
     private int _wheelDelta;
     private uint _dpi = 96;
     private uint _startDpi;
@@ -50,6 +52,7 @@ internal sealed partial class GroupWindow : IDisposable
     public nint Handle => _window.Handle;
     public Task WhenRendered() => _window.WhenRendered();
     public bool IsManipulating => _captured;
+    internal GroupWindow? CurrentMergeTarget => _mergeTarget;
     public Win32.Rect Bounds => new((int)MathF.Floor(_cardX), (int)MathF.Floor(_cardY),
         (int)MathF.Ceiling(_cardX + _cardWidth) - (int)MathF.Floor(_cardX),
         (int)MathF.Ceiling(_cardY + _cardHeight) - (int)MathF.Floor(_cardY));
@@ -70,7 +73,9 @@ internal sealed partial class GroupWindow : IDisposable
         UpdateCardGeometry(bounds.Left, bounds.Top, bounds.Width, bounds.Height, 1, 1);
         _visibleMembers = actions.VisibleMembers(Group);
         _grid = new GroupItemGrid(actions.FindVisual, actions.GetItemGridMetrics(_dpi));
-        _window = new DesktopSurfaceWindow(Group.Title, 0x08000080, bounds, owner, Procedure, AppLog.WindowProcedureFailed);
+        // WS_EX_TOOLWINDOW only: a press must be able to take the foreground back from an elevated
+        // window such as Task Manager, otherwise the pointer capture and key state stay unavailable.
+        _window = new DesktopSurfaceWindow(Group.Title, 0x80, bounds, owner, Procedure, AppLog.WindowProcedureFailed);
         _dpi = Math.Max(96u, Win32.GetDpiForWindow(Handle));
         _grid.Layout = _actions.GetItemGridMetrics(_dpi);
         EnsureActiveTabVisible(bounds.Width);
@@ -109,7 +114,7 @@ internal sealed partial class GroupWindow : IDisposable
         _foregroundDirty |= sizeChanged;
         if (!_captured && !_openness.IsMoving) UpdateExpansionDirection();
         RenderFrame();
-        if (_collapseEnabled) _actions.GroupPresentationChanged(this, opened: false);
+        if (_collapseEnabled && !_captured) _actions.GroupPresentationChanged(this, opened: false);
     }
 
     public Win32.Point FitGrid(Win32.Rect workArea) => _grid.Fit(_visibleMembers.Count, Client, workArea, Scale);
@@ -172,8 +177,19 @@ internal sealed partial class GroupWindow : IDisposable
     private void UpdateContact(ref GroupContact? contact, Win32.Point? point)
     {
         GroupContact? next = point is { } screen ? GroupContact.AtPointer(Bounds, screen, contact?.Side) : null;
-        if (contact == next) return;
+        if (point is { } pt) _mergePointer = pt;
+        if (contact == next)
+        {
+            if (next.HasValue) Win32.InvalidateRect(Handle, 0, 0);
+            return;
+        }
+        bool activeChanged = contact.HasValue != next.HasValue;
         contact = next;
+        if (activeChanged)
+        {
+            _mergeIncomingCount = next.HasValue ? 1 : 0;
+            UpdateMergeVisualState();
+        }
         Win32.InvalidateRect(Handle, 0, 0);
     }
 
@@ -182,7 +198,6 @@ internal sealed partial class GroupWindow : IDisposable
         var point = CardPoint(screen);
         int x = point.X, y = point.Y;
         if (x < 0 || y < 0 || x >= Client.Width || y >= _cardHeight / _cardScale) return OutsideHit;
-        if (_collapseEnabled && y < HeaderHeight && x >= Client.Width - Scale(29)) return CollapseHit;
         int edge = Scale(8);
         if (!IsCollapsed && !_openness.IsMoving)
         {
@@ -195,12 +210,15 @@ internal sealed partial class GroupWindow : IDisposable
         return TabHeaderHit(x, Client.Width);
     }
 
-    private void BeginManipulation(Win32.Point client)
+    private void BeginManipulation(Win32.Point client) => BeginManipulationAtScreen(ToScreen(client));
+
+    // Starts the gesture from a screen point. A press can be swallowed by another window or process
+    // that holds the mouse capture; the polling timer then keeps the gesture alive.
+    internal void BeginManipulationAtScreen(Win32.Point screen)
     {
         if (_captured) return;
-        _pointerOrigin = ToScreen(client);
+        _pointerOrigin = screen;
         _dragHit = HitTest(_pointerOrigin);
-        if (_dragHit == CollapseHit) { ToggleCollapse(); return; }
         if (_dragHit == OutsideHit) return;
         if (HandleTabHeaderPress(CardPoint(_pointerOrigin))) return;
         if (_dragHit == 0)
@@ -286,7 +304,7 @@ internal sealed partial class GroupWindow : IDisposable
             double scale = (double)_dpi / _startDpi;
             bounds = GroupPlacement.DragBounds(bounds.ToLayout(), _pointerOrigin.ToLayout(), pointer.ToLayout(), scale).ToWin32();
             var footprint = LayoutFootprint(bounds);
-            SetMergeTarget(_groupSnap is null ? null : _actions.FindWindowMergeTarget(this, footprint), pointer, footprint);
+            SetMergeTarget(_groupSnap is null ? null : _actions.FindWindowMergeTarget(this, footprint, pointer), pointer, footprint);
             if (_groupSnap is not null && _mergeTarget is null)
             {
                 var snapped = _groupSnap.Apply(footprint.ToLayout());
@@ -374,7 +392,10 @@ internal sealed partial class GroupWindow : IDisposable
         }
         if (!cancel && mergeTarget is not null)
         {
-            if (_actions.MergeGroups(this, mergeTarget)) return;
+            var dropPoint = releasePoint ?? new Win32.Point(
+                mergeTarget.Bounds.Left + mergeTarget.Bounds.Width / 2,
+                mergeTarget.Bounds.Top + mergeTarget.Bounds.Height / 2);
+            if (_actions.MergeGroups(this, mergeTarget, dropPoint)) return;
             cancel = true;
         }
         if (cancel) SetBounds(_beforeDrag);
@@ -385,6 +406,7 @@ internal sealed partial class GroupWindow : IDisposable
             _actions.SaveGroupBounds(this);
         }
         Invalidate();
+        if (_collapseEnabled) _actions.GroupPresentationChanged(this, opened: false);
         if (!cancel) _actions.GroupPointerLeft(this);
     }
 
@@ -450,7 +472,7 @@ internal sealed partial class GroupWindow : IDisposable
         var cue = _mergeContact.HasValue ? GroupDropCue.Merge : contact.HasValue ? GroupDropCue.Add : GroupDropCue.None;
         bool hideHeader = _reflectedContact.HasValue;
         var palette = GroupPalette.ForTheme(_light);
-        uint borderColor = active ? 0xE4CAA8u : palette.Border;
+        uint borderColor = active ? 0xA8C7FAu : palette.Border;
         int transparency = GroupAppearanceSettings.ClampBackgroundTransparency(_previewTransparency ?? _appearance.BackgroundTransparency);
         _presentingBounds = true;
         try
@@ -478,7 +500,15 @@ internal sealed partial class GroupWindow : IDisposable
             case 0x0083:
             case 0x0085: return 0;
             case 0x0086: return 1;
-            case 0x0084: return 1;
+            case 0x0084:
+            {
+                var screenPoint = MousePoint(lp);
+                float cardScale = _cardScale > 0 ? _cardScale : 1f;
+                float localX = (screenPoint.X - _cardX) / cardScale;
+                float localY = (screenPoint.Y - _cardY) / cardScale;
+                return LayoutGeometry.ContainsRoundedRect(
+                    localX, localY, _cardWidth / cardScale, _cardHeight / cardScale, _cardRadius) ? 1 : -1;
+            }
             case 0x0201: BeginManipulation(MousePoint(lp)); return 0;
             case 0x0200:
                 if (!_captured)
@@ -504,15 +534,16 @@ internal sealed partial class GroupWindow : IDisposable
             case 0x0203:
                 EndManipulation(true);
                 var screen = ToScreen(MousePoint(lp));
-                // The first press already toggled the chevron.
-                if (HitTest(screen) == CollapseHit) return 0;
+                int doubleClickHit = HitTest(screen);
                 if (TabAtScreen(screen) is { } tab)
                     _actions.RenameGroup(tab, TabScreenBounds(tab));
-                else if (HitTest(screen) == 2)
+                else if (doubleClickHit == 2 && IsGroupTitleName(CardPoint(screen)))
                 {
                     var origin = CardToScreen(new(0, 0));
                     _actions.RenameGroup(Group.Id, new(origin.X, origin.Y, Bounds.Width, HeaderHeight));
                 }
+                else if (_collapseEnabled && _actions.CanEdit && doubleClickHit is 2 or MoveGripHit)
+                    ToggleCollapse();
                 else if (ItemAt(screen) is { } name) _actions.OpenItem(this, name);
                 return 0;
             case 0x02A3: // WM_MOUSELEAVE
@@ -527,7 +558,14 @@ internal sealed partial class GroupWindow : IDisposable
                 _wheelDelta %= 120;
                 Invalidate();
                 return 0;
-            case 0x0215: if (_captured && Win32.GetCapture() != Handle) EndManipulation(true); return 0;
+            case 0x0215:
+                // Another window, or a process at a higher integrity level such as Task Manager, can hold
+                // or take the mouse capture. While the button is still held, keep the gesture and let the
+                // polling timer follow the cursor instead of silently dropping the drag.
+                if (_captured && Win32.GetCapture() != Handle &&
+                    !_actions.IsPointerButtonHeld(DesktopMouse.PrimaryVirtualKey))
+                    EndManipulation(true);
+                return 0;
             case 0x001F: _titleMenuPressed = false; EndManipulation(true); return 0;
             case 0x0100 when wp == 0x1B && _captured: EndManipulation(true); return 0;
             case 0x0113 when wp == SnapGlowTimer:
@@ -539,12 +577,13 @@ internal sealed partial class GroupWindow : IDisposable
                 return 0;
             case 0x0113:
                 if (!_captured) return 0;
-                int secondaryButton = _dragButton == 0x01 ? 0x02 : 0x01;
-                if (Win32.GetAsyncKeyState(0x1B) < 0 || Win32.GetAsyncKeyState(secondaryButton) < 0)
+                int secondaryButton = _dragButton == DesktopMouse.LeftButton ?
+                    DesktopMouse.RightButton : DesktopMouse.LeftButton;
+                if (Win32.GetAsyncKeyState(0x1B) < 0 || _actions.IsPointerButtonHeld(secondaryButton))
                     EndManipulation(true);
                 else if (Win32.GetCursorPos(out var dragPointer) != 0)
                 {
-                    if (Win32.GetAsyncKeyState(_dragButton) >= 0)
+                    if (!_actions.IsPointerButtonHeld(_dragButton))
                     {
                         UpdateManipulation(dragPointer, allowDragStart: false);
                         EndManipulation(false, dragPointer);
@@ -577,7 +616,10 @@ internal sealed partial class GroupWindow : IDisposable
                 return 1;
             case 0x0005: if (!_presentingBounds) Invalidate(); return 0;
             case 0x031A:
-            case 0x0015: Invalidate(); return 0;
+            case 0x0015:
+                _grid.UpdateSelectionTheme();
+                Invalidate();
+                return 0;
             case 0x02E0:
                 uint previousDpi = _dpi;
                 _dpi = Math.Max(96u, (uint)(wp & 0xFFFF));
@@ -634,7 +676,13 @@ internal sealed partial class GroupWindow : IDisposable
                 }
                 return 0;
             case 0x007B: return 0;
-            case 0x0021: return 3;
+            case 0x0021: return 1; // MA_ACTIVATE: take the foreground back instead of eating the first click.
+            case 0x0046:
+                // A click may activate a group, but it must never raise it above Task Manager or a normal
+                // application; explicit placement always passes SWP_NOACTIVATE and keeps its own Z order.
+                var position = (Win32.WindowPosition*)lp;
+                if (lp != 0 && (position->Flags & 0x10) == 0) position->Flags |= 0x4; // SWP_NOZORDER
+                return 0;
             case 0x0010: return 0;
         }
         return null;

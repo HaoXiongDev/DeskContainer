@@ -163,7 +163,12 @@ internal sealed class DesktopTakeoverWatch(Process process, EventWaitHandle rest
         while (WaitHandle.WaitAny(signals, 600) == WaitHandle.WaitTimeout)
         {
             if (WindowVisibilityState.Read(view.IconWindow) is not { } current || current with { Visible = state.Visible } != state ||
-                current.Visible || !Win32.HasClass(view.ViewWindow, "SHELLDLL_DefView")) break;
+                !Win32.HasClass(view.ViewWindow, "SHELLDLL_DefView")) break;
+            if (current.Visible)
+            {
+                if (!state.Visible) break;
+                Win32.ShowWindow(view.IconWindow, 0);
+            }
         }
         return true;
     }

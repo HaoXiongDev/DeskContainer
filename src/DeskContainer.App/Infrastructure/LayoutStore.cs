@@ -74,7 +74,12 @@ internal sealed class LayoutStore
         return layout;
     }
 
-    public void Save(DesktopLayout layout)
+    public static byte[] SerializeBytes(DesktopLayout layout) =>
+        JsonSerializer.SerializeToUtf8Bytes(layout, LayoutJsonContext.Default.DesktopLayout);
+
+    public void Save(DesktopLayout layout) => SaveBytes(SerializeBytes(layout));
+
+    public void SaveBytes(byte[] utf8Json)
     {
         if (ReadOnly) throw new InvalidOperationException(Notice);
         Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
@@ -83,7 +88,7 @@ internal sealed class LayoutStore
         {
             using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
-                JsonSerializer.Serialize(stream, layout, LayoutJsonContext.Default.DesktopLayout);
+                stream.Write(utf8Json);
                 stream.Flush(true);
             }
             // Validate before replacing the last valid backup, especially after backup recovery.

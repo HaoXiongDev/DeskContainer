@@ -3,16 +3,16 @@
     <TargetFramework>$(DeskContainerWindowsTargetFramework)</TargetFramework>
     <SupportedOSPlatformVersion>$(DeskContainerWindowsMinimumVersion)</SupportedOSPlatformVersion>
     <IsAotCompatible>true</IsAotCompatible>
+    <!-- The executable projects select the Win2D runtime architecture. -->
+    <Win2DWarnNoPlatform>false</Win2DWarnNoPlatform>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Avalonia.Win32" Version="12.2.0" />
-    <PackageReference Include="Avalonia.Skia" Version="12.2.0" />
-    <PackageReference Include="Avalonia.HarfBuzz" Version="12.2.0" />
-    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.0" />
+    <PackageReference Include="Microsoft.Graphics.Win2D" Version="1.4.0" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.0" />
     <InternalsVisibleTo Include="DeskContainer.Tests" />
   </ItemGroup>
 </Project>

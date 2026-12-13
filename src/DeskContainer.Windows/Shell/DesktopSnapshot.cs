@@ -16,6 +16,8 @@ public sealed class DesktopSnapshot
     public required IReadOnlyList<DesktopItemFailure> Failures { get; init; }
 
     public bool AutoArrangeEnabled => View.AutoArrangeEnabled;
+
+    public bool SnapToGridEnabled => View.SnapToGridEnabled;
 }
 
 /// <summary>
@@ -37,6 +39,9 @@ public sealed class DesktopViewInfo
 
     /// <summary>Raw IFolderView::GetAutoArrange HRESULT (S_OK or S_FALSE).</summary>
     public required int AutoArrangeHResult { get; init; }
+
+    /// <summary>True when FWF_SNAPTOGRID is set in IFolderView2::GetCurrentFolderFlags.</summary>
+    public bool SnapToGridEnabled { get; init; }
 
     /// <summary>Horizontal icon spacing in Shell view coordinates; 0 when the read failed.</summary>
     public required int SpacingX { get; init; }

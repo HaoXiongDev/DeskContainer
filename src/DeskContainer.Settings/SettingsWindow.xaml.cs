@@ -1,17 +1,19 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Security;
-using Avalonia;
-using Avalonia.Controls;
-using Avalonia.Controls.Primitives;
-using Avalonia.Input;
-using Avalonia.Interactivity;
-using Avalonia.Layout;
-using Avalonia.Media;
-using Avalonia.Styling;
-using Avalonia.Threading;
 using DeskContainer.Core;
 using DeskContainer.Windows;
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using VirtualKey = Windows.System.VirtualKey;
+using Windows.UI;
+using WinRT.Interop;
+using IoPath = System.IO.Path;
 
 namespace DeskContainer.Settings;
 
@@ -22,55 +24,78 @@ public sealed partial class SettingsWindow : Window
     private readonly string _startupExecutable;
     private readonly nint _desktopOwner;
     private readonly Dictionary<Guid, GroupEditorRow> _editors = [];
-    private readonly DispatcherTimer _transparencySaveTimer;
-    private readonly DispatcherTimer _statusHideTimer;
-    private readonly SolidColorBrush _previewBorderBrush = new();
-    private readonly SolidColorBrush _previewHeaderBrush = new();
-    private readonly SolidColorBrush _previewBodyBrush = new();
-    private readonly SolidColorBrush _previewTitleBrush = new();
+    private readonly DispatcherQueueTimer _transparencySaveTimer;
+    private readonly DispatcherQueueTimer _snapSaveTimer;
+    private readonly DispatcherQueueTimer _statusHideTimer;
+    private readonly SearchSettingEntry[] _searchEntries;
     private AppSettings _currentSettings;
     private GroupTheme _theme;
     private int _suppressDepth;
+    private int _currentNavigationIndex = -1;
     private bool _transparencyDirty;
+    private bool _snapDirty;
     private bool _dialogOpen;
 
     public SettingsWindow(string configPath, string layoutPath, nint desktopOwner)
     {
         _configPath = configPath;
         _layoutPath = layoutPath;
-        _startupExecutable = Path.Combine(Path.GetDirectoryName(configPath)!, "DeskContainer.exe");
+        _startupExecutable = IoPath.Combine(IoPath.GetDirectoryName(configPath)!, "DeskContainer.exe");
         _desktopOwner = desktopOwner;
-        RunSuppressed(() => InitializeComponent());
 
-        Icon = new WindowIcon(Path.Combine(AppContext.BaseDirectory, "DeskContainer.ico"));
+        _transparencySaveTimer = CreateTimer(220, FlushPendingTransparency);
+        _snapSaveTimer = CreateTimer(220, FlushPendingSnap);
+        _statusHideTimer = CreateTimer(3500, HideStatus);
+        _currentSettings = AppSettingsStore.LoadOrCreate(IoPath.GetDirectoryName(_configPath)!, out string? notice);
+
+        RunSuppressed(InitializeComponent);
         BackgroundTransparency.Maximum = GroupAppearanceSettings.MaximumBackgroundTransparency;
         ConfigPathText.Text = _configPath;
-        ToolTip.SetTip(ConfigPathText, _configPath);
+        ToolTipService.SetToolTip(ConfigPathText, _configPath);
+        _searchEntries =
+        [
+            new("背景透明度", "透明度 预览 背景 半透明", 0, RowOpacity, BackgroundTransparency),
+            new("主题", "主题 外观 浅色 深色 自动 跟随系统", 0, RowTheme, ThemeSelector),
+            new("圆角样式", "圆角 直角 边框", 0, RowCorner, CornerStyleSegmented),
+            new("启用边缘吸附", "吸附 对齐 边缘 布局", 1, RowSnap, SnapEnabled),
+            new("显示吸附光效", "光效 高亮 吸附", 1, GlowRow, GlowEnabled),
+            new("间距与距离微调", "间距 吸附距离 脱离距离 微调", 1, SnapAdvancedExpander, SnapAdvancedExpander),
+            new("折叠设置", "折叠 收起 展开 双击 标题栏 动画速度", 1, CollapseDetailsExpander, CollapseDetailsExpander),
+            new("新建分组默认尺寸", "尺寸 宽度 高度 默认大小", 1, RowSize, GroupWidth),
+            new("桌面分组重命名", "分组 名称 标题 重命名 管理", 2, GroupsCard),
+            new("登录 Windows 时自动启动", "开机 启动 自启 登录 windows", 3, RowAutoStart, LaunchAtSignIn),
+            new("配置文件目录", "配置 json 目录 路径 维护", 3, RowConfig),
+            new("恢复默认设置", "重置 默认 恢复 还原", 3, RowReset),
+        ];
 
-        _transparencySaveTimer = new DispatcherTimer();
-        _transparencySaveTimer.Interval = TimeSpan.FromMilliseconds(220);
-        _transparencySaveTimer.Tick += (_, _) => FlushPendingTransparency();
-
-        _statusHideTimer = new DispatcherTimer();
-        _statusHideTimer.Interval = TimeSpan.FromMilliseconds(3500);
-        _statusHideTimer.Tick += (_, _) => HideStatus();
-
-        SizeAndCenterWindow();
-        SizeChanged += OnWindowSizeChanged;
-        UpdateLayoutDensity(Width);
         BackgroundTransparency.PointerCaptureLost += (_, _) => FlushPendingTransparency();
         BackgroundTransparency.LostFocus += (_, _) => FlushPendingTransparency();
+        foreach (var slider in new[] { SnapGap, SnapDistance, ReleaseDistance })
+        {
+            slider.PointerCaptureLost += (_, _) => FlushPendingSnap();
+            slider.LostFocus += (_, _) => FlushPendingSnap();
+        }
 
-        CurrentPreview.BorderBrush = _previewBorderBrush;
-        CurrentPreviewHeader.Background = _previewHeaderBrush;
-        CurrentPreviewBody.Background = _previewBodyBrush;
-        PreviewTitle.Foreground = _previewTitleBrush;
+        if (DesktopCoordinates.GetMonitorAtCursor() is { } monitor)
+        {
+            var workArea = monitor.WorkArea;
+            var bounds = new LayoutRect(workArea.Left, workArea.Top, workArea.Width, workArea.Height)
+                .CenteredWindow(LayoutScale.ToPixels(960, monitor.Dpi),
+                    LayoutScale.ToPixels(690, monitor.Dpi), LayoutScale.ToPixels(16, monitor.Dpi));
+            AppWindow.MoveAndResize(new global::Windows.Graphics.RectInt32(bounds.Left, bounds.Top, bounds.Width, bounds.Height));
+        }
 
-        _currentSettings = AppSettingsStore.LoadOrCreate(Path.GetDirectoryName(_configPath)!, out string? notice);
-        Display(_currentSettings);
-        Navigation.SelectedIndex = 0;
-        ActualThemeVariantChanged += (_, _) => UpdateTransparencyPreview();
+        string icon = IoPath.Combine(AppContext.BaseDirectory, "DeskContainer.ico");
+        if (File.Exists(icon))
+        {
+            AppWindow.SetIcon(icon);
+        }
+
+        SystemBackdrop = new MicaBackdrop();
         Closed += OnWindowClosed;
+        Display(_currentSettings);
+        Navigation.SelectedItem = Navigation.MenuItems[0];
+        Navigate(0);
 
         if (notice is not null)
         {
@@ -80,56 +105,39 @@ public sealed partial class SettingsWindow : Window
 
     private bool IsSuppressed => _suppressDepth > 0;
 
-    private void SizeAndCenterWindow()
+    private DispatcherQueueTimer CreateTimer(int milliseconds, Action callback)
     {
-        if (DesktopCoordinates.GetMonitorAtCursor() is not { } monitor)
+        var timer = DispatcherQueue.CreateTimer();
+        timer.Interval = TimeSpan.FromMilliseconds(milliseconds);
+        timer.IsRepeating = false;
+        timer.Tick += (_, _) => callback();
+        return timer;
+    }
+
+    private void OnNavigationChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
+    {
+        if (!IsSuppressed && args.SelectedItem is NavigationViewItem { Tag: string tag } && int.TryParse(tag, out int page))
         {
-            WindowStartupLocation = WindowStartupLocation.CenterScreen;
-            return;
+            Navigate(page);
         }
-
-        var workArea = monitor.WorkArea;
-        uint dpi = monitor.Dpi;
-        var bounds = new LayoutRect(workArea.Left, workArea.Top, workArea.Width, workArea.Height)
-            .CenteredWindow(LayoutScale.ToPixels((int)Width, dpi), LayoutScale.ToPixels((int)Height, dpi), LayoutScale.ToPixels(16, dpi));
-        Width = bounds.Width * 96.0 / dpi;
-        Height = bounds.Height * 96.0 / dpi;
-        Position = new PixelPoint(bounds.Left, bounds.Top);
     }
 
-    private void OnWindowSizeChanged(object? sender, SizeChangedEventArgs args) => UpdateLayoutDensity(args.NewSize.Width);
-
-    private void UpdateLayoutDensity(double width)
+    private void Navigate(int page)
     {
-        bool compact = width < 780;
-        Classes.Set("compact", compact);
-        PageContainer.Padding = compact ? new Thickness(22, 20, 22, 26) : new Thickness(36, 28, 36, 36);
-    }
-
-    private void OnWindowClosed(object? sender, EventArgs args)
-    {
-        _transparencySaveTimer.Stop();
-        _statusHideTimer.Stop();
-        FlushPendingTransparency();
-        CommitPendingGroupEdits();
-        PostPreview(0);
-    }
-
-    private void OnNavigationChanged(object? sender, SelectionChangedEventArgs args)
-    {
-        if (IsSuppressed || !ReferenceEquals(args.Source, Navigation))
+        if (_currentNavigationIndex == page)
         {
             return;
         }
 
         CommitPendingGroupEdits();
         FlushPendingTransparency();
-
-        int page = Navigation.SelectedIndex;
-        AppearancePage.IsVisible = page == 0;
-        LayoutPage.IsVisible = page == 1;
-        GroupsPage.IsVisible = page == 2;
-        GeneralPage.IsVisible = page == 3;
+        FlushPendingSnap();
+        _currentNavigationIndex = page;
+        AppearancePage.Visibility = page == 0 ? Visibility.Visible : Visibility.Collapsed;
+        LayoutPage.Visibility = page == 1 ? Visibility.Visible : Visibility.Collapsed;
+        GroupsPage.Visibility = page == 2 ? Visibility.Visible : Visibility.Collapsed;
+        GeneralPage.Visibility = page == 3 ? Visibility.Visible : Visibility.Collapsed;
+        ContentScroll.ChangeView(null, 0, null, disableAnimation: true);
 
         if (page == 2)
         {
@@ -139,48 +147,116 @@ public sealed partial class SettingsWindow : Window
         {
             RefreshStartupRegistration();
         }
+    }
 
-        ContentScroll.Offset = default;
+    private void OnSearchTextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
+    {
+        if (args.Reason == AutoSuggestionBoxTextChangeReason.UserInput)
+        {
+            sender.ItemsSource = Search(sender.Text).Select(entry => entry.Title).ToArray();
+        }
+    }
+
+    private void OnSearchSubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
+    {
+        var entry = args.ChosenSuggestion is string title
+            ? _searchEntries.FirstOrDefault(item => item.Title == title)
+            : Search(args.QueryText).FirstOrDefault();
+        if (entry is null)
+        {
+            return;
+        }
+
+        Navigation.SelectedItem = Navigation.MenuItems[entry.PageIndex];
+        Navigate(entry.PageIndex);
+        if (entry.Target is Expander expander && expander.IsEnabled)
+        {
+            expander.IsExpanded = true;
+        }
+
+        RootGrid.UpdateLayout();
+        entry.Target.StartBringIntoView();
+        entry.FocusTarget?.Focus(FocusState.Programmatic);
+    }
+
+    private IEnumerable<SearchSettingEntry> Search(string query)
+    {
+        var tokens = query.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return tokens.Length == 0 ? [] : _searchEntries.Where(entry => tokens.All(token =>
+            entry.Title.Contains(token, StringComparison.OrdinalIgnoreCase) ||
+            entry.Keywords.Contains(token, StringComparison.OrdinalIgnoreCase)));
+    }
+
+    private void OnWindowClosed(object sender, WindowEventArgs args)
+    {
+        _statusHideTimer.Stop();
+        FlushPendingTransparency();
+        FlushPendingSnap();
+        CommitPendingGroupEdits();
+        PostPreview(0);
     }
 
     private void Display(AppSettings settings)
     {
         RunSuppressed(() =>
         {
-            LaunchAtSignIn.IsChecked = settings.LaunchAtSignIn;
-            SnapEnabled.IsChecked = settings.GroupSnap.Enabled;
-            GlowEnabled.IsChecked = settings.GroupSnap.GlowEnabled;
+            LaunchAtSignIn.IsOn = settings.LaunchAtSignIn;
+            SnapEnabled.IsOn = settings.GroupSnap.Enabled;
+            GlowEnabled.IsOn = settings.GroupSnap.GlowEnabled;
             PopulateCollapseSettings(settings);
+
+            SnapGap.Maximum = Math.Max(32, settings.GroupSnap.GapDip);
+            SnapDistance.Maximum = Math.Max(40, settings.GroupSnap.SnapDistanceDip);
+            ReleaseDistance.Maximum = Math.Max(60, settings.GroupSnap.ReleaseDistanceDip);
+            ReleaseDistance.Minimum = 0;
+
             SnapGap.Value = settings.GroupSnap.GapDip;
             SnapDistance.Value = settings.GroupSnap.SnapDistanceDip;
             ReleaseDistance.Minimum = settings.GroupSnap.SnapDistanceDip;
             ReleaseDistance.Value = settings.GroupSnap.ReleaseDistanceDip;
+            UpdateSnapReadouts(settings.GroupSnap.GapDip, settings.GroupSnap.SnapDistanceDip, settings.GroupSnap.ReleaseDistanceDip);
+
             GroupWidth.Value = settings.NewGroup.WidthDip;
             GroupHeight.Value = settings.NewGroup.HeightDip;
 
             var appearance = settings.ResolveAppearance();
             _theme = appearance.Theme;
-            ThemeChoice.SelectedIndex = (int)appearance.Theme;
-            CornerStyle.SelectedIndex = GroupAppearanceSettings.GetCornerRadiusDip(appearance.CornerStyle) > 0 ? 1 : 0;
+            CornerStyleSegmented.SelectedIndex = GroupAppearanceSettings.GetCornerRadiusDip(appearance.CornerStyle) > 0 ? 0 : 1;
             BackgroundTransparency.Value = GroupAppearanceSettings.ClampBackgroundTransparency(appearance.BackgroundTransparency);
         });
 
         _transparencyDirty = false;
         _transparencySaveTimer.Stop();
+        _snapDirty = false;
+        _snapSaveTimer.Stop();
         UpdateSnapDependentState();
         UpdateSnapSummary(settings.GroupSnap.GapDip, settings.GroupSnap.SnapDistanceDip, settings.GroupSnap.ReleaseDistanceDip);
         ApplyTheme();
     }
 
-    private void OnThemeChanged(object? sender, SelectionChangedEventArgs args)
+    private void OnThemeChanged(object sender, SelectionChangedEventArgs args)
     {
-        if (IsSuppressed || ThemeChoice.SelectedIndex < 0)
+        if (IsSuppressed || ThemeSelector.SelectedIndex < 0)
         {
             return;
         }
 
+        var next = ThemeSelector.SelectedIndex switch
+        {
+            1 => GroupTheme.Light,
+            2 => GroupTheme.Dark,
+            _ => GroupTheme.System,
+        };
+
+        if (next != _theme)
+        {
+            SetThemeWithPersistence(next);
+        }
+    }
+
+    private bool SetThemeWithPersistence(GroupTheme nextTheme)
+    {
         var previousTheme = _theme;
-        var nextTheme = (GroupTheme)ThemeChoice.SelectedIndex;
         _theme = nextTheme;
         ApplyTheme();
 
@@ -188,38 +264,41 @@ public sealed partial class SettingsWindow : Window
         if (!TryPersist(current => WithAppearance(current, theme: nextTheme, transparency: transparency)))
         {
             _theme = previousTheme;
-            RunSuppressed(() => ThemeChoice.SelectedIndex = (int)previousTheme);
             ApplyTheme();
+            return false;
         }
+
+        return true;
     }
 
-    private void OnCornerStyleChanged(object? sender, SelectionChangedEventArgs args)
+    private void OnCornerStyleChanged(object sender, SelectionChangedEventArgs args)
     {
-        if (IsSuppressed || CornerStyle.SelectedIndex < 0)
+        int selectedIndex = ((ComboBox)sender).SelectedIndex;
+        if (IsSuppressed || selectedIndex < 0)
         {
             return;
         }
 
         var previousCorner = _currentSettings.ResolveAppearance().CornerStyle;
-        var nextCorner = CornerStyle.SelectedIndex == 0 ? GroupCornerStyle.Square : GroupCornerStyle.Small;
+        var nextCorner = selectedIndex == 0 ? GroupCornerStyle.Small : GroupCornerStyle.Square;
         UpdateTransparencyPreview();
 
         int transparency = FlushPendingTransparencyValue();
         if (!TryPersist(current => WithAppearance(current, cornerStyle: nextCorner, transparency: transparency)))
         {
-            RunSuppressed(() => CornerStyle.SelectedIndex = GroupAppearanceSettings.GetCornerRadiusDip(previousCorner) > 0 ? 1 : 0);
+            RunSuppressed(() => CornerStyleSegmented.SelectedIndex = GroupAppearanceSettings.GetCornerRadiusDip(previousCorner) > 0 ? 0 : 1);
             UpdateTransparencyPreview();
         }
     }
 
     private void OnTransparencyChanged(object? sender, RangeBaseValueChangedEventArgs args)
     {
-        UpdateTransparencyPreview();
         if (IsSuppressed)
         {
             return;
         }
 
+        UpdateTransparencyPreview();
         _transparencyDirty = true;
         PostPreview((nuint)Math.Round(args.NewValue) + 1);
         _transparencySaveTimer.Stop();
@@ -260,18 +339,26 @@ public sealed partial class SettingsWindow : Window
 
     private void ApplyTheme()
     {
-        RequestedThemeVariant = _theme switch
+        RootGrid.RequestedTheme = _theme switch
         {
-            GroupTheme.Light => ThemeVariant.Light,
-            GroupTheme.Dark => ThemeVariant.Dark,
-            _ => ThemeVariant.Default,
+            GroupTheme.Light => ElementTheme.Light,
+            GroupTheme.Dark => ElementTheme.Dark,
+            _ => ElementTheme.Default,
         };
+        RunSuppressed(() => ThemeSelector.SelectedIndex = _theme switch
+        {
+            GroupTheme.Light => 1,
+            GroupTheme.Dark => 2,
+            _ => 0,
+        });
         UpdateTransparencyPreview();
     }
 
+    private void OnActualThemeChanged(FrameworkElement sender, object args) => UpdateTransparencyPreview();
+
     private void UpdateTransparencyPreview()
     {
-        if (CurrentPreview is null)
+        if (IsSuppressed || CurrentPreview is null)
         {
             return;
         }
@@ -279,22 +366,20 @@ public sealed partial class SettingsWindow : Window
         int percent = GroupAppearanceSettings.ClampBackgroundTransparency((int)Math.Round(BackgroundTransparency.Value));
         TransparencyValue.Text = $"{percent}%";
 
-        bool light = ActualThemeVariant == ThemeVariant.Light;
+        bool light = RootGrid.ActualTheme == ElementTheme.Light;
         var palette = GroupPalette.ForTheme(light);
         byte bodyAlpha = (byte)GroupAppearanceSettings.GetBackgroundAlpha(percent);
         byte headerAlpha = (byte)GroupAppearanceSettings.GetTitleBarAlpha(percent);
-        Classes.Set("previewLightText", !light || bodyAlpha < 160);
-
-        int radius = GroupAppearanceSettings.GetCornerRadiusDip(CornerStyle.SelectedIndex == 1 ? GroupCornerStyle.Small : GroupCornerStyle.Square);
+        int radius = CornerStyleSegmented.SelectedIndex == 0 ? 12 : 2;
         CurrentPreview.CornerRadius = new CornerRadius(radius);
         CurrentPreviewHeader.CornerRadius = new CornerRadius(radius, radius, 0, 0);
         CurrentPreviewBody.CornerRadius = new CornerRadius(0, 0, radius, radius);
-
-        _previewBorderBrush.Color = ToColor(palette.Border, 255);
-        _previewHeaderBrush.Color = ToColor(palette.Header, headerAlpha);
-        _previewBodyBrush.Color = ToColor(palette.Body, bodyAlpha);
-        _previewTitleBrush.Color = ToColor(palette.Text, 255);
-
+        CurrentPreview.BorderBrush = new SolidColorBrush(light ? Color.FromArgb(196, 255, 255, 255) : Color.FromArgb(52, 255, 255, 255));
+        CurrentPreviewHeader.Background = new SolidColorBrush(ToColor(palette.Header, headerAlpha));
+        CurrentPreviewBody.Background = new SolidColorBrush(ToColor(palette.Body, bodyAlpha));
+        var titleBrush = new SolidColorBrush(ToColor(palette.Text, 255));
+        PreviewTitle.Foreground = titleBrush;
+        PreviewCount.Foreground = titleBrush;
     }
 
     private void OnSnapEnabledToggled(object? sender, RoutedEventArgs args)
@@ -304,11 +389,11 @@ public sealed partial class SettingsWindow : Window
             return;
         }
 
-        bool enabled = SnapEnabled.IsChecked == true;
+        bool enabled = SnapEnabled.IsOn;
         UpdateSnapDependentState();
         if (!TryPersist(current => WithGroupSnap(current, enabled: enabled)))
         {
-            RunSuppressed(() => SnapEnabled.IsChecked = !enabled);
+            RunSuppressed(() => SnapEnabled.IsOn = !enabled);
             UpdateSnapDependentState();
         }
     }
@@ -320,18 +405,18 @@ public sealed partial class SettingsWindow : Window
             return;
         }
 
-        bool enabled = GlowEnabled.IsChecked == true;
+        bool enabled = GlowEnabled.IsOn;
         if (!TryPersist(current => WithGroupSnap(current, glowEnabled: enabled)))
         {
-            RunSuppressed(() => GlowEnabled.IsChecked = !enabled);
+            RunSuppressed(() => GlowEnabled.IsOn = !enabled);
         }
     }
 
     private void UpdateSnapDependentState()
     {
-        bool enabled = SnapEnabled.IsChecked == true;
+        bool enabled = SnapEnabled.IsOn;
         GlowEnabled.IsEnabled = enabled;
-        GlowCard.Opacity = enabled ? 1.0 : 0.55;
+        GlowRow.Opacity = enabled ? 1.0 : 0.48;
         SnapAdvancedExpander.IsEnabled = enabled;
         if (!enabled)
         {
@@ -339,31 +424,46 @@ public sealed partial class SettingsWindow : Window
         }
     }
 
-    private void OnSnapNumberChanged(object? sender, NumericUpDownValueChangedEventArgs args)
+    private void OnSnapSliderChanged(object? sender, RangeBaseValueChangedEventArgs args)
     {
         if (IsSuppressed)
         {
             return;
         }
 
-        if (SnapGap.Value is not { } gapValue || SnapDistance.Value is not { } snapValue || ReleaseDistance.Value is not { } releaseValue)
-        {
-            return;
-        }
-
-        int gap = ClampToInt(gapValue, 0, 10_000);
-        int snapDistance = ClampToInt(snapValue, 0, 10_000);
-        int releaseDistance = ClampToInt(releaseValue, snapDistance, 10_000);
+        int gap = ClampToInt(Math.Round(SnapGap.Value), 0, 10_000);
+        int snapDistance = ClampToInt(Math.Round(SnapDistance.Value), 0, 10_000);
+        int releaseDistance = ClampToInt(Math.Round(ReleaseDistance.Value), snapDistance, 10_000);
 
         RunSuppressed(() =>
         {
             ReleaseDistance.Minimum = snapDistance;
-            if (SnapGap.Value != gap) SnapGap.Value = gap;
-            if (SnapDistance.Value != snapDistance) SnapDistance.Value = snapDistance;
-            if (ReleaseDistance.Value != releaseDistance) ReleaseDistance.Value = releaseDistance;
+            if ((int)Math.Round(ReleaseDistance.Value) != releaseDistance)
+            {
+                ReleaseDistance.Value = releaseDistance;
+            }
         });
 
+        UpdateSnapReadouts(gap, snapDistance, releaseDistance);
         UpdateSnapSummary(gap, snapDistance, releaseDistance);
+
+        _snapDirty = true;
+        _snapSaveTimer.Stop();
+        _snapSaveTimer.Start();
+    }
+
+    private void FlushPendingSnap()
+    {
+        _snapSaveTimer.Stop();
+        if (!_snapDirty)
+        {
+            return;
+        }
+
+        _snapDirty = false;
+        int gap = ClampToInt(Math.Round(SnapGap.Value), 0, 10_000);
+        int snapDistance = ClampToInt(Math.Round(SnapDistance.Value), 0, 10_000);
+        int releaseDistance = ClampToInt(Math.Round(ReleaseDistance.Value), snapDistance, 10_000);
 
         var previous = _currentSettings.GroupSnap;
         if (gap == previous.GapDip && snapDistance == previous.SnapDistanceDip && releaseDistance == previous.ReleaseDistanceDip)
@@ -377,26 +477,66 @@ public sealed partial class SettingsWindow : Window
         }
     }
 
+    private void UpdateSnapReadouts(int gap, int snapDistance, int releaseDistance)
+    {
+        SnapGapValue.Text = $"{gap} px";
+        SnapDistanceValue.Text = $"{snapDistance} px";
+        ReleaseDistanceValue.Text = $"{releaseDistance} px";
+    }
+
+    private void RestoreSnapNumbers(GroupSnapSettings snap)
+    {
+        RunSuppressed(() =>
+        {
+            ReleaseDistance.Minimum = 0;
+            SnapGap.Value = snap.GapDip;
+            SnapDistance.Value = snap.SnapDistanceDip;
+            ReleaseDistance.Minimum = snap.SnapDistanceDip;
+            ReleaseDistance.Value = snap.ReleaseDistanceDip;
+        });
+        UpdateSnapReadouts(snap.GapDip, snap.SnapDistanceDip, snap.ReleaseDistanceDip);
+        UpdateSnapSummary(snap.GapDip, snap.SnapDistanceDip, snap.ReleaseDistanceDip);
+    }
+
+    private void UpdateSnapSummary(int gap, int snapDistance, int releaseDistance) =>
+        SnapSummaryText.Text = $"间距 {gap} px · 吸附 {snapDistance} px · 脱离 {releaseDistance} px";
+
     private void PopulateCollapseSettings(AppSettings settings)
     {
-        CollapseEnabled.IsChecked = settings.EnableCollapse;
-        CollapseSpeed.IsEnabled = settings.EnableCollapse;
-        CollapseSpeed.SelectedIndex = (int)settings.CollapseAnimationSpeed;
+        CollapseEnabled.IsOn = settings.EnableCollapse;
+        CollapseSpeedSegmented.IsEnabled = settings.EnableCollapse;
+        CollapseSpeedSegmented.Opacity = settings.EnableCollapse ? 1.0 : 0.48;
+        CollapseSpeedSegmented.SelectedIndex = settings.CollapseAnimationSpeed == CollapseAnimationSpeed.Fast ? 0 : 1;
+        string speed = settings.CollapseAnimationSpeed == CollapseAnimationSpeed.Fast ? "快速" : "适中";
+        CollapseSummaryText.Text = settings.EnableCollapse ? $"已开启 · 动画速度 {speed}" : "已关闭";
     }
 
     private void OnCollapseEnabledChanged(object? sender, RoutedEventArgs args)
     {
-        if (IsSuppressed || CollapseEnabled.IsChecked == _currentSettings.EnableCollapse) return;
-        bool enabled = CollapseEnabled.IsChecked == true;
+        if (IsSuppressed || CollapseEnabled.IsOn == _currentSettings.EnableCollapse)
+        {
+            return;
+        }
+
+        bool enabled = CollapseEnabled.IsOn;
         TryPersist(current => WithCollapse(current, enabled, current.CollapseAnimationSpeed));
         RunSuppressed(() => PopulateCollapseSettings(_currentSettings));
     }
 
-    private void OnCollapseSpeedChanged(object? sender, SelectionChangedEventArgs args)
+    private void OnCollapseSpeedChanged(object sender, SelectionChangedEventArgs args)
     {
-        if (IsSuppressed || CollapseSpeed.SelectedIndex < 0) return;
-        var speed = (CollapseAnimationSpeed)CollapseSpeed.SelectedIndex;
-        if (speed == _currentSettings.CollapseAnimationSpeed) return;
+        int selectedIndex = ((ComboBox)sender).SelectedIndex;
+        if (IsSuppressed || selectedIndex < 0)
+        {
+            return;
+        }
+
+        var speed = selectedIndex == 0 ? CollapseAnimationSpeed.Fast : CollapseAnimationSpeed.Moderate;
+        if (speed == _currentSettings.CollapseAnimationSpeed)
+        {
+            return;
+        }
+
         TryPersist(current => WithCollapse(current, current.EnableCollapse, speed));
         RunSuppressed(() => PopulateCollapseSettings(_currentSettings));
     }
@@ -413,15 +553,15 @@ public sealed partial class SettingsWindow : Window
             Groups = current.Groups,
         };
 
-    private void OnNewGroupSizeChanged(object? sender, NumericUpDownValueChangedEventArgs args)
+    private void OnNewGroupSizeChanged(object? sender, NumberBoxValueChangedEventArgs args)
     {
-        if (IsSuppressed || GroupWidth.Value is not { } widthValue || GroupHeight.Value is not { } heightValue)
+        if (IsSuppressed || double.IsNaN(GroupWidth.Value) || double.IsNaN(GroupHeight.Value))
         {
             return;
         }
 
-        int width = ClampToInt(widthValue, 140, 10_000);
-        int height = ClampToInt(heightValue, 100, 10_000);
+        int width = ClampToInt(GroupWidth.Value, 140, 10_000);
+        int height = ClampToInt(GroupHeight.Value, 100, 10_000);
 
         RunSuppressed(() =>
         {
@@ -445,37 +585,19 @@ public sealed partial class SettingsWindow : Window
         }
     }
 
-    private void OnNumericUpDownLostFocus(object? sender, RoutedEventArgs args)
+    private void OnNumberBoxLostFocus(object? sender, RoutedEventArgs args)
     {
-        if (sender is not NumericUpDown { Value: null } box)
+        if (sender is not NumberBox box || !double.IsNaN(box.Value))
         {
             return;
         }
 
         RunSuppressed(() =>
         {
-            if (ReferenceEquals(box, SnapGap)) box.Value = _currentSettings.GroupSnap.GapDip;
-            else if (ReferenceEquals(box, SnapDistance)) box.Value = _currentSettings.GroupSnap.SnapDistanceDip;
-            else if (ReferenceEquals(box, ReleaseDistance)) box.Value = _currentSettings.GroupSnap.ReleaseDistanceDip;
-            else if (ReferenceEquals(box, GroupWidth)) box.Value = _currentSettings.NewGroup.WidthDip;
+            if (ReferenceEquals(box, GroupWidth)) box.Value = _currentSettings.NewGroup.WidthDip;
             else if (ReferenceEquals(box, GroupHeight)) box.Value = _currentSettings.NewGroup.HeightDip;
         });
     }
-
-    private void RestoreSnapNumbers(GroupSnapSettings snap)
-    {
-        RunSuppressed(() =>
-        {
-            SnapGap.Value = snap.GapDip;
-            SnapDistance.Value = snap.SnapDistanceDip;
-            ReleaseDistance.Minimum = snap.SnapDistanceDip;
-            ReleaseDistance.Value = snap.ReleaseDistanceDip;
-        });
-        UpdateSnapSummary(snap.GapDip, snap.SnapDistanceDip, snap.ReleaseDistanceDip);
-    }
-
-    private void UpdateSnapSummary(int gap, int snapDistance, int releaseDistance) =>
-        SnapSummaryText.Text = $"间距 {gap} px · 吸附 {snapDistance} px · 脱离 {releaseDistance} px";
 
     private void OnLaunchAtSignInToggled(object? sender, RoutedEventArgs args)
     {
@@ -484,18 +606,26 @@ public sealed partial class SettingsWindow : Window
             return;
         }
 
-        bool enabled = LaunchAtSignIn.IsChecked == true;
+        bool enabled = LaunchAtSignIn.IsOn;
+        bool saved = false;
         try
         {
-            if (!TryPersist(current => WithLaunchAtSignIn(current, enabled),
-                    (_, updated) => SignInStartup.Apply(_startupExecutable, updated.LaunchAtSignIn)))
+            saved = TryPersist(
+                current => WithLaunchAtSignIn(current, enabled),
+                (_, updated) => SignInStartup.Apply(_startupExecutable, updated.LaunchAtSignIn));
+            if (!saved)
             {
-                RunSuppressed(() => LaunchAtSignIn.IsChecked = !enabled);
+                RunSuppressed(() => LaunchAtSignIn.IsOn = !enabled);
             }
         }
         finally
         {
             RefreshStartupRegistration();
+        }
+
+        if (saved)
+        {
+            ShowHud(enabled ? "已开启登录时自动启动" : "已关闭登录时自动启动");
         }
     }
 
@@ -547,16 +677,16 @@ public sealed partial class SettingsWindow : Window
         }
     }
 
-    private void HideStartupStatusBar() => StartupStatusBar.IsVisible = false;
+    private void HideStartupStatusBar() => StartupStatusBar.IsOpen = false;
 
     private void ShowStartupActionBar(StatusSeverity severity, string title, string message, string? actionText = null)
     {
-        StartupStatusTitle.Text = title;
-        StartupStatusTitle.Classes.Set("error", severity == StatusSeverity.Error);
-        StartupStatusMessage.Text = message;
+        StartupStatusBar.Title = title;
+        StartupStatusBar.Severity = GetSeverity(severity);
+        StartupStatusBar.Message = message;
         StartupAction.Content = actionText;
-        StartupAction.IsVisible = actionText is not null;
-        StartupStatusBar.IsVisible = true;
+        StartupAction.Visibility = actionText is null ? Visibility.Collapsed : Visibility.Visible;
+        StartupStatusBar.IsOpen = true;
     }
 
     private void OnRepairStartupRegistration(object? sender, RoutedEventArgs args) => RepairStartupRegistration();
@@ -566,9 +696,10 @@ public sealed partial class SettingsWindow : Window
         if (TryPersist(current => WithLaunchAtSignIn(current, true),
                 (_, _) => SignInStartup.Apply(_startupExecutable, true)))
         {
-            RunSuppressed(() => LaunchAtSignIn.IsChecked = true);
-            ShowStatus("已更新开机启动项", "已配置为从当前便携目录登录启动。", StatusSeverity.Success);
+            RunSuppressed(() => LaunchAtSignIn.IsOn = true);
+            ShowHud("已更新开机启动项");
         }
+
         RefreshStartupRegistration();
     }
 
@@ -581,16 +712,18 @@ public sealed partial class SettingsWindow : Window
                 Process.Start(new ProcessStartInfo("explorer.exe")
                 {
                     Arguments = $"/select,\"{_configPath}\"",
-                });
+                })?.Dispose();
             }
             else
             {
-                string directory = Path.GetDirectoryName(_configPath) ?? AppContext.BaseDirectory;
+                string directory = IoPath.GetDirectoryName(_configPath) ?? AppContext.BaseDirectory;
                 Process.Start(new ProcessStartInfo("explorer.exe")
                 {
                     Arguments = $"\"{directory}\"",
-                });
+                })?.Dispose();
             }
+
+            ShowHud("已在文件资源管理器中定位配置文件");
         }
         catch (Exception exception) when (exception is Win32Exception or IOException)
         {
@@ -614,6 +747,7 @@ public sealed partial class SettingsWindow : Window
             }
 
             FlushPendingTransparency();
+            FlushPendingSnap();
             if (TryPersist(
                     current => new AppSettings { Groups = new Dictionary<Guid, GroupPreferences>(current.Groups) },
                     (current, updated) => current.LaunchAtSignIn != updated.LaunchAtSignIn
@@ -622,7 +756,7 @@ public sealed partial class SettingsWindow : Window
             {
                 Display(_currentSettings);
                 RefreshStartupRegistration();
-                ShowStatus("已恢复默认设置", "", StatusSeverity.Success);
+                ShowHud("已恢复所有默认设置");
             }
         }
         finally
@@ -631,50 +765,11 @@ public sealed partial class SettingsWindow : Window
         }
     }
 
-    private Task<bool> ConfirmResetAsync()
-    {
-        var confirm = new Button { Content = "恢复默认" };
-        var cancel = new Button { Content = "取消", IsDefault = true, IsCancel = true };
-        var dialog = new Window
-        {
-            Title = "恢复默认设置？",
-            Width = 400,
-            SizeToContent = SizeToContent.Height,
-            CanResize = false,
-            ShowInTaskbar = false,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            RequestedThemeVariant = ActualThemeVariant,
-            Content = new StackPanel
-            {
-                Margin = new Thickness(24),
-                Spacing = 20,
-                Children =
-                {
-                    new TextBlock
-                    {
-                        Text = "这会将外观、布局与吸附、新建分组尺寸和开机启动恢复为默认设置。现有的桌面分组和文件不会被更改。",
-                        TextWrapping = TextWrapping.Wrap,
-                    },
-                    new StackPanel
-                    {
-                        Orientation = Orientation.Horizontal,
-                        HorizontalAlignment = HorizontalAlignment.Right,
-                        Spacing = 8,
-                        Children = { cancel, confirm },
-                    },
-                },
-            },
-        };
-        confirm.Click += (_, _) => dialog.Close(true);
-        cancel.Click += (_, _) => dialog.Close(false);
-        dialog.Opened += (_, _) => cancel.Focus();
-        return dialog.ShowDialog<bool>(this);
-    }
-
     private void OnRefreshGroups(object? sender, RoutedEventArgs args)
     {
         CommitPendingGroupEdits();
         LoadGroups(_currentSettings);
+        ShowHud("已同步最新桌面分组");
     }
 
     private void LoadGroups(AppSettings settings)
@@ -684,20 +779,21 @@ public sealed partial class SettingsWindow : Window
             var groups = AppSettingsStore.ReadGroups(_layoutPath);
             _editors.Clear();
             GroupEditors.Children.Clear();
-            GroupsCountHeader.Text = groups.Count > 0 ? $"桌面分组（{groups.Count}）" : "桌面分组";
+            GroupsCountHeader.Text = groups.Count > 0 ? $"桌面分组 ({groups.Count})" : "桌面分组";
 
             if (groups.Count == 0)
             {
-                GroupEditors.Children.Add(CreateEmptyGroupsCard());
+                GroupEditors.Children.Add(new TextBlock { Text = "暂无桌面分组。", Margin = new Thickness(0, 8, 0, 0) });
                 return;
             }
 
-            foreach (var group in groups)
+            for (int i = 0; i < groups.Count; i++)
             {
+                var group = groups[i];
                 settings.Groups.TryGetValue(group.Id, out var preferences);
                 var original = preferences ?? new GroupPreferences(group.Title);
-                var card = CreateGroupEditorCard(group.Id, original, out var row);
-                GroupEditors.Children.Add(card);
+                var rowControl = CreateGroupEditorRow(group.Id, original, group.Members.Count, out var row);
+                GroupEditors.Children.Add(rowControl);
                 _editors.Add(group.Id, row);
             }
         }
@@ -707,115 +803,60 @@ public sealed partial class SettingsWindow : Window
         }
     }
 
-    private Border CreateEmptyGroupsCard()
+    private async Task<bool> ConfirmResetAsync()
     {
-        var icon = new TextBlock
+        var dialog = new ContentDialog
         {
-            Text = "\uE8F1",
-            FontFamily = new FontFamily("Segoe MDL2 Assets"),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Classes = { "icon" },
+            XamlRoot = RootGrid.XamlRoot,
+            RequestedTheme = RootGrid.ActualTheme,
+            Title = "恢复默认设置？",
+            Content = "外观、布局和常规选项将恢复默认值。桌面分组及名称会保留。",
+            PrimaryButtonText = "恢复默认设置",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Close,
         };
-        var title = new TextBlock
-        {
-            Text = "当前桌面上还没有分组",
-            Classes = { "cardTitle" },
-            FontWeight = FontWeight.SemiBold,
-            HorizontalAlignment = HorizontalAlignment.Center,
-        };
-        var description = new TextBlock
-        {
-            Text = "右键点击系统托盘中的 DeskContainer 图标，选择“创建分组”即可开始整理桌面。",
-            Classes = { "secondary" },
-            HorizontalAlignment = HorizontalAlignment.Center,
-            TextAlignment = TextAlignment.Center,
-        };
-
-        return new Border
-        {
-            Classes = { "card" },
-            Padding = new Thickness(24, 28, 24, 28),
-            Child = new StackPanel
-            {
-                Spacing = 8,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Children = { icon, title, description },
-            },
-        };
+        return await dialog.ShowAsync() == ContentDialogResult.Primary;
     }
 
-    private Border CreateGroupEditorCard(Guid groupId, GroupPreferences original, out GroupEditorRow row)
+    private Border CreateGroupEditorRow(Guid groupId, GroupPreferences original, int itemCount, out GroupEditorRow row)
     {
-        var icon = new TextBlock
+        var caption = new TextBlock { Text = $"{itemCount} 项", VerticalAlignment = VerticalAlignment.Center };
+        var input = new TextBox { Text = original.Title, MaxLength = GroupTitleDialog.MaximumLength };
+        AutomationProperties.SetName(input, $"重命名 {original.Title}");
+        var save = new Button { Content = "保存", VerticalAlignment = VerticalAlignment.Center };
+        var error = new TextBlock { Text = "请输入分组名称。", Visibility = Visibility.Collapsed };
+        var editor = new GroupEditorRow(input, error, original);
+        row = editor;
+
+        save.Click += (_, _) => CommitGroupEditor(groupId, editor, showSavedFeedback: true);
+        input.KeyDown += (_, args) =>
         {
-            Text = "\uE8B7",
-            FontFamily = new FontFamily("Segoe MDL2 Assets"),
-            Classes = { "icon" },
+            if (args.Key == VirtualKey.Enter)
+            {
+                args.Handled = true;
+                CommitGroupEditor(groupId, editor, showSavedFeedback: true);
+            }
+            else if (args.Key == VirtualKey.Escape)
+            {
+                args.Handled = true;
+                input.Text = editor.Initial.Title;
+                error.Visibility = Visibility.Collapsed;
+            }
         };
 
-        var input = new TextBox
-        {
-            Text = original.Title,
-            MaxLength = GroupTitleDialog.MaximumLength,
-            PlaceholderText = "输入分组名称",
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-        };
-
-        var errorLabel = new TextBlock
-        {
-            Text = "分组名称不能为空，按 Esc 可恢复原名称",
-            Classes = { "error" },
-            IsVisible = false,
-        };
-
-        var editorStack = new StackPanel
-        {
-            Spacing = 4,
-            Children = { input, errorLabel },
-        };
-
-        var grid = new Grid { ColumnSpacing = 16 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var grid = new Grid { ColumnSpacing = 12 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-        Grid.SetColumn(icon, 0);
-        Grid.SetColumn(editorStack, 1);
-        grid.Children.Add(icon);
-        grid.Children.Add(editorStack);
-
-        var editorRow = new GroupEditorRow(input, errorLabel, original);
-        row = editorRow;
-
-        input.TextChanged += (_, _) =>
-        {
-            if (!string.IsNullOrWhiteSpace(input.Text))
-            {
-                editorRow.ErrorLabel.IsVisible = false;
-            }
-        };
-
-        input.KeyDown += (_, e) =>
-        {
-            if (e.Key == Key.Enter)
-            {
-                e.Handled = true;
-                CommitGroupEditor(groupId, editorRow, showSavedFeedback: true);
-            }
-            else if (e.Key == Key.Escape)
-            {
-                e.Handled = true;
-                editorRow.Input.Text = editorRow.Initial.Title;
-                editorRow.ErrorLabel.IsVisible = false;
-            }
-        };
-
-        input.LostFocus += (_, _) => CommitGroupEditor(groupId, editorRow, showSavedFeedback: false);
-
-        return new Border
-        {
-            Classes = { "card" },
-            Child = grid,
-        };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(caption, 1);
+        Grid.SetColumn(save, 2);
+        grid.Children.Add(input);
+        grid.Children.Add(caption);
+        grid.Children.Add(save);
+        var stack = new StackPanel { Spacing = 4 };
+        stack.Children.Add(grid);
+        stack.Children.Add(error);
+        return new Border { Style = (Style)RootGrid.Resources["SettingCard"], Child = stack };
     }
 
     private void CommitPendingGroupEdits()
@@ -826,23 +867,24 @@ public sealed partial class SettingsWindow : Window
         }
     }
 
-    private void CommitGroupEditor(Guid groupId, GroupEditorRow row, bool showSavedFeedback)
+    private bool CommitGroupEditor(Guid groupId, GroupEditorRow row, bool showSavedFeedback)
     {
         string? trimmed = row.Input.Text?.Trim();
         if (string.IsNullOrWhiteSpace(trimmed))
         {
-            row.ErrorLabel.IsVisible = true;
-            return;
+            row.ErrorLabel.Visibility = Visibility.Visible;
+            return false;
         }
 
-        row.ErrorLabel.IsVisible = false;
+        row.ErrorLabel.Visibility = Visibility.Collapsed;
         if (trimmed == row.Initial.Title)
         {
             if (row.Input.Text != trimmed)
             {
                 row.Input.Text = trimmed;
             }
-            return;
+
+            return true;
         }
 
         var updatedPreferences = row.Initial with { Title = trimmed };
@@ -852,13 +894,14 @@ public sealed partial class SettingsWindow : Window
             row.Input.Text = trimmed;
             if (showSavedFeedback)
             {
-                ShowStatus("已重命名分组", $"“{trimmed}”已保存。", StatusSeverity.Success);
+                ShowHud($"已重命名为「{trimmed}」");
             }
+
+            return true;
         }
-        else
-        {
-            row.Input.Text = row.Initial.Title;
-        }
+
+        row.Input.Text = row.Initial.Title;
+        return false;
     }
 
     private bool TryPersist(
@@ -899,27 +942,30 @@ public sealed partial class SettingsWindow : Window
         }
     }
 
+    private void ShowHud(string message) => ShowStatus(message, string.Empty, StatusSeverity.Success);
+
     private void ShowStatus(string title, string message, StatusSeverity severity, bool autoHide = true)
     {
         _statusHideTimer.Stop();
-        StatusTitle.Text = title;
-        StatusTitle.Classes.Set("error", severity == StatusSeverity.Error);
-        StatusMessage.Text = message;
-        StatusMessage.IsVisible = message.Length > 0;
-        StatusBanner.IsVisible = true;
+        StatusBanner.Title = title;
+        StatusBanner.Message = message;
+        StatusBanner.Severity = GetSeverity(severity);
+        StatusBanner.IsOpen = true;
         if (autoHide && severity != StatusSeverity.Error)
         {
             _statusHideTimer.Start();
         }
     }
 
-    private void OnDismissStatus(object? sender, RoutedEventArgs args) => HideStatus();
+    private void HideStatus() => StatusBanner.IsOpen = false;
 
-    private void HideStatus()
+    private static InfoBarSeverity GetSeverity(StatusSeverity severity) => severity switch
     {
-        _statusHideTimer.Stop();
-        StatusBanner.IsVisible = false;
-    }
+        StatusSeverity.Success => InfoBarSeverity.Success,
+        StatusSeverity.Warning => InfoBarSeverity.Warning,
+        StatusSeverity.Error => InfoBarSeverity.Error,
+        _ => InfoBarSeverity.Informational,
+    };
 
     private enum StatusSeverity
     {
@@ -929,7 +975,7 @@ public sealed partial class SettingsWindow : Window
         Error,
     }
 
-    private static int ClampToInt(decimal value, int minimum, int maximum) =>
+    private static int ClampToInt(double value, int minimum, int maximum) =>
         Math.Clamp((int)Math.Round(value), minimum, maximum);
 
     private static Color ToColor(uint color, byte alpha) =>
@@ -1018,6 +1064,9 @@ public sealed partial class SettingsWindow : Window
             Groups = current.Groups,
         };
     }
+
+    private sealed record SearchSettingEntry(string Title, string Keywords, int PageIndex,
+        FrameworkElement Target, Control? FocusTarget = null);
 
     private sealed class GroupEditorRow
     {

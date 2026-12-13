@@ -1,15 +1,19 @@
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using DeskContainer.Windows.Interop;
 using Microsoft.Win32.SafeHandles;
 
 namespace DeskContainer.Windows;
 
-// Install and dispose on the window's message-loop thread.
+// Runs low-level mouse/escape hooks on a dedicated pump thread so UI stalls cannot freeze the cursor.
 public sealed unsafe partial class MouseClickSubscription : IDisposable
 {
     private const int LowLevelMouseHook = 14;
     private const int LowLevelKeyboardHook = 13;
+    private const uint PointerWatchMessage = 0x8001;
+    private const uint PointerAckMessage = 0x8002;
+    private const uint EscapeWatchMessage = 0x8003;
 
     [ThreadStatic] private static nint _receiver;
     [ThreadStatic] private static uint _message;
@@ -18,26 +22,110 @@ public sealed unsafe partial class MouseClickSubscription : IDisposable
     [ThreadStatic] private static nint _pointerWindow;
     [ThreadStatic] private static uint _pointerLeaveMessage;
     [ThreadStatic] private static bool _pointerLeavePending;
+    [ThreadStatic] private static MouseButtonState? _hookButtons;
+    private static long _pressPoint;
 
-    private readonly HookHandle _hook = new();
-    private readonly nint _foregroundHook;
-    private HookHandle? _escapeHook;
+    private readonly MouseButtonState _buttons = new();
+    private readonly Thread _thread;
+    private uint _threadId;
+    private int _disposed;
 
     public MouseClickSubscription(nint receiver, uint message)
         : this(receiver, message, 0) { }
 
     public MouseClickSubscription(nint receiver, uint message, uint foregroundMessage)
     {
-        if (_receiver != 0) throw new InvalidOperationException("当前线程已注册鼠标点击通知。");
+        using var ready = new ManualResetEventSlim(false);
+        Exception? startupError = null;
+        _thread = new Thread(() => Run(receiver, message, foregroundMessage, ready, error => startupError = error))
+        {
+            Name = "Desktop Input Hook",
+            IsBackground = true,
+            Priority = ThreadPriority.AboveNormal,
+        };
+        _thread.Start();
+        ready.Wait();
+        if (startupError is not null)
+        {
+            _thread.Join();
+            throw startupError;
+        }
+    }
 
-        nint handle = SetWindowsHookEx(LowLevelMouseHook, &OnMouse, Win32.GetModuleHandle(null), 0);
-        if (handle == 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
-        _hook.Initialize(handle);
-        _receiver = receiver;
-        _message = message;
-        _foregroundMessage = foregroundMessage;
-        if (foregroundMessage != 0)
-            _foregroundHook = SetWinEventHook(3, 3, 0, &OnForeground, 0, 0, 0);
+    private void Run(nint receiver, uint message, uint foregroundMessage, ManualResetEventSlim ready, Action<Exception> fail)
+    {
+        using var hook = new HookHandle();
+        HookHandle? escapeHook = null;
+        nint foregroundHook = 0;
+        try
+        {
+            Win32.PeekMessage(out _, 0, 0, 0, 0);
+            _threadId = Win32.GetCurrentThreadId();
+            nint handle = SetWindowsHookEx(LowLevelMouseHook, &OnMouse, Win32.GetModuleHandle(null), 0);
+            if (handle == 0)
+            {
+                fail(new Win32Exception(Marshal.GetLastPInvokeError()));
+                ready.Set();
+                return;
+            }
+            hook.Initialize(handle);
+            _hookButtons = _buttons;
+            _buttons.Start();
+            _receiver = receiver;
+            _message = message;
+            _foregroundMessage = foregroundMessage;
+            if (foregroundMessage != 0)
+                foregroundHook = SetWinEventHook(3, 3, 0, &OnForeground, 0, 0, 0);
+            ready.Set();
+
+            while (Win32.GetMessage(out var msg, 0, 0, 0) > 0)
+            {
+                switch (msg.Id)
+                {
+                    case PointerWatchMessage:
+                        uint leaveMessage = unchecked((uint)msg.WParam);
+                        if (_pointerWindow != msg.LParam || _pointerLeaveMessage != leaveMessage)
+                            (_pointerWindow, _pointerLeaveMessage, _pointerLeavePending) = (msg.LParam, leaveMessage, false);
+                        break;
+                    case PointerAckMessage:
+                        if (_pointerWindow == msg.LParam) _pointerLeavePending = false;
+                        break;
+                    case EscapeWatchMessage:
+                        uint escapeMessage = unchecked((uint)msg.WParam);
+                        if (escapeMessage == _escapeMessage) break;
+                        escapeHook?.Dispose();
+                        escapeHook = null;
+                        _escapeMessage = 0;
+                        if (escapeMessage == 0) break;
+                        nint keyHook = SetWindowsHookEx(LowLevelKeyboardHook, &OnEscape, Win32.GetModuleHandle(null), 0);
+                        if (keyHook != 0)
+                        {
+                            escapeHook = new HookHandle();
+                            escapeHook.Initialize(keyHook);
+                            _escapeMessage = escapeMessage;
+                        }
+                        break;
+                    default:
+                        Win32.TranslateMessage(in msg);
+                        Win32.DispatchMessage(in msg);
+                        break;
+                }
+            }
+        }
+        finally
+        {
+            escapeHook?.Dispose();
+            if (foregroundHook != 0) UnhookWinEvent(foregroundHook);
+            _pointerWindow = 0;
+            _pointerLeaveMessage = 0;
+            _pointerLeavePending = false;
+            _escapeMessage = 0;
+            _foregroundMessage = 0;
+            _buttons.Stop();
+            _hookButtons = null;
+            _message = 0;
+            _receiver = 0;
+        }
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
@@ -51,13 +139,22 @@ public sealed unsafe partial class MouseClickSubscription : IDisposable
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
     private static nint OnMouse(int code, nuint kind, nint data)
     {
+        if (code == 0)
+        {
+            // Recorded on the hook thread, so the state is current even when the UI thread is busy.
+            _hookButtons?.Record((uint)kind);
+        }
         if (code == 0 && _receiver != 0)
         {
-            // The first member of MSLLHOOKSTRUCT is the screen POINT.
             if (kind is 0x0201 or 0x0204 or 0x0207 or 0x020B)
             {
-                nint clickedWindow = Win32.WindowFromPoint(*(Win32.Point*)data);
-                Win32.PostMessage(_receiver, _message, 0, clickedWindow);
+                // The first member of MSLLHOOKSTRUCT is the screen POINT.
+                var pointer = *(Win32.Point*)data;
+                nint clickedWindow = Win32.WindowFromPoint(pointer);
+                // A press can be swallowed by another window that holds the mouse capture. Keep the
+                // button kind and the press point so the receiver can still start a gesture.
+                if (kind == 0x0201) Volatile.Write(ref _pressPoint, ((long)pointer.Y << 32) | (uint)pointer.X);
+                Win32.PostMessage(_receiver, _message, kind, clickedWindow);
             }
             else if (kind == 0x0200 && _pointerWindow != 0 && !_pointerLeavePending &&
                 Win32.GetAncestor(Win32.WindowFromPoint(*(Win32.Point*)data), 2) != _pointerWindow)
@@ -69,30 +166,51 @@ public sealed unsafe partial class MouseClickSubscription : IDisposable
         return CallNextHookEx(0, code, kind, data);
     }
 
+    /// <summary>Screen point of the latest left button press seen by the hook.</summary>
+    public Win32.Point PressPoint
+    {
+        get
+        {
+            long packed = Volatile.Read(ref _pressPoint);
+            return new(unchecked((int)(uint)packed), unchecked((int)(packed >> 32)));
+        }
+    }
+
+    /// <summary>
+    /// Whether a mouse button is still held. The hook record covers the UIPI case where this process does
+    /// not own the foreground window and GetAsyncKeyState silently reports nothing; while the process does
+    /// own it the system state stays authoritative, so a stale record can never keep a finished drag alive.
+    /// </summary>
+    public bool IsButtonHeld(int virtualKey) =>
+        Win32.GetAsyncKeyState(virtualKey) < 0 || (!OwnsForeground && _buttons.IsHeld(virtualKey));
+
+    private static bool OwnsForeground
+    {
+        get
+        {
+            nint foreground = Win32.GetForegroundWindow();
+            return foreground != 0 &&
+                NativeMethods.GetWindowThreadProcessId(foreground, out uint processId) != 0 &&
+                processId == (uint)Environment.ProcessId;
+        }
+    }
+
     public void WatchPointerLeave(nint window, uint message)
     {
-        if (_pointerWindow == window && _pointerLeaveMessage == message) return;
-        (_pointerWindow, _pointerLeaveMessage, _pointerLeavePending) = (window, message, false);
+        if (Volatile.Read(ref _disposed) == 0 && _threadId != 0)
+            Win32.PostThreadMessage(_threadId, PointerWatchMessage, message, window);
     }
 
     public void AcknowledgePointerLeave(nint window)
     {
-        if (_pointerWindow == window) _pointerLeavePending = false;
+        if (Volatile.Read(ref _disposed) == 0 && _threadId != 0)
+            Win32.PostThreadMessage(_threadId, PointerAckMessage, 0, window);
     }
 
     public void WatchEscape(uint message)
     {
-        if (message == _escapeMessage) return;
-        _escapeHook?.Dispose();
-        _escapeHook = null;
-        _escapeMessage = 0;
-        if (message == 0) return;
-
-        nint handle = SetWindowsHookEx(LowLevelKeyboardHook, &OnEscape, Win32.GetModuleHandle(null), 0);
-        if (handle == 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
-        _escapeHook = new HookHandle();
-        _escapeHook.Initialize(handle);
-        _escapeMessage = message;
+        if (Volatile.Read(ref _disposed) == 0 && _threadId != 0)
+            Win32.PostThreadMessage(_threadId, EscapeWatchMessage, message, 0);
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
@@ -105,12 +223,9 @@ public sealed unsafe partial class MouseClickSubscription : IDisposable
 
     public void Dispose()
     {
-        if (_hook.IsClosed) return;
-        WatchEscape(0);
-        WatchPointerLeave(0, 0);
-        _receiver = 0;
-        if (_foregroundHook != 0) UnhookWinEvent(_foregroundHook);
-        _hook.Dispose();
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        if (_threadId != 0) Win32.PostThreadMessage(_threadId, 0x0012, 0, 0);
+        if (Environment.CurrentManagedThreadId != _thread.ManagedThreadId) _thread.Join(2000);
     }
 
     private sealed class HookHandle : SafeHandleZeroOrMinusOneIsInvalid

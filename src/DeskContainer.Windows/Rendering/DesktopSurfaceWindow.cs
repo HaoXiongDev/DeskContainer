@@ -1,110 +1,137 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
-using Avalonia;
-using Avalonia.Controls;
-using Avalonia.Media;
-using Avalonia.Media.Imaging;
-using Avalonia.Rendering.Composition;
-using Avalonia.Threading;
+using Microsoft.UI;
+using Microsoft.UI.Composition;
+using Microsoft.UI.Content;
 
 namespace DeskContainer.Windows;
 
 public sealed partial class DesktopSurfaceWindow : IDisposable
 {
-    private readonly Window _window;
-    private readonly ScaleTransform _pixelTransform = new();
-    public Canvas Surface { get; } = new() { IsHitTestVisible = false };
-    public nint Handle { get; }
+    private readonly NativeWindow _window;
+    private readonly ContentIsland _island;
+    private readonly DesktopChildSiteBridge _bridge;
+    private readonly NativeWindow? _input;
+    public ContainerVisual Surface { get; }
+    public System.Numerics.Vector2 ContentSize => _island.ActualSize;
+    public nint Handle => _window.Handle;
+    public Microsoft.UI.Dispatching.DispatcherQueue Dispatcher => _bridge.DispatcherQueue;
 
     public DesktopSurfaceWindow(string title, uint extendedStyle, Win32.Rect bounds, nint owner,
         Func<uint, nuint, nint, nint?> procedure, Action<Exception> reportFailure)
     {
-        DesktopRendering.Initialize();
-        _window = new Window
-        {
-            Title = title,
-            WindowDecorations = WindowDecorations.None,
-            ShowInTaskbar = false,
-            ShowActivated = false,
-            CanResize = false,
-            Background = Brushes.Transparent,
-            TransparencyLevelHint = [WindowTransparencyLevel.Transparent],
-            Position = new PixelPoint(-30000, -30000),
-            Width = Math.Max(1, bounds.Width),
-            Height = Math.Max(1, bounds.Height),
-            Content = new LayoutTransformControl { Child = Surface, LayoutTransform = _pixelTransform },
-        };
-        TextOptions.SetTextRenderingMode(Surface, TextRenderingMode.Antialias);
-        TextOptions.SetTextHintingMode(Surface, TextHintingMode.Strong);
-        RenderOptions.SetBitmapInterpolationMode(Surface, BitmapInterpolationMode.HighQuality);
-        _window.ScalingChanged += (_, _) => UpdateScale();
-        UpdateScale();
-        Win32Properties.AddWindowStylesCallback(_window, (style, ex) =>
-            (style, ex | (extendedStyle & ~0x00200000u)));
-        Handle = _window.TryGetPlatformHandle()?.Handle ?? throw new InvalidOperationException("无法创建桌面绘制窗口。");
-
+        var context = DesktopRendering.Context;
+        const uint popup = 0x80000000, noRedirectionBitmap = 0x00200000;
+        _window = new NativeWindow(title, popup, extendedStyle | noRedirectionBitmap, bounds, owner, HostMessage, reportFailure);
+        Surface = context.Compositor.CreateContainerVisual();
+        Surface.RelativeSizeAdjustment = new(1, 1);
+        Surface.IsHitTestVisible = false;
+        _island = ContentIsland.Create(Surface);
+        _island.IsHitTestVisibleWhenTransparent = false;
         try
         {
-            // Avalonia 12 registers a unique class for each HWND. Let Windows generate
-            // the same double-click messages as our original native desktop windows.
-            const int classStyleIndex = -26; // GCL_STYLE
-            const int doubleClicks = 0x0008; // CS_DBLCLKS
-            nuint style = GetClassLongPtr(Handle, classStyleIndex);
-            if ((style & doubleClicks) == 0 &&
-                SetClassLongPtr(Handle, classStyleIndex, unchecked((nint)(style | doubleClicks))) == 0 &&
-                Marshal.GetLastPInvokeError() != 0)
-                throw new Win32Exception(Marshal.GetLastPInvokeError());
-
-            _window.Show();
-            Win32.ShowWindow(Handle, 0);
-            if (owner != 0) SetWindowLongPtr(Handle, -8, owner);
-            if (Win32.SetWindowPos(Handle, 0, bounds.Left, bounds.Top, bounds.Width, bounds.Height, 0x14) == 0)
-                throw new Win32Exception("无法定位桌面绘制窗口。");
-
-            // The desktop's native OLE target registers on this HWND after it is created.
-            int revoke = RevokeDragDrop(Handle);
-            if (revoke < 0 && revoke != unchecked((int)0x80040100)) Marshal.ThrowExceptionForHR(revoke);
-            Win32Properties.AddWndProcHookCallback(_window, (nint hwnd, uint message, nint wp, nint lp, ref bool handled) =>
+            _bridge = DesktopChildSiteBridge.Create(context.Compositor, Win32Interop.GetWindowIdFromWindow(Handle));
+            try
             {
-                try
+                _bridge.Connect(_island);
+                _bridge.OverrideScale = 1;
+                _bridge.ResizePolicy = ContentSizePolicy.ResizeContentToParentWindow;
+                _bridge.Show();
+                // The parent owns all mouse, keyboard, and OLE drag/drop input.
+                _bridge.Disable();
+                if ((extendedStyle & 0x20) == 0)
                 {
-                    var result = procedure(message, unchecked((nuint)wp), lp);
-                    if (result.HasValue && message is not (0x000F or 0x0005 or 0x02E0))
+                    // The site reserves an input surface even when disabled. Place a
+                    // virtually transparent Win32 child above it to own native hit testing.
+                    _input = new NativeWindow("", 0x40000000, 0x00080000,
+                        new(0, 0, bounds.Width, bounds.Height), Handle, InputMessage, reportFailure);
+                    if (SetLayeredWindowAttributes(_input.Handle, 0, 1, 2) == 0)
                     {
-                        handled = true;
-                        return result.Value;
+                        _input.Dispose();
+                        throw new Win32Exception(Marshal.GetLastPInvokeError());
                     }
+                    ResizeInput();
                 }
-                catch (Exception error) { reportFailure(error); }
-                return 0;
-            });
+            }
+            catch
+            {
+                _bridge.Dispose();
+                throw;
+            }
         }
         catch
         {
-            _window.Close();
+            _island.Dispose();
+            Surface.Dispose();
+            _window.Dispose();
             throw;
+        }
+
+        nint? HostMessage(uint message, nuint wp, nint lp)
+        {
+            if (message == 0x0005 && _input is not null) ResizeInput(); // WM_SIZE
+            return procedure(message, wp, lp);
         }
     }
 
-    public Task WhenRendered()
+    private void ResizeInput()
     {
-        Dispatcher.UIThread.RunJobs(DispatcherPriority.Render);
-        var visual = ElementComposition.GetElementVisual(Surface)
-            ?? throw new InvalidOperationException("桌面绘制窗口尚未就绪。");
-        return visual.Compositor.RequestCompositionBatchCommitAsync().Rendered;
+        if (_input is not null && Win32.GetClientRect(Handle, out var bounds) != 0)
+            Win32.SetWindowPos(_input.Handle, 0, 0, 0, bounds.Width, bounds.Height, 0x50);
     }
 
-    private void UpdateScale() =>
-        _pixelTransform.ScaleX = _pixelTransform.ScaleY = 1 / _window.RenderScaling;
+    private nint? InputMessage(uint message, nuint wp, nint lp)
+    {
+        switch (message)
+        {
+            case 0x000F: // WM_PAINT
+                if (_input is null) return null;
+                nint dc = Win32.BeginPaint(_input.Handle, out var paint);
+                Win32.FillRect(dc, in paint.Rectangle, GetStockObject(4));
+                Win32.EndPaint(_input.Handle, in paint);
+                return 0;
+            case 0x0007: // WM_SETFOCUS
+                SetFocus(Handle);
+                return 0;
+            case 0x0200:
+                if (_input is not null) Win32.TrackMouseLeave(_input.Handle);
+                goto case 0x02A3;
+            case 0x02A3:
+            case 0x0084:
+            case 0x0021:
+            case >= 0x0201 and <= 0x020E:
+            case 0x0245 or 0x0246 or 0x0247 or 0x024C:
+                return Win32.SendMessage(Handle, message, wp, lp);
+            default:
+                return null;
+        }
+    }
 
-    public bool PlaceAbove(nint below) => NativeWindow.PlaceAbove(Handle, below);
-    public void Dispose() => _window.Close();
+    public async Task WhenRendered()
+    {
+        var controller = DesktopRendering.Context.Controller;
+        controller.Commit();
+        await controller.EnsurePreviousCommitCompletedAsync();
+    }
 
-    [LibraryImport("ole32.dll")] private static partial int RevokeDragDrop(nint hwnd);
-    [LibraryImport("user32.dll", EntryPoint = "GetClassLongPtrW")]
-    private static partial nuint GetClassLongPtr(nint hwnd, int index);
-    [LibraryImport("user32.dll", EntryPoint = "SetClassLongPtrW", SetLastError = true)]
-    private static partial nuint SetClassLongPtr(nint hwnd, int index, nint value);
-    [LibraryImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
-    private static partial nint SetWindowLongPtr(nint hwnd, int index, nint value);
+    public bool PlaceAbove(nint below) => _window.PlaceAbove(below);
+    public bool IsInputAt(Win32.Point point)
+    {
+        nint hit = Win32.WindowFromPoint(point);
+        return hit == Handle || _input?.Handle == hit;
+    }
+
+    public void Dispose()
+    {
+        _input?.Dispose();
+        _bridge.Dispose();
+        _island.Dispose();
+        Surface.Dispose();
+        _window.Dispose();
+    }
+
+    [LibraryImport("user32.dll", SetLastError = true)]
+    private static partial int SetLayeredWindowAttributes(nint window, uint key, byte alpha, uint flags);
+    [LibraryImport("user32.dll")] private static partial nint SetFocus(nint window);
+    [LibraryImport("gdi32.dll")] private static partial nint GetStockObject(int objectId);
 }

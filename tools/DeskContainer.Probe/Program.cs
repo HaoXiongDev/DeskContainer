@@ -47,6 +47,8 @@ internal static class Program
     {
         if (VisibilityRecoveryProbe.TryRun(args, out int fixtureExitCode)) return fixtureExitCode;
         if (args is [IconClippingProbe.Switch]) return IconClippingProbe.Run();
+        if (args is [SurfaceDpiProbe.Switch]) return SurfaceDpiProbe.Run();
+        if (args is [DesktopMenuProbe.Switch]) return DesktopMenuProbe.Run();
         ProbeOptions options = ProbeOptions.Parse(args);
         if (options.ShowHelp)
         {
@@ -560,6 +562,8 @@ internal static class Program
             Console.WriteLine("  DeskContainer.Probe --verify-visibility-recovery");
             Console.WriteLine("                                             Verify recovery using a disposable probe window.");
             Console.WriteLine("  DeskContainer.Probe --verify-icon-clipping Verify clipping and keyboard selection on a disposable list view.");
+            Console.WriteLine("  DeskContainer.Probe --verify-surface-dpi   Verify native and rendered coordinates at startup and after a DPI change.");
+            Console.WriteLine("  DeskContainer.Probe --verify-desktop-menu   Verify that the Shell populates both desktop background menus.");
             Console.WriteLine("  DeskContainer.Probe --write --item <name> --x <n> --y <n>");
             Console.WriteLine("                                             Move one test shortcut, print readback, then restore it.");
             Console.WriteLine("  DeskContainer.Probe --verify-block --item <name> --x <n> --y <n>");

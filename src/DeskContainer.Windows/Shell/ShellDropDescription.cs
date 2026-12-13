@@ -9,6 +9,8 @@ internal static unsafe partial class ShellDropDescription
     private const int DefaultImage = -1, NoDropImage = 0;
     private static readonly ushort DescriptionFormat = (ushort)RegisterClipboardFormat("DropDescription");
     private static readonly ushort ShowTextFormat = (ushort)RegisterClipboardFormat("IsShowingText");
+    private static readonly ushort DragWindowFormat = (ushort)RegisterClipboardFormat("DragWindow");
+    private static readonly ushort IsShowingLayeredFormat = (ushort)RegisterClipboardFormat("IsShowingLayered");
 
     [StructLayout(LayoutKind.Sequential)]
     private struct Format
@@ -45,6 +47,43 @@ internal static unsafe partial class ShellDropDescription
     internal static void EnableDragText(nint data) =>
         Set(data, NewFormat(ShowTextFormat), sizeof(int), 1);
 
+    internal static bool IsShowingLayered(nint data)
+    {
+        if (data == 0 || IsShowingLayeredFormat == 0) return false;
+        var format = NewFormat(IsShowingLayeredFormat);
+        Medium medium = default;
+        var getData = (delegate* unmanaged[Stdcall]<nint, Format*, Medium*, int>)(*(nint**)data)[3];
+        if (getData(data, &format, &medium) != 0) return false;
+        try
+        {
+            if (medium.Type != GlobalMemory || medium.Handle == 0 || GlobalSize(medium.Handle) < sizeof(int)) return false;
+            nint address = GlobalLock(medium.Handle);
+            if (address == 0) return false;
+            try { return *(int*)address != 0; }
+            finally { GlobalUnlock(medium.Handle); }
+        }
+        finally { ReleaseStgMedium(ref medium); }
+    }
+
+    internal static void RefreshDragWindow(nint data)
+    {
+        var format = NewFormat(DragWindowFormat);
+        Medium medium = default;
+        var getData = (delegate* unmanaged[Stdcall]<nint, Format*, Medium*, int>)(*(nint**)data)[3];
+        if (getData(data, &format, &medium) != 0) return;
+        try
+        {
+            // DragWindow stores a DWORD HWND, including in 64-bit processes.
+            if (medium.Type != GlobalMemory || GlobalSize(medium.Handle) < sizeof(uint)) return;
+            nint address = GlobalLock(medium.Handle);
+            if (address == 0) return;
+            uint window = *(uint*)address;
+            GlobalUnlock(medium.Handle);
+            if (window != 0) Win32.PostMessage(unchecked((nint)(nuint)window), 0x0403, 0, 0); // DDWM_UPDATEWINDOW
+        }
+        finally { ReleaseStgMedium(ref medium); }
+    }
+
     private static void Set(nint data, Format format, nuint bytes, int value)
     {
         const uint movableZeroInitialized = 0x42;
@@ -72,4 +111,6 @@ internal static unsafe partial class ShellDropDescription
     [LibraryImport("kernel32.dll")] private static partial nint GlobalFree(nint memory);
     [LibraryImport("kernel32.dll")] private static partial nint GlobalLock(nint memory);
     [LibraryImport("kernel32.dll")] private static partial int GlobalUnlock(nint memory);
+    [LibraryImport("kernel32.dll")] private static partial nuint GlobalSize(nint memory);
+    [LibraryImport("ole32.dll")] private static partial void ReleaseStgMedium(ref Medium medium);
 }

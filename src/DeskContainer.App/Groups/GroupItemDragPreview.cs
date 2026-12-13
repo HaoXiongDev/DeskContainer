@@ -29,7 +29,8 @@ internal sealed class GroupItemDragPreview : IDisposable
         _offset = offset;
         _window = new DesktopSurfaceWindow("", 0x080000A8,
             new(point.X + offset.X, point.Y + offset.Y, size.X, size.Y), 0, Procedure, AppLog.WindowProcedureFailed);
-        _canvas = new CompositionCanvas { Opacity = 190 / 255f };
+        _canvas = new CompositionCanvas();
+        _canvas.Visual.Opacity = 190 / 255f;
         try
         {
             ExcludeCursorFromWindow(size, offset);
@@ -44,7 +45,7 @@ internal sealed class GroupItemDragPreview : IDisposable
                     Math.Max(11, size.Y / 2f), 400, 0xFFFFFFFF, centered: true, middle: true);
             }
             });
-            _window.Surface.Children.Add(_canvas);
+            _canvas.Attach(_window.Surface);
         }
         catch
         {

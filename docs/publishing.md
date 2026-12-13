@@ -1,6 +1,6 @@
 # 发布与打包
 
-DeskContainer 提供 Windows x64 和 ARM64 便携版，应用最低系统版本为 Windows 10 21H2（Build 19044）。设置程序以 Windows SDK 10.0.26100.0 编译，并将 `SupportedOSPlatformVersion` 和 `TargetPlatformMinVersion` 设为 `10.0.19044.0`。编译目标决定构建时可用的 API 范围，最低版本约束运行兼容性。主程序和 Avalonia 12 设置程序均以 Native AOT 自包含方式发布。 [Windows 与 SDK 版本说明](https://learn.microsoft.com/en-us/windows/apps/get-started/versioning-overview)
+DeskContainer 提供 Windows x64 和 ARM64 便携版，应用最低系统版本为 Windows 10 21H2（Build 19044）。设置程序以 Windows SDK 10.0.26100.0 编译，并将 `SupportedOSPlatformVersion` 和 `TargetPlatformMinVersion` 设为 `10.0.19044.0`。编译目标决定构建时可用的 API 范围，最低版本约束运行兼容性。主程序和 WinUI 3 设置程序均以 Native AOT 自包含方式发布。 [Windows 与 SDK 版本说明](https://learn.microsoft.com/en-us/windows/apps/get-started/versioning-overview)
 
 ## 生成发布包
 
@@ -13,7 +13,7 @@ DeskContainer 提供 Windows x64 和 ARM64 便携版，应用最低系统版本�
 .\tools\Publish-DeskContainer.ps1 -RuntimeIdentifier win-arm64
 ```
 
-输出目录为 `artifacts/DeskContainer-win-x64/` 或 `artifacts/DeskContainer-win-arm64/`，可通过 `-OutputDirectory` 指定其他位置。覆盖发布前，先正常关闭正在运行的旧版主程序和设置程序。根目录包含 `DeskContainer.exe`，`Settings/` 内包含 `DeskContainer.Settings.exe` 、图标、Skia 渲染库和 HarfBuzz 文本排版库。每次发布会整体替换生成的设置目录，清理上一版本残留的运行时组件。测试时直接运行目录中的 `DeskContainer.exe`，再从托盘打开设置。
+输出目录为 `artifacts/DeskContainer-win-x64/` 或 `artifacts/DeskContainer-win-arm64/`，可通过 `-OutputDirectory` 指定其他位置。覆盖发布前，先正常关闭正在运行的旧版主程序和设置程序。根目录包含 `DeskContainer.exe`，`Settings/` 内包含 `DeskContainer.Settings.exe` 、图标及 Windows App SDK 运行文件。每次发布会整体替换生成的设置目录，清理上一版本残留的运行时组件。测试时直接运行目录中的 `DeskContainer.exe`，再从托盘打开设置。
 
 ## GitHub Actions
 
@@ -23,5 +23,5 @@ DeskContainer 提供 Windows x64 和 ARM64 便携版，应用最低系统版本�
 
 ## 设置程序依赖
 
-- 主程序和设置程序都使用 `PublishAot=true`。设置程序引用 Avalonia 的 Win32、Skia、HarfBuzz 和 Fluent 主题组件，并使用软件渲染。 [微软 Native AOT 部署说明](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/) · [Avalonia.Win32](https://www.nuget.org/packages/Avalonia.Win32/12.2.0)
+- 主程序和设置程序都使用 `PublishAot=true`。两者通过 `WindowsAppSDKSelfContained=true` 随便携目录分发 Windows App SDK 和 Win2D 运行文件。发布时保留完整的便携目录。 [微软 Native AOT 部署说明](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/) · [Windows App SDK 自包含部署](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/self-contained-deploy/deploy-self-contained-apps)
 - 验收时，从托盘打开设置并修改一项设置，关闭后重新打开检查持久化。退出主程序时，设置窗口应随之关闭。

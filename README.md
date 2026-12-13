@@ -43,7 +43,7 @@ dotnet test DeskContainer.slnx -c Release --no-build
 | `DeskContainer.Core` | 配置、布局模型、网格和吸附计算 |
 | `DeskContainer.Windows` | Win32、Explorer Shell、OLE 拖放和原生资源 |
 | `DeskContainer.App` | 托盘、分组窗口、布局保存和桌面接管 |
-| `DeskContainer.Settings` | 独立的 Avalonia 12 设置界面 |
+| `DeskContainer.Settings` | 独立的 WinUI 3 设置界面 |
 
 [架构设计](docs/architecture.md) · [桌面接管设计](docs/desktop-icon-takeover.md)
 

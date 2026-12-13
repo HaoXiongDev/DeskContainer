@@ -140,4 +140,26 @@ internal sealed class DesktopSelection
         if (control && !shift) Focus = next;
         else Point(next, control, shift);
     }
+
+    public void NavigateToEdge(bool last, bool control, bool shift)
+    {
+        if (_order.Length == 0) return;
+        string name = (last ? _order[^1] : _order[0]).Name;
+        if (control && !shift) Focus = name;
+        else Point(name, control, shift);
+    }
+
+    public bool SelectByPrefix(string prefix, Func<DesktopIconCell, string> displayName, bool cycle)
+    {
+        int current = Array.FindIndex(_order, cell => Names.Equals(cell.Name, Focus));
+        int start = Math.Max(0, current + (cycle ? 1 : 0));
+        for (int index = 0; index < _order.Length; index++)
+        {
+            var cell = _order[(start + index) % _order.Length];
+            if (!displayName(cell).StartsWith(prefix, StringComparison.CurrentCultureIgnoreCase)) continue;
+            Point(cell.Name, control: false, shift: false);
+            return true;
+        }
+        return false;
+    }
 }

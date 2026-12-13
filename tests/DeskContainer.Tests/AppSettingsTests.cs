@@ -257,4 +257,28 @@ public sealed class AppSettingsTests
         Assert.False(actual.GroupSnap.GlowEnabled);
         Assert.Equal(GroupCornerStyle.Small, actual.NewGroup.CornerStyle);
     }
+
+    [Fact]
+    public void ReadGroupsPreservesMembersWhenPresentAndDefaultsEmptyWhenOmitted()
+    {
+        using var workspace = new TestWorkspace();
+        string path = Path.Combine(workspace.Root, "layout.json");
+        var withMembers = Guid.NewGuid();
+        var withoutMembers = Guid.NewGuid();
+        File.WriteAllText(path, $$"""
+            {
+              "schemaVersion": 3,
+              "groups": [
+                { "id": "{{withMembers}}", "title": "工作区", "members": ["a.txt", " ", "b.docx"] },
+                { "id": "{{withoutMembers}}", "title": "其他" }
+              ]
+            }
+            """);
+
+        var groups = AppSettingsStore.ReadGroups(path);
+
+        Assert.Equal(2, groups.Count);
+        Assert.Equal(["a.txt", "b.docx"], groups[0].Members);
+        Assert.Empty(groups[1].Members);
+    }
 }

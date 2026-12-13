@@ -1,182 +1,221 @@
-using System.Globalization;
 using System.Numerics;
 using System.Runtime.CompilerServices;
-using Avalonia;
-using Avalonia.Controls;
-using Avalonia.Media;
-using Avalonia.Media.Imaging;
-using Avalonia.Media.TextFormatting;
-using Avalonia.Platform;
-using DeskContainer.Windows.Interop;
+using Microsoft.Graphics.Canvas;
+using Microsoft.Graphics.Canvas.Text;
+using Microsoft.Graphics.Canvas.UI.Composition;
+using Microsoft.Graphics.DirectX;
+using Microsoft.UI.Composition;
+using Windows.Foundation;
+using Windows.UI;
 
 namespace DeskContainer.Windows;
 
-public sealed class CompositionCanvas : Control, IDisposable
+public class CompositionCanvas : IDisposable
 {
-    private DrawingGroup? _drawing;
-    private List<TextLayout> _text = [];
+    private CanvasCommandList? _drawing;
+    private CompositionDrawingSurface? _surface;
+    private CompositionSurfaceBrush? _brush;
+    private SpriteVisual? _visual;
+    private ContainerVisual? _parent;
+    private int _width, _height;
 
     public bool NeedsRedraw => _drawing is null;
+    public SpriteVisual Visual => _visual ??= DesktopRendering.Context.Compositor.CreateSpriteVisual();
+
+    public void Attach(ContainerVisual parent)
+    {
+        _parent = parent;
+        parent.Children.InsertAtTop(Visual);
+        if (_drawing is not null) Present();
+    }
 
     public void Draw(int width, int height, Action<CompositionInk> paint)
     {
-        var drawing = new DrawingGroup();
-        drawing.ClipGeometry = new RectangleGeometry(new Rect(0, 0, width, height));
-        var text = new List<TextLayout>();
+        var commands = new CanvasCommandList(DesktopRendering.Context.Device);
         try
         {
-            using var ink = new CompositionInk(drawing, text);
-            paint(ink);
+            using var drawing = commands.CreateDrawingSession();
+            using var clip = drawing.CreateLayer(1, new Rect(0, 0, width, height));
+            paint(new CompositionInk(drawing));
         }
         catch
         {
-            foreach (var layout in text) layout.Dispose();
+            commands.Dispose();
             throw;
         }
-        ReleaseText();
-        _text = text;
-        Width = width;
-        Height = height;
-        _drawing = drawing;
-        InvalidateVisual();
+
+        _drawing?.Dispose();
+        _drawing = commands;
+        _width = width;
+        _height = height;
+        if (_parent is not null) Present();
     }
 
-    public override void Render(DrawingContext context) => _drawing?.Draw(context);
+    private void Present()
+    {
+        if (_width <= 0 || _height <= 0) return;
+        if (_surface is null)
+        {
+            _surface = DesktopRendering.Context.Graphics.CreateDrawingSurface(new Size(_width, _height),
+                DirectXPixelFormat.B8G8R8A8UIntNormalized, DirectXAlphaMode.Premultiplied);
+            _brush = Visual.Compositor.CreateSurfaceBrush(_surface);
+            Visual.Brush = _brush;
+        }
+        else if (_surface.Size.Width != _width || _surface.Size.Height != _height)
+        {
+            _surface.Resize(new global::Windows.Graphics.SizeInt32(_width, _height));
+        }
+
+        using var drawing = CanvasComposition.CreateDrawingSession(_surface);
+        drawing.Clear(default(Color));
+        drawing.DrawImage(_drawing);
+        Visual.Size = new(_width, _height);
+        Visual.IsVisible = true;
+    }
+
+    public byte[] CopyPixels()
+    {
+        using var target = new CanvasRenderTarget(DesktopRendering.Context.Device, _width, _height, 96);
+        using (var drawing = target.CreateDrawingSession())
+        {
+            drawing.Clear(default(Color));
+            if (_drawing is not null) drawing.DrawImage(_drawing);
+        }
+        return target.GetPixelBytes();
+    }
 
     public void Clear()
     {
+        _drawing?.Dispose();
         _drawing = null;
-        ReleaseText();
-        InvalidateVisual();
+        if (_visual is not null) _visual.IsVisible = false;
     }
-
-    private void ReleaseText()
-    {
-        foreach (var layout in _text) layout.Dispose();
-        _text.Clear();
-    }
-
-    public void Dispose() => Clear();
-}
-
-public sealed class CompositionInk : IDisposable
-{
-    private static readonly ConditionalWeakTable<DesktopItemVisual, Dictionary<PixelSize, Bitmap>> Icons = new();
-    private readonly DrawingGroup _drawing;
-    private DrawingContext? _context;
-
-    private DrawingContext Context
-    {
-        get
-        {
-            if (_context is not null) return _context;
-            var group = new DrawingGroup();
-            _drawing.Children.Add(group);
-            return _context = group.Open();
-        }
-    }
-    private readonly List<TextLayout> _text;
-
-    internal CompositionInk(DrawingGroup drawing, List<TextLayout> text)
-    {
-        _drawing = drawing;
-        _text = text;
-    }
-
-    public static ISolidColorBrush Brush(uint argb) => new SolidColorBrush(Color.FromUInt32(argb));
-    private static Rect RectOf(Win32.Rect bounds) => new(bounds.Left, bounds.Top, bounds.Width, bounds.Height);
-    public void Fill(Win32.Rect bounds, uint argb, float radius = 0) =>
-        Context.DrawGeometry(Brush(argb), null, RoundedRectOf(bounds, radius));
-
-    public void Line(Vector2 from, Vector2 to, float thickness, uint argb) =>
-        Context.DrawLine(new Pen(Brush(argb), thickness), new(from.X, from.Y), new(to.X, to.Y));
-
-    public void Stroke(Win32.Rect bounds, float radius, float thickness, uint argb) =>
-        Context.DrawGeometry(null, new Pen(Brush(argb), thickness), RoundedRectOf(bounds, radius));
-
-    private static RectangleGeometry RoundedRectOf(Win32.Rect bounds, float radius) =>
-        new(RectOf(bounds)) { RadiusX = radius, RadiusY = radius };
 
     public void Dispose()
     {
-        _context?.Dispose();
-        _context = null;
+        Clear();
+        if (_parent is not null && _visual is not null) _parent.Children.Remove(_visual);
+        _visual?.Dispose();
+        _brush?.Dispose();
+        _surface?.Dispose();
+        _parent = null;
+        _visual = null;
+        _brush = null;
+        _surface = null;
     }
+}
+
+public sealed class CompositionInk
+{
+    private static readonly ConditionalWeakTable<DesktopItemVisual, Dictionary<(int Width, int Height), CanvasBitmap>> Icons = new();
+    private readonly CanvasDrawingSession _drawing;
+
+    internal CompositionInk(CanvasDrawingSession drawing) => _drawing = drawing;
+
+    public static Color ColorOf(uint argb) =>
+        Color.FromArgb((byte)(argb >> 24), (byte)(argb >> 16), (byte)(argb >> 8), (byte)argb);
+
+    private static Rect RectOf(Win32.Rect bounds) => new(bounds.Left, bounds.Top, bounds.Width, bounds.Height);
+
+    public void Fill(Win32.Rect bounds, uint argb, float radius = 0) =>
+        _drawing.FillRoundedRectangle(RectOf(bounds), radius, radius, ColorOf(argb));
+
+    public void Line(Vector2 from, Vector2 to, float thickness, uint argb) =>
+        _drawing.DrawLine(from, to, ColorOf(argb), thickness);
+
+    public void Stroke(Win32.Rect bounds, float radius, float thickness, uint argb) =>
+        _drawing.DrawRoundedRectangle(RectOf(bounds), radius, radius, ColorOf(argb), thickness);
 
     public void DrawText(string text, Win32.Rect bounds, float size, int weight, uint argb,
         bool centered = false, bool middle = false, bool wrap = false, int shadow = 0,
         uint shadowColor = 0xB0000000, string family = "Segoe UI", double lineHeight = double.NaN)
     {
         if (bounds.Width <= 0 || bounds.Height <= 0 || text.Length == 0) return;
-        var layout = Layout(text, bounds, size, weight, argb, centered, wrap, family, lineHeight);
-        _text.Add(layout);
-        double y = bounds.Top + (middle ? Math.Max(0, (bounds.Height - layout.Height) / 2) : 0);
-        using (Context.PushClip(RectOf(bounds)))
-        {
-            if (shadow > 0)
-            {
-                var shadowLayout = Layout(text, bounds, size, weight, shadowColor, centered, wrap, family, lineHeight);
-                _text.Add(shadowLayout);
-                shadowLayout.Draw(Context, new(bounds.Left + shadow, y + shadow));
-            }
-            layout.Draw(Context, new(bounds.Left, y));
-        }
+        using var layout = Layout(text, bounds, size, weight, centered, wrap, family, lineHeight);
+        float y = bounds.Top + (middle ? (float)Math.Max(0, (bounds.Height - layout.LayoutBounds.Height) / 2) : 0);
+        using var clip = _drawing.CreateLayer(1, RectOf(bounds));
+        if (shadow > 0) _drawing.DrawTextLayout(layout, bounds.Left + shadow, y + shadow, ColorOf(shadowColor));
+        _drawing.DrawTextLayout(layout, bounds.Left, y, ColorOf(argb));
     }
 
     public int MeasureWrappedTextHeight(string text, Win32.Rect bounds, DesktopIconFont font)
     {
-        using var layout = Layout(text, bounds, font.PixelSize, font.Weight, 0xFFFFFFFF, true, true, font.Family);
-        return (int)Math.Ceiling(layout.Height);
+        using var layout = Layout(text, bounds, font.PixelSize, font.Weight, true, true, font.Family);
+        return (int)Math.Ceiling(layout.LayoutBounds.Height);
     }
 
-    private static TextLayout Layout(string text, Win32.Rect bounds, double size, int weight, uint argb,
-        bool centered, bool wrap, string family, double lineHeight = double.NaN) =>
-        new(text, new Typeface(new FontFamily(family), weight: (FontWeight)weight), size, Brush(argb),
-            centered ? TextAlignment.Center : TextAlignment.Left, wrap ? TextWrapping.Wrap : TextWrapping.NoWrap,
-            TextTrimming.CharacterEllipsis, maxWidth: Math.Max(1, bounds.Width),
-            maxHeight: Math.Max(1, bounds.Height), lineHeight: lineHeight, maxLines: wrap ? 0 : 1);
+    public static int MeasureLabelWidth(string text, Win32.Rect bounds, int size, int weight)
+    {
+        using var layout = Layout(text, bounds, size, weight, false, false, "Segoe UI");
+        return Math.Min(bounds.Width, (int)Math.Ceiling(layout.LayoutBounds.Width));
+    }
+
+    public Win32.Rect MeasureIconCaption(string text, Win32.Rect bounds, DesktopIconFont font)
+    {
+        if (bounds.Width <= 0 || bounds.Height <= 0 || text.Length == 0) return default;
+        using var layout = Layout(text, bounds, font.PixelSize, font.Weight, true, true, font.Family, font.LineHeight);
+        int width = Math.Min(bounds.Width, (int)Math.Ceiling(layout.LayoutBounds.Width));
+        int height = Math.Min(bounds.Height, (int)Math.Ceiling(layout.LayoutBounds.Height));
+        return new(bounds.Left + (bounds.Width - width) / 2, bounds.Top, width, height);
+    }
+
+    private static CanvasTextLayout Layout(string text, Win32.Rect bounds, double size, int weight,
+        bool centered, bool wrap, string family, double lineHeight = double.NaN)
+    {
+        using var format = new CanvasTextFormat
+        {
+            FontFamily = family, FontSize = (float)size, FontWeight = new() { Weight = (ushort)weight },
+            HorizontalAlignment = centered ? CanvasHorizontalAlignment.Center : CanvasHorizontalAlignment.Left,
+            WordWrapping = wrap ? CanvasWordWrapping.Wrap : CanvasWordWrapping.NoWrap,
+            TrimmingGranularity = CanvasTextTrimmingGranularity.Character,
+            TrimmingSign = CanvasTrimmingSign.Ellipsis,
+        };
+        if (!double.IsNaN(lineHeight))
+        {
+            format.LineSpacing = (float)lineHeight;
+            format.LineSpacingBaseline = (float)(lineHeight * 0.8);
+        }
+        return new CanvasTextLayout(DesktopRendering.Context.Device, text, format,
+            Math.Max(1, bounds.Width), Math.Max(1, bounds.Height));
+    }
+
+    internal void DrawBitmap(CanvasBitmap bitmap, Win32.Rect bounds, float opacity = 1) =>
+        _drawing.DrawImage(bitmap, RectOf(bounds),
+            new Rect(0, 0, bitmap.Size.Width, bitmap.Size.Height), opacity, CanvasImageInterpolation.HighQualityCubic);
 
     public void DrawIcon(DesktopItemVisual icon, Win32.Rect bounds, float opacity = 1)
     {
         if (bounds.Width <= 0 || bounds.Height <= 0 || icon.IsInvalid || icon.IsClosed) return;
-        var size = new PixelSize(bounds.Width, bounds.Height);
+        var size = (bounds.Width, bounds.Height);
         var variants = Icons.GetOrCreateValue(icon);
         if (!variants.TryGetValue(size, out var bitmap))
         {
-            bitmap = CreateBitmap(icon, size);
+            bitmap = CreateBitmap(icon, size.Width, size.Height);
             variants.Add(size, bitmap);
         }
 
-        // Keep the recorded vector commands in paint order around native bitmap draws.
-        // ImageDrawing replays directly into the real render context without a tiled brush.
-        Dispose();
-        var image = new ImageDrawing { ImageSource = bitmap, Rect = RectOf(bounds) };
-        if (opacity >= 1)
-        {
-            _drawing.Children.Add(image);
-        }
-        else
-        {
-            var group = new DrawingGroup { Opacity = opacity, Children = { image } };
-            _drawing.Children.Add(group);
-        }
+        DrawBitmap(bitmap, bounds, opacity);
     }
 
-    private static unsafe Bitmap CreateBitmap(DesktopItemVisual icon, PixelSize size)
+    internal static CanvasBitmap CreateBitmap(byte[] pixels, int width, int height, CanvasAlphaMode alpha) =>
+        CanvasBitmap.CreateFromBytes(DesktopRendering.Context.Device, pixels, width, height,
+            global::Windows.Graphics.DirectX.DirectXPixelFormat.B8G8R8A8UIntNormalized, 96, alpha);
+
+    private static unsafe CanvasBitmap CreateBitmap(DesktopItemVisual icon, int width, int height)
     {
-        int stride = checked(size.Width * 4);
-        var pixels = new byte[checked(stride * size.Height)];
-        nint factory = WicIcons.CreateFactory();
-        try
+        int stride = checked(width * 4);
+        var pixels = new byte[checked(stride * height)];
+        fixed (byte* buffer = pixels)
         {
-            fixed (byte* buffer = pixels)
-            {
-                WicIcons.WriteStraightAlpha(factory, icon.Icon, (uint)size.Width, (uint)size.Height,
-                    (uint)stride, (uint)pixels.Length, (nint)buffer);
-                return new Bitmap(PixelFormat.Bgra8888, AlphaFormat.Unpremul, (nint)buffer,
-                    size, new(96, 96), stride);
-            }
+            WicIcons.WriteStraightAlpha(WicIcons.GetThreadFactory(), icon.Icon, (uint)width, (uint)height,
+                (uint)stride, (uint)pixels.Length, (nint)buffer);
         }
-        finally { ComVtbl.Release(factory); }
+        for (int i = 0; i < pixels.Length; i += 4)
+        {
+            int alpha = pixels[i + 3];
+            for (int channel = 0; channel < 3; channel++)
+                pixels[i + channel] = (byte)((pixels[i + channel] * alpha + 127) / 255);
+        }
+        return CreateBitmap(pixels, width, height, CanvasAlphaMode.Premultiplied);
     }
 }

@@ -1,16 +1,13 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
-using Avalonia;
-using Avalonia.Controls.ApplicationLifetimes;
-using Avalonia.Threading;
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Xaml;
 
 namespace DeskContainer.Settings;
 
 internal static class Program
 {
-    internal static nint Owner { get; private set; }
-
     [STAThread]
     private static void Main(string[] args)
     {
@@ -21,28 +18,19 @@ internal static class Program
             return;
         }
 
-        Owner = owner;
         using var parent = OpenParent(ownerId);
-        if (parent is null)
+        if (parent is null || parent.HasExited)
         {
             return;
         }
 
-        var lifetime = new ClassicDesktopStyleApplicationLifetime { Args = args };
-        AppBuilder.Configure<App>()
-            .UseWin32()
-            .With(new Win32PlatformOptions { RenderingMode = [Win32RenderingMode.Software] })
-            .UseSkia()
-            .UseHarfBuzz()
-            .SetupWithLifetime(lifetime);
-
-        parent.Exited += (_, _) => Dispatcher.UIThread.Post(() => lifetime.TryShutdown());
-        if (parent.HasExited)
+        WinRT.ComWrappersSupport.InitializeComWrappers();
+        Application.Start(initialization =>
         {
-            return;
-        }
-
-        lifetime.Start();
+            var dispatcher = DispatcherQueue.GetForCurrentThread();
+            SynchronizationContext.SetSynchronizationContext(new DispatcherQueueSynchronizationContext(dispatcher));
+            _ = new App(args[0], args[1], owner, parent);
+        });
     }
 
     private static Process? OpenParent(int processId)
@@ -54,7 +42,7 @@ internal static class Program
             parent.EnableRaisingEvents = true;
             return parent;
         }
-        catch (Exception error) when (error is ArgumentException or InvalidOperationException or Win32Exception)
+        catch (Exception error) when (error is ArgumentException or Win32Exception or InvalidOperationException)
         {
             parent?.Dispose();
             return null;

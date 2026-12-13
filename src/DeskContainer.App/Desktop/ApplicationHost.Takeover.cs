@@ -8,7 +8,7 @@ internal sealed partial class ApplicationHost
     private sealed record TakeoverDesktopItem(string Name, GridPoint? Position, DesktopIconIdentity? Identity, ReadOnlyMemory<byte> DesktopIdList, ReadOnlyMemory<byte> AbsoluteIdList);
 
     private sealed record TakeoverRead(DesktopIconViewState View, Dictionary<string, TakeoverDesktopItem> Items,
-        bool Complete, DesktopViewMetrics? Metrics);
+        bool Complete, DesktopViewMetrics? Metrics, bool NativeSnapToGrid = false, bool NativeAutoArrange = false);
 
     private TakeoverRead? _takeoverRead;
     private DesktopTakeoverWatch? _takeoverWatch;
@@ -19,6 +19,7 @@ internal sealed partial class ApplicationHost
     private bool _desktopNeedsFullRead;
     private long _nextTakeoverRead;
     private long _nextShellConnect;
+    private long _ignoreGenericRefreshUntil;
     private int _shellRetryDelay;
     private int _takeoverGeneration;
     private HashSet<string> _previousMissing = new(StringComparer.OrdinalIgnoreCase);
@@ -69,7 +70,7 @@ internal sealed partial class ApplicationHost
             var metrics = session.ReadDesktopViewMetrics(before, snapshot.View);
             if (session.ReadIconViewState() is not { } after || !SameView(before, after))
                 throw new InvalidOperationException("Explorer 桌面视图已更换，请等待重新连接。");
-            return new TakeoverRead(after, items, complete, metrics);
+            return new TakeoverRead(after, items, complete, metrics, snapshot.View.SnapToGridEnabled, snapshot.View.AutoArrangeEnabled);
         });
     }
 
@@ -223,9 +224,30 @@ internal sealed partial class ApplicationHost
         if (!_takeoverRequested) return;
         int generation = _takeoverGeneration;
         if (refreshView)
-            await _shell.Invoke(session => { session.RefreshView(); return true; });
-        var read = refreshView ? await ReadRefreshedDesktop(refreshView) : await ReadTakeover(changedItems);
+        {
+            var activeIconWindow = _takeoverActive && !_looseIconsSuppressed && _takeoverRead is { } activeRead
+                ? activeRead.View.IconWindow
+                : 0;
+            await _shell.Invoke(session =>
+            {
+                session.RefreshView();
+                if (activeIconWindow != 0 && Win32.IsWindowVisible(activeIconWindow) != 0)
+                    Win32.ShowWindow(activeIconWindow, 0);
+                return true;
+            });
+            if (generation != _takeoverGeneration || _closing) return;
+            _ignoreGenericRefreshUntil = Environment.TickCount64 + 600;
+            Win32.KillTimer(Handle, DesktopChangeTimer);
+            _desktopNeedsFullRead = false;
+        }
+        var read = await ReadRefreshedDesktop(allowRetry: refreshView || _takeoverActive, changedItems);
         if (generation != _takeoverGeneration || _closing) return;
+        if (refreshView)
+        {
+            _ignoreGenericRefreshUntil = Environment.TickCount64 + 400;
+            Win32.KillTimer(Handle, DesktopChangeTimer);
+            _desktopNeedsFullRead = false;
+        }
         if (!read.Complete)
         {
             if (!_takeoverActive) throw new InvalidOperationException("Explorer 尚未返回完整的桌面图标列表。");
@@ -259,29 +281,37 @@ internal sealed partial class ApplicationHost
         bool changed = ApplyTakeoverRenames(next, read);
         changed |= ImportLooseIcons(next, read);
         bool refreshScene = reload || !_takeoverActive || changed || changedView || changedMetrics || previous is null || !SameItems(previous, read);
-        if (changed) _store.Save(next);
+        if (changed) QueueLayoutSave(next);
+        var previousLayers = _desktopLayers.ToArray();
         _renames.Clear();
         _takeoverRead = read;
         if (changed) ApplyCommittedLayout(next, refreshDesktop: false);
         if (refreshScene)
         {
-            foreach (var group in _groups) group.RefreshMembers();
-            bool rendered = await RefreshItems(reload, desktopFirstFrame: true);
+            bool rendered = await RefreshItems(reload, desktopFirstFrame: !_takeoverActive);
             if (generation != _takeoverGeneration || _closing) return;
             if (!rendered) throw new InvalidOperationException("无法准备自绘桌面的首帧。");
+            foreach (var group in _groups) group.RefreshMembers();
             if (_looseIconsSuppressed && _desktopLayers.Count != 0) ClearDesktopLayers();
         }
 
         _desktopRoot = Win32.GetAncestor(read.View.ViewWindow, 2);
-        if (!PlaceGroupsAboveDesktop())
-            throw new InvalidOperationException("无法在 Explorer 桌面上定位自绘图标层。");
+        bool layersChanged = !_desktopLayers.SequenceEqual(previousLayers);
+        if (!_takeoverActive || changedView || layersChanged)
+        {
+            if (!PlaceGroupsAboveDesktop())
+                throw new InvalidOperationException("无法在 Explorer 桌面上定位自绘图标层。");
+        }
         if (refreshScene)
         {
             foreach (var group in _groups) Win32.UpdateWindow(group.Handle);
-            var firstFrame = _desktopLayers.Count != 0 ? _desktopLayers[0].WhenRendered()
-                : _groups.Count != 0 ? _groups[0].WhenRendered() : Task.CompletedTask;
-            await firstFrame.WaitAsync(TimeSpan.FromSeconds(3), _sessionEnding.Token);
-            if (generation != _takeoverGeneration || _closing) return;
+            if (!_takeoverActive || changedView || layersChanged)
+            {
+                var firstFrame = _desktopLayers.Count != 0 ? _desktopLayers[0].WhenRendered()
+                    : _groups.Count != 0 ? _groups[0].WhenRendered() : Task.CompletedTask;
+                await firstFrame.WaitAsync(TimeSpan.FromSeconds(3), _sessionEnding.Token);
+                if (generation != _takeoverGeneration || _closing) return;
+            }
         }
         if (_takeoverWatch is null)
         {
@@ -294,21 +324,26 @@ internal sealed partial class ApplicationHost
         }
         if (generation != _takeoverGeneration || _closing) return;
         _takeoverActive = true;
+        if (!_dragWarmedUp)
+        {
+            _dragWarmedUp = true;
+            Win32.SetTimer(Handle, DragWarmUpTimer, 250, 0);
+        }
         bool needsMissingConfirmation = !_startedAtSignIn && Missing(read).Keys.Any(name => !_previousMissing.Contains(name));
         _nextTakeoverRead = Environment.TickCount64 + (needsMissingConfirmation ? 3000 : 30_000);
         await ReviewMissing(read, force: false);
     }
 
-    private async Task<TakeoverRead> ReadRefreshedDesktop(bool refreshView)
+    private async Task<TakeoverRead> ReadRefreshedDesktop(bool allowRetry, IReadOnlySet<string>? changedItems = null)
     {
         for (int attempt = 0; ; attempt++)
         {
-            try { return await ReadTakeover(); }
-            catch (DesktopShellException error) when (refreshView && attempt < 5 &&
+            try { return await ReadTakeover(changedItems); }
+            catch (DesktopShellException error) when (allowRetry && attempt < 5 &&
                 error.Operation == "IFolderView::Items" && error.HResult == unchecked((int)0x80070490))
             {
                 // Explorer populates the view asynchronously after IShellView::Refresh.
-                await Task.Delay(100 * (attempt + 1));
+                await Task.Delay(80 * (attempt + 1));
             }
         }
     }
@@ -358,7 +393,7 @@ internal sealed partial class ApplicationHost
         if (DesktopTakeoverLayout.MoveReference(next, target?.Group.Id, name, before))
         {
             if (target is null && _takeoverRead?.Items.TryGetValue(name, out var item) == true)
-                StoreLooseDrop(next, [name], item.Name, point, default);
+                StoreLooseDrop(next, new[] { name }, item.Name, point, default);
             Commit(next);
         }
         return Task.CompletedTask;

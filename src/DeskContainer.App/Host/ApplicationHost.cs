@@ -13,6 +13,9 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
     private const uint DesktopChangeTimer = 2;
     private const uint DesktopFocusMessage = 0x8007;
     private const uint DesktopForegroundMessage = 0x8008;
+    private const uint DragWarmUpTimer = 6;
+    private const uint GroupPressTimer = 7;
+    private const int GroupPressGraceMs = 120;
     private readonly NativeWindow _window;
     private NativeWindow? _menuWindow;
     private Process? _settingsProcess;
@@ -27,6 +30,10 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
     private bool _light;
     private DateTime _settingsWriteTime;
     private readonly LayoutStore _store;
+    private readonly object _layoutSaveGate = new();
+    private byte[]? _pendingLayoutBytes;
+    private bool _layoutSaveRunning;
+    private Task _layoutSaveTask = Task.CompletedTask;
     private readonly OleApartment _ole = new();
     private DesktopChangeSubscription? _changes;
     private MouseClickSubscription? _mouseClicks;
@@ -38,8 +45,12 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
     private readonly uint _taskbarCreated = Win32.RegisterWindowMessage("TaskbarCreated");
     private readonly bool _startedAtSignIn;
     private nint _desktopRoot;
-    private bool _resetShell, _refreshDisplays, _menuOpen, _closing;
-    private bool _trayInstalled, _operationRunning;
+    private bool _resetShell, _refreshDisplays, _checkSettingsChange, _menuOpen, _closing;
+    private bool _trayInstalled, _operationRunning, _dragWarmedUp;
+    private GroupWindow? _pendingGroupPress;
+    private Win32.Point _pendingGroupPressPoint;
+    private long _pendingGroupPressDue;
+    private bool _groupPressTimerRunning;
     private bool _closeRequested;
     private string _status = "就绪";
     public nint Handle => _window.Handle;
@@ -117,6 +128,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                 if (!_desktopClipboard.IsCurrent) ClearDesktopCut();
                 return 0;
             case MouseClickMessage:
+                if ((uint)wp == 0x0201) WatchGroupPress(lp);
                 if (_overlayCandidate is { } overlay && lp != overlay.Handle) DismissGroupOverlay();
                 foreach (var group in _groups)
                     if (group.Handle != lp) group.ClearSelection();
@@ -160,6 +172,8 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                     QueueDesktopRename(rename.OldName, rename.NewName);
                 if (_takeoverRequested && !_closeRequested)
                 {
+                    if (desktopRename is null && changedItem is null && Environment.TickCount64 < _ignoreGenericRefreshUntil)
+                        return 0;
                     if (desktopRename is { } names)
                     {
                         _changedDesktopItems.Add(names.OldName);
@@ -179,6 +193,25 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
             case 0x0113 when wp == GroupFallbackTimer:
                 TickGroupAnimations();
                 return 0;
+            case 0x0113 when wp == GroupPressTimer:
+                TickGroupPress();
+                return 0;
+            case 0x0113 when wp == DragWarmUpTimer:
+                Win32.KillTimer(Handle, DragWarmUpTimer);
+                if (!Busy && !_menuOpen && !_closing)
+                {
+                    try
+                    {
+                        DesktopShellSession.WarmUpDesktopFolder();
+                        ShellDragImage.WarmUp();
+                    }
+                    catch (Exception error) when (error is System.Runtime.InteropServices.COMException or
+                        System.ComponentModel.Win32Exception or InvalidOperationException or NotSupportedException)
+                    {
+                        AppLog.Write("WARN", "拖放预热失败。", error);
+                    }
+                }
+                return 0;
             case 0x0113 when wp == DesktopChangeTimer:
                 if (!Busy && !_menuOpen)
                 {
@@ -193,7 +226,8 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                 TickTakeover();
                 if (!Busy && !_menuOpen) RefreshSettings();
                 if (_renames.Count > 0 && !Busy && !ReadOnly && !_takeoverRequested && !_resetShell) ApplyRenames();
-                if (_refreshDisplays && !Busy && !_menuOpen) { _refreshDisplays = false; RefreshDisplays(); }
+                if (_refreshDisplays && !Busy && !_menuOpen) { _refreshDisplays = false; _checkSettingsChange = false; RefreshDisplays(forceLayout: true); }
+                else if (_checkSettingsChange && !Busy && !_menuOpen) { _checkSettingsChange = false; RefreshDisplays(forceLayout: false); }
                 TryConnectDesktop();
                 if (!_menuOpen && !Busy && !_resetShell)
                 {
@@ -201,8 +235,8 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                     ApplyDesktopZoom();
                 }
                 return 0;
-            case 0x007E:
-            case 0x001A: _refreshDisplays = true; return 0;
+            case 0x007E: _refreshDisplays = true; return 0;
+            case 0x001A: _checkSettingsChange = true; return 0;
             case 0x0010:
                 _closeRequested = true;
                 if (_menuOpen) Win32.EndMenu();
@@ -215,6 +249,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                 {
                     _closing = true;
                     _sessionEnding.Cancel();
+                    FlushPendingLayoutSave();
                     if ((_takeoverWatch ?? _startingTakeoverWatch) is { } watch && !watch.StopForSessionEnd())
                         AppLog.Write("WARN", "会话结束前尚未确认桌面恢复，恢复进程将继续交还。");
                     Win32.PostQuitMessage(0);
@@ -286,12 +321,22 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
 
     private bool PlaceGroupsAboveDesktop()
     {
+        if (_nativeDesktopMode)
+        {
+            foreach (var group in _groups) Win32.ShowWindow(group.Handle, 0);
+            return true;
+        }
         nint below = _desktopRoot;
         bool placed = true;
         foreach (var layer in _desktopLayers)
         {
             if (layer.PlaceAbove(below)) below = layer.Handle;
             else placed = false;
+        }
+        if (_layout.HideLooseIcons && _takeoverRequested)
+        {
+            foreach (var group in _groups) Win32.ShowWindow(group.Handle, 0);
+            return placed;
         }
         for (int index = _groups.Count - 1; index >= 0; index--)
         {
@@ -303,18 +348,81 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         return placed;
     }
 
-    private void RefreshDisplays()
+    internal void RequestDesktopDisplayRefresh() => _refreshDisplays = true;
+
+    private bool RefreshItemFontsIfChanged()
+    {
+        bool changed = false;
+        foreach (uint dpi in _itemFonts.Keys.ToArray())
+        {
+            var latest = new DesktopIconFont(dpi);
+            if (_itemFonts[dpi].Matches(latest)) continue;
+            _itemFonts[dpi] = latest;
+            changed = true;
+        }
+        return changed;
+    }
+
+    private void RefreshDisplays(bool forceLayout)
     {
         try
         {
-            _monitors = DesktopCoordinates.GetMonitors().Select(LayoutCoordinates.ToLayout).ToArray();
-            RebuildGroups();
-            if (_takeoverRead is not null)
-                RunOperation(async () =>
+            var monitors = DesktopCoordinates.GetMonitors().Select(LayoutCoordinates.ToLayout).ToArray();
+            bool monitorsChanged = !monitors.SequenceEqual(_monitors);
+            bool fontsChanged = RefreshItemFontsIfChanged();
+            if (!forceLayout && !monitorsChanged && !fontsChanged) return;
+
+            if (monitorsChanged)
+            {
+                uint previousMaxDpi = _monitors.Count == 0 ? 96 : _monitors.Max(monitor => monitor.Dpi);
+                uint currentMaxDpi = monitors.Length == 0 ? 96 : monitors.Max(monitor => monitor.Dpi);
+                _monitors = monitors;
+                foreach (var group in _groups)
                 {
-                    if (!await RefreshItems(desktopFirstFrame: true) || !PlaceGroupsAboveDesktop())
-                        await SuspendTakeoverAndRetry();
-                }, allowReadOnly: true);
+                    group.RefreshItemGrid();
+                    group.SetBounds(BoundsFor(group.Anchor, group.Tabs));
+                }
+                if (_takeoverActive)
+                {
+                    bool needsVisualReload = currentMaxDpi != previousMaxDpi ||
+                        monitors.Any(m => !_looseCatalogs.ContainsKey(GetLooseIconMetrics(m.Dpi).Geometry.IconSize));
+                    if (needsVisualReload)
+                    {
+                        RunOperation(async () =>
+                        {
+                            try { await RefreshTakeover(reload: false); }
+                            catch (Exception error) when (error is DesktopShellException or InvalidOperationException or TimeoutException)
+                            {
+                                await SuspendTakeoverAndRetry(error);
+                            }
+                        }, allowReadOnly: true);
+                    }
+                    else
+                    {
+                        RenderDesktopLayers();
+                        PlaceGroupsAboveDesktop();
+                    }
+                }
+                return;
+            }
+
+            if (fontsChanged)
+            {
+                foreach (var group in _groups)
+                {
+                    group.RefreshItemGrid();
+                    EnsureGroupFitsItems(group);
+                }
+                if (_takeoverActive)
+                {
+                    foreach (var layer in _desktopLayers) layer.InvalidateCells();
+                    RedrawDesktop();
+                }
+                return;
+            }
+
+            foreach (var group in _groups) group.SetBounds(BoundsFor(group.Anchor, group.Tabs));
+            PlaceGroupsAboveDesktop();
         }
         catch (Exception exception) { SetStatus(exception.Message, exception: exception); }
     }
@@ -457,13 +565,13 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
     {
         var monitor = MonitorFor(group);
         double scale = monitor.Dpi / 96d;
-        bool hasMembers = (tabs ?? [group]).Any(tab => DesktopTakeoverLayout.ReferenceMembers(tab).Any());
+        bool hasMembers = (tabs ?? new[] { group }).Any(tab => DesktopTakeoverLayout.ReferenceMembers(tab).Any());
         var minimum = GetItemGridMetrics(monitor.Dpi).Geometry.MinimumSize(hasMembers ? 1 : 0,
             value => (int)Math.Round(value * scale));
         return GroupPlacement.RestoreBounds(group, monitor, minimum, _settings.EnableCollapse).ToWin32();
     }
 
-    private void RebuildGroups()
+    private void RebuildGroups(bool refreshDesktop = true)
     {
         _overlayCandidate = _stackFront = null;
         _coveredGroups.Clear();
@@ -471,12 +579,12 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         foreach (var group in _groups) group.Dispose();
         _groups.Clear();
         ClearItemFonts();
-        ApplyCommittedLayout(_layout);
+        ApplyCommittedLayout(_layout, refreshDesktop);
     }
 
     private void ClearItemFonts() => _itemFonts.Clear();
 
-    private async void RunOperation(Func<Task> operation, bool notifyErrors = true, bool allowReadOnly = false)
+    private async void RunOperation(Func<Task> operation, bool notifyErrors = true, bool allowReadOnly = false, bool invalidateGroups = true)
     {
         if (Busy || _closing || _closeRequested) return;
         _operationRunning = true;
@@ -493,7 +601,8 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         finally
         {
             _operationRunning = false;
-            foreach (var group in _groups) group.Invalidate();
+            if (invalidateGroups)
+                foreach (var group in _groups) group.Invalidate();
             if (_closeRequested) TryClose();
             else if (_renameNewItem is { } item && _takeoverActive)
             {
@@ -509,7 +618,11 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         _closing = true;
         try { await StopTakeover(); }
         catch (Exception error) { AppLog.Write("WARN", "退出前尚未确认桌面恢复，恢复进程将继续交还。", error); }
-        finally { Win32.PostQuitMessage(0); }
+        finally
+        {
+            FlushPendingLayoutSave();
+            Win32.PostQuitMessage(0);
+        }
     }
 
     public void ShowGroupMenu(GroupWindow target) => ShowMenu(target);
@@ -551,8 +664,10 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
             {
                 Win32.AppendMenu(menu, 1, 0, Busy ? "正在处理桌面操作…" : _status);
                 Win32.AppendMenu(menu, 0x800, 0, null);
-                Item("创建分组", CreateGroup, editable);
-                if (!_takeoverActive) Item("重新连接桌面", ReconnectDesktop, !Busy && !ReadOnly);
+                Item("创建分组", CreateGroup, editable && !_nativeDesktopMode);
+                Item(_nativeDesktopMode ? "恢复 DeskContainer 桌面" : "切换到 Windows 原生桌面",
+                    ToggleNativeDesktop, !Busy && !_closing && !_closeRequested && (!_nativeDesktopMode || !ReadOnly));
+                if (!_takeoverActive && !_nativeDesktopMode) Item("重新连接桌面", ReconnectDesktop, !Busy && !ReadOnly);
                 if (_takeoverActive && _takeoverRead is not null)
                     Item("检查未找到的布局图标…", () => RunOperation(async () => await ReviewMissing(await ReadTakeover(), force: true)), editable);
                 Item("设置…", OpenSettings);
@@ -565,6 +680,8 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                 int visibleCount = VisibleMembers(target.Group).Count;
                 if (target.CanCollapse)
                 {
+                    if (target.IsCollapsed)
+                        Item("临时展开", target.TemporarilyExpand, editable);
                     if (target.Anchor.IsCollapsed)
                         Item("固定展开", () => SaveGroupCollapse(target, collapsed: false), editable);
                     if (!target.IsCollapsed)
@@ -621,6 +738,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
             return;
         }
 
+        FlushPendingLayoutSave();
         var startInfo = new ProcessStartInfo(executable)
         {
             WorkingDirectory = Path.GetDirectoryName(executable)!,
@@ -666,8 +784,63 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
 
     private void Commit(DesktopLayout next, bool refreshDesktop = true)
     {
-        _store.Save(next);
+        if (ReadOnly) throw new InvalidOperationException(_store.Notice);
         ApplyCommittedLayout(next, refreshDesktop);
+        QueueLayoutSave(next);
+    }
+
+    private void QueueLayoutSave(DesktopLayout next)
+    {
+        if (ReadOnly) throw new InvalidOperationException(_store.Notice);
+        byte[] payload = LayoutStore.SerializeBytes(next);
+        lock (_layoutSaveGate)
+        {
+            _pendingLayoutBytes = payload;
+            if (!_layoutSaveRunning)
+            {
+                _layoutSaveRunning = true;
+                _layoutSaveTask = Task.Run(DrainLayoutSaves);
+            }
+        }
+    }
+
+    private void DrainLayoutSaves()
+    {
+        while (true)
+        {
+            byte[]? payload;
+            lock (_layoutSaveGate)
+            {
+                payload = _pendingLayoutBytes;
+                _pendingLayoutBytes = null;
+                if (payload is null)
+                {
+                    _layoutSaveRunning = false;
+                    return;
+                }
+            }
+            try { _store.SaveBytes(payload); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                _context.Post(_ => SetStatus($"无法保存布局：{error.Message}", notify: true, exception: error), null);
+            }
+        }
+    }
+
+    private void FlushPendingLayoutSave()
+    {
+        Task pending;
+        lock (_layoutSaveGate) pending = _layoutSaveTask;
+        if (pending.IsCompleted) return;
+        try
+        {
+            if (!pending.Wait(TimeSpan.FromSeconds(5)))
+                AppLog.Write("WARN", "等待后台布局保存超时。");
+        }
+        catch (Exception error)
+        {
+            AppLog.Write("WARN", "后台布局保存失败。", error);
+        }
     }
 
     private void ApplyCommittedLayout(DesktopLayout next, bool refreshDesktop = true)
@@ -750,6 +923,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         Win32.RemoveClipboardFormatListener(Handle);
         Win32.KillTimer(Handle, 1);
         Win32.KillTimer(Handle, DesktopChangeTimer);
+        Win32.KillTimer(Handle, DragWarmUpTimer);
         _takeoverWatch?.Dispose();
         ClearDesktopLayers();
         _changes?.Dispose();
@@ -759,6 +933,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         _desktopClipboard.Dispose();
         _catalog.Dispose();
         _shell.Dispose();
+        FlushPendingLayoutSave();
         SynchronizationContext.SetSynchronizationContext(null);
         _menuWindow?.Dispose();
         _window.Dispose();

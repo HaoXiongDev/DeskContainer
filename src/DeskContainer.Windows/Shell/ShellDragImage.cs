@@ -1,9 +1,6 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Marshalling;
-using Avalonia;
-using Avalonia.Media.Imaging;
-using Avalonia.Platform;
 using DeskContainer.Windows.Interop;
 
 namespace DeskContainer.Windows;
@@ -56,6 +53,26 @@ public sealed unsafe partial class ShellDragImage : IDisposable
         public uint ColorsUsed, ColorsImportant;
     }
 
+    public static void WarmUp()
+    {
+        using var canvas = new CompositionCanvas();
+        canvas.Draw(1, 1, _ => { });
+        _ = canvas.CopyPixels();
+
+        IShellDragSourceHelper2? sourceHelper = null;
+        IShellDropImageHelper? dropHelper = null;
+        try
+        {
+            sourceHelper = CreateHelper<IShellDragSourceHelper2>();
+            dropHelper = CreateHelper<IShellDropImageHelper>();
+        }
+        finally
+        {
+            ComRelease.FinalRelease(dropHelper);
+            ComRelease.FinalRelease(sourceHelper);
+        }
+    }
+
     public static void InitializeSource(nint data, Win32.Rect artwork, Win32.Point originalPointer,
         Action<CompositionInk, Win32.Point> paint)
     {
@@ -66,10 +83,6 @@ public sealed unsafe partial class ShellDragImage : IDisposable
         int height = Math.Max(artwork.Bottom, originalPointer.Y + 1) - top;
         using var canvas = new CompositionCanvas();
         canvas.Draw(width, height, ink => paint(ink, new(left, top)));
-        var size = new PixelSize(width, height);
-        using var rendered = new RenderTargetBitmap(size);
-        using (var drawing = rendered.CreateDrawingContext()) canvas.Render(drawing);
-
         var header = new BitmapInfoHeader
         {
             Size = (uint)sizeof(BitmapInfoHeader), Width = width, Height = -height, Planes = 1, BitsPerPixel = 32,
@@ -80,7 +93,16 @@ public sealed unsafe partial class ShellDragImage : IDisposable
         try
         {
             // The Shell applies premultiplication when it makes the drag image.
-            rendered.CopyPixels(new DragFramebuffer(pixels, size));
+            var source = canvas.CopyPixels();
+            var target = new Span<byte>((void*)pixels, source.Length);
+            source.CopyTo(target);
+            for (int i = 0; i < target.Length; i += 4)
+            {
+                int alpha = target[i + 3];
+                if (alpha is 0 or 255) continue;
+                for (int channel = 0; channel < 3; channel++)
+                    target[i + channel] = (byte)Math.Min(255, (target[i + channel] * 255 + alpha / 2) / alpha);
+            }
             helper = CreateHelper<IShellDragSourceHelper2>();
             Marshal.ThrowExceptionForHR(helper.SetFlags(1)); // DSH_ALLOWDROPDESCRIPTIONTEXT
             var image = new BitmapDragImage
@@ -99,19 +121,6 @@ public sealed unsafe partial class ShellDragImage : IDisposable
         }
     }
 
-    private sealed class DragFramebuffer(nint address, PixelSize size) : ILockedFramebuffer
-    {
-        public nint Address => address;
-        public PixelSize Size => size;
-        public int RowBytes => checked(size.Width * 4);
-        public Vector Dpi => new(96, 96);
-        public PixelFormat Format => PixelFormat.Bgra8888;
-        public AlphaFormat AlphaFormat => AlphaFormat.Unpremul;
-
-        // The bitmap is transferred to the Shell on success and freed by the caller on failure.
-        public void Dispose() { }
-    }
-
     internal void Enter(nint window, nint data, Win32.Point point, uint effect)
     {
         if (_unavailable) return;
@@ -123,11 +132,22 @@ public sealed unsafe partial class ShellDragImage : IDisposable
             return;
         }
         _entered = _target.DragEnter(window, data, in point, effect) == 0;
+        if (_entered) ShellDropDescription.RefreshDragWindow(data);
     }
 
     internal void Over(Win32.Point point, uint effect)
     {
         if (_entered) _target!.DragOver(in point, effect);
+    }
+
+    internal void Update(nint window, nint data, Win32.Point point, uint effect)
+    {
+        if (_entered)
+        {
+            Over(point, effect);
+            if (data != 0) ShellDropDescription.RefreshDragWindow(data);
+        }
+        else if (data != 0) Enter(window, data, point, effect);
     }
 
     internal void Drop(nint data, Win32.Point point, uint effect)

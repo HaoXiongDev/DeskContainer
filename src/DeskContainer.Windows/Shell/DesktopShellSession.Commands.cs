@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Runtime.InteropServices;
 using DeskContainer.Windows.Interop;
 
@@ -28,6 +29,7 @@ public sealed unsafe partial class DesktopShellSession
         var iid = DesktopShellMenu.InterfaceId;
         if (names.Count == 0)
         {
+            if (TryCreateLocalBackgroundMenu(owner) is { } local) return local;
             // IShellView::GetItemObject(SVGIO_BACKGROUND).
             var getItem = (delegate* unmanaged[Stdcall]<nint, uint, Guid*, nint*, int>)(*(nint**)_shellView)[15];
             int hr = getItem(_shellView, 0, &iid, &pointer);
@@ -36,19 +38,18 @@ public sealed unsafe partial class DesktopShellSession
         }
         else pointer = GetSelectionObject(names, owner, iid, local: true, expectedIds);
 
-        try { return new DesktopShellMenu(pointer, names.Count == 0, names.Count == 0 ? () => TryCreateLocalBackgroundMenu(owner) : null); }
+        try { return new DesktopShellMenu(pointer, names.Count == 0); }
         finally { ComVtbl.Release(pointer); }
     }
 
-    private static DesktopShellMenu? TryCreateLocalBackgroundMenu(nint owner)
+    public static DesktopShellMenu? TryCreateLocalBackgroundMenu(nint owner)
     {
         if (SHGetDesktopFolder(out nint folder) < 0 || folder == 0) return null;
         nint localMenu = 0;
         try
         {
             Guid iid = DesktopShellMenu.InterfaceId;
-            // The in-process desktop folder provides the original menu art. The live
-            // explorer view owns background commands that depend on its current state.
+            // A popup HMENU belongs to our process. Use a local Shell menu to populate it.
             var createViewObject = (delegate* unmanaged[Stdcall]<nint, nint, Guid*, nint*, int>)(*(nint**)folder)[8];
             return createViewObject(folder, owner, &iid, &localMenu) >= 0 && localMenu != 0
                 ? new DesktopShellMenu(localMenu, background: true) : null;
@@ -56,6 +57,45 @@ public sealed unsafe partial class DesktopShellSession
         finally
         {
             ComVtbl.Release(localMenu);
+            ComVtbl.Release(folder);
+        }
+    }
+
+    public static DesktopShellMenu? TryCreateCachedSelectionMenu(IReadOnlyList<ReadOnlyMemory<byte>> childIdLists, nint owner)
+    {
+        if (childIdLists.Count == 0) return null;
+        for (int i = 0; i < childIdLists.Count; i++)
+            if (childIdLists[i].IsEmpty) return null;
+
+        if (SHGetDesktopFolder(out nint folder) < 0 || folder == 0) return null;
+        nint pointer = 0;
+        var handles = new MemoryHandle[childIdLists.Count];
+        int pinned = 0;
+        try
+        {
+            var pidls = new nint[childIdLists.Count];
+            for (; pinned < childIdLists.Count; pinned++)
+            {
+                handles[pinned] = childIdLists[pinned].Pin();
+                pidls[pinned] = (nint)handles[pinned].Pointer;
+            }
+            Guid iid = DesktopShellMenu.InterfaceId;
+            var getUiObject = (delegate* unmanaged[Stdcall]<nint, nint, uint, nint*, Guid*, nint, nint*, int>)(*(nint**)folder)[10];
+            fixed (nint* children = pidls)
+            {
+                int hr = getUiObject(folder, owner, (uint)pidls.Length, children, &iid, 0, &pointer);
+                if (hr < 0 || pointer == 0)
+                {
+                    ComVtbl.Release(pointer);
+                    return null;
+                }
+            }
+            try { return new DesktopShellMenu(pointer, background: false); }
+            finally { ComVtbl.Release(pointer); }
+        }
+        finally
+        {
+            for (int i = 0; i < pinned; i++) handles[i].Dispose();
             ComVtbl.Release(folder);
         }
     }
@@ -101,12 +141,70 @@ public sealed unsafe partial class DesktopShellSession
     }
 
     public uint DragSelection(IReadOnlyList<string> names, nint owner, Func<bool> cancelled, Action<nint> setData, IReadOnlyList<ReadOnlyMemory<byte>>? expectedIds = null)
+        => DragSelection(names, owner, cancelled, setData, expectedIds, rightButton: false);
+
+    public uint DragSelection(IReadOnlyList<string> names, nint owner, Func<bool> cancelled, Action<nint> setData,
+        IReadOnlyList<ReadOnlyMemory<byte>>? expectedIds, bool rightButton)
     {
         nint data = GetSelectionObject(names, owner, DataObjectId, expectedIds: expectedIds);
         try
         {
             setData(data);
-            return DesktopDropSource.Drag(data, cancelled);
+            return DesktopDropSource.Drag(data, cancelled, rightButton);
+        }
+        finally
+        {
+            setData(0);
+            ComVtbl.Release(data);
+        }
+    }
+
+    public static void WarmUpDesktopFolder()
+    {
+        if (SHGetDesktopFolder(out nint folder) >= 0 && folder != 0) ComVtbl.Release(folder);
+    }
+
+    public static uint? TryDragCachedSelection(IReadOnlyList<ReadOnlyMemory<byte>> childIdLists, nint owner,
+        Func<bool> cancelled, Action<nint> setData, bool rightButton = false)
+    {
+        if (childIdLists.Count == 0) return null;
+        for (int i = 0; i < childIdLists.Count; i++)
+            if (childIdLists[i].IsEmpty) return null;
+
+        if (SHGetDesktopFolder(out nint folder) < 0 || folder == 0) return null;
+        nint data = 0;
+        var handles = new MemoryHandle[childIdLists.Count];
+        int pinned = 0;
+        try
+        {
+            var pidls = new nint[childIdLists.Count];
+            for (; pinned < childIdLists.Count; pinned++)
+            {
+                handles[pinned] = childIdLists[pinned].Pin();
+                pidls[pinned] = (nint)handles[pinned].Pointer;
+            }
+            var iid = DataObjectId;
+            var getUiObject = (delegate* unmanaged[Stdcall]<nint, nint, uint, nint*, Guid*, nint, nint*, int>)(*(nint**)folder)[10];
+            fixed (nint* children = pidls)
+            {
+                int hr = getUiObject(folder, owner, (uint)pidls.Length, children, &iid, 0, &data);
+                if (hr < 0 || data == 0)
+                {
+                    ComVtbl.Release(data);
+                    return null;
+                }
+            }
+        }
+        finally
+        {
+            for (int i = 0; i < pinned; i++) handles[i].Dispose();
+            ComVtbl.Release(folder);
+        }
+
+        try
+        {
+            setData(data);
+            return DesktopDropSource.Drag(data, cancelled, rightButton);
         }
         finally
         {
@@ -130,6 +228,27 @@ public sealed unsafe partial class DesktopShellSession
             finally { ComVtbl.Release(folder); }
         }
         finally { ShellPidl.Free(pidl); }
+    }
+
+    public static bool CreateFolder(string directory, string name, nint owner)
+    {
+        Guid itemId = new("43826D1E-E718-42EE-BC55-A1E261C37BFE");
+        const uint renameOnCollision = 0x0008, addUndoRecord = 0x20000000, directoryAttribute = 0x10;
+        nint operation = CreateFileOperation(owner, renameOnCollision | addUndoRecord);
+        nint folder = 0;
+        try
+        {
+            Check(SHCreateItemFromParsingName(directory, 0, in itemId, out folder), "SHCreateItemFromParsingName");
+            var create = (delegate* unmanaged[Stdcall]<nint, nint, uint, char*, char*, nint, int>)(*(nint**)operation)[20];
+            fixed (char* folderName = name)
+                Check(create(operation, folder, directoryAttribute, folderName, null, 0), "IFileOperation::NewItem");
+            return PerformFileOperation(operation);
+        }
+        finally
+        {
+            ComVtbl.Release(folder);
+            ComVtbl.Release(operation);
+        }
     }
 
     public static bool RenameFile(string path, string name, nint owner)

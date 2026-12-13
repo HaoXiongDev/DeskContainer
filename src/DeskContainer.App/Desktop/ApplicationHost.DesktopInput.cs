@@ -5,7 +5,7 @@ namespace DeskContainer.App;
 
 internal sealed partial class ApplicationHost
 {
-    private sealed record DesktopPressState(DesktopIconLayer Layer, GridPoint Origin, string? Item,
+    private sealed record DesktopPressState(DesktopIconLayer Layer, GridPoint Origin, DesktopIconCell Item,
         bool Toggle, bool Extend, bool DeferredSelect, HashSet<string> Baseline, string? Focus, string? Anchor);
     private sealed record DesktopMove(string[] Names, string Anchor, GridPoint Grab, int Generation);
     private sealed record DesktopDrop(Guid? Group, string? Before, Win32.Point Point);
@@ -17,7 +17,6 @@ internal sealed partial class ApplicationHost
     private nint _desktopDragData;
     private DesktopMove? _desktopMove;
     private DesktopDrop? _desktopDrop;
-    private DesktopShellMenu? _shellMenu;
     private readonly DesktopShellClipboard _desktopClipboard = new();
     private nint _desktopFocus;
     private string? _desktopHover;
@@ -32,7 +31,8 @@ internal sealed partial class ApplicationHost
     public void DesktopHover(DesktopIconLayer layer, Win32.Point? point)
     {
         string? previous = _desktopHover;
-        _desktopHover = point is { } pointer && !_menuOpen ? DesktopHit(pointer.ToLayout()).Name : null;
+        _desktopHover = point is { } pointer && !_menuOpen ? DesktopHit(layer, pointer.ToLayout()).Name : null;
+        layer.SetToolTipTarget(Busy || _menuOpen ? null : _desktopHover);
         if (DesktopNames.Equals(previous, _desktopHover)) return;
         foreach (var affected in _desktopLayers)
             if (affected == layer || _desktopSelection.Cells.Any(cell => DesktopNames.Equals(cell.Name, previous) &&
@@ -47,13 +47,27 @@ internal sealed partial class ApplicationHost
         RedrawDesktop();
     }
 
-    private DesktopIconCell DesktopHit(GridPoint point) => _desktopSelection.Cells.LastOrDefault(cell => cell.Bounds.Contains(point));
+    private DesktopIconCell DesktopHit(DesktopIconLayer layer, GridPoint point)
+    {
+        if (!layer.Monitor.WorkArea.Contains(point)) return default;
+        DesktopIconCell hit = default;
+        foreach (var cell in _desktopSelection.Cells)
+        {
+            if (!layer.IsItemHit(cell, point)) continue;
+            hit = cell;
+            // The focused selection can paint its expanded caption over the next row.
+            if (DesktopNames.Equals(cell.Name, _desktopSelection.Focus) && _desktopSelection.Contains(cell.Name) && HasDesktopFocus)
+                break;
+        }
+        return hit;
+    }
 
     public void DesktopPress(DesktopIconLayer layer, Win32.Point point)
     {
         if (!CanEdit || _menuOpen) return;
         var position = point.ToLayout();
-        string? name = DesktopHit(position).Name;
+        var hit = DesktopHit(layer, position);
+        string? name = hit.Name;
         bool control = Win32.GetKeyState(0x11) < 0, shift = Win32.GetKeyState(0x10) < 0;
         var baseline = _desktopSelection.Selected.ToHashSet(DesktopNames);
         string? focus = _desktopSelection.Focus, anchor = _desktopSelection.Anchor;
@@ -67,9 +81,12 @@ internal sealed partial class ApplicationHost
         else if (!control && !shift) _desktopSelection.Clear();
 
         _desktopFocus = Win32.GetForegroundWindow() == layer.Handle ? layer.Handle : 0;
-        _desktopPress = new(layer, position, name, control, shift, defer, baseline, focus, anchor);
+        _desktopPress = new(layer, position, hit, control, shift, defer, baseline, focus, anchor);
         Win32.SetCapture(layer.Handle);
-        if (!HasDesktopFocus || Win32.GetCapture() != layer.Handle) Win32.SetTimer(Handle, DesktopCaptureTimer, 16, 0);
+        // Always poll the primary button. Another window can hold the capture, and a swallowed release must
+        // not leave the gesture (and with it the host busy state) stuck so later group drags are refused.
+        if (!_desktopCaptureTimer)
+            _desktopCaptureTimer = Win32.SetTimer(Handle, DesktopCaptureTimer, 16, 0) != 0;
         RedrawDesktop();
     }
 
@@ -80,9 +97,9 @@ internal sealed partial class ApplicationHost
         if (_desktopMarquee is null &&
             !DesktopMouse.IsOutsideDragArea(press.Origin.ToWin32(), pointer, press.Layer.Monitor.Dpi)) return;
 
-        if (press.Item is { } name)
+        if (press.Item.Name is { } name)
         {
-            var bounds = DesktopHit(press.Origin).Bounds;
+            var bounds = press.Item.Bounds;
             CancelDesktopGesture();
             if (!_desktopSelection.Contains(name)) return;
             var monitor = DesktopMonitorAt(bounds.Center);
@@ -102,13 +119,14 @@ internal sealed partial class ApplicationHost
 
     private const uint MarqueeTimer = 3;
     private const uint DesktopCaptureTimer = 4;
-    private bool _marqueeFramePending;
+    private bool _marqueeFramePending, _desktopCaptureTimer;
 
     private void TickDesktopCapture()
     {
         if (_desktopPress is null)
         {
             Win32.KillTimer(Handle, DesktopCaptureTimer);
+            _desktopCaptureTimer = false;
             return;
         }
         if (Win32.GetAsyncKeyState(DesktopMouse.PrimaryVirtualKey) >= 0)
@@ -132,8 +150,8 @@ internal sealed partial class ApplicationHost
     {
         if (_desktopMarquee.HasValue && point is { } end) DesktopMotion(end);
         if (_marqueeFramePending) RenderMarquee();
-        if (_desktopPress is { DeferredSelect: true, Item: { } name } press &&
-            (point is null || DesktopNames.Equals(name, DesktopHit(point.Value.ToLayout()).Name)))
+        if (_desktopPress is { DeferredSelect: true, Item.Name: { } name } press &&
+            (point is null || DesktopNames.Equals(name, DesktopHit(press.Layer, point.Value.ToLayout()).Name)))
             _desktopSelection.Point(name, press.Toggle, false);
         CancelDesktopGesture();
     }
@@ -147,7 +165,11 @@ internal sealed partial class ApplicationHost
         _desktopPress = null;
         _desktopMarquee = null;
         _paintedMarquee = null;
-        if (previous is not null) Win32.KillTimer(Handle, DesktopCaptureTimer);
+        if (previous is not null)
+        {
+            Win32.KillTimer(Handle, DesktopCaptureTimer);
+            _desktopCaptureTimer = false;
+        }
         if (_marqueeFramePending)
         {
             Win32.KillTimer(Handle, MarqueeTimer);
@@ -160,7 +182,7 @@ internal sealed partial class ApplicationHost
     public void DesktopDoubleClick(DesktopIconLayer layer, Win32.Point point)
     {
         CancelDesktopGesture();
-        if (CanEdit && DesktopHit(point.ToLayout()).Name is { } name)
+        if (CanEdit && DesktopHit(layer, point.ToLayout()).Name is { } name)
             OpenItems([name], layer.Handle);
     }
 
@@ -209,12 +231,20 @@ internal sealed partial class ApplicationHost
             case 0x26: _desktopSelection.Navigate(0, -1, control, shift); break;
             case 0x27: _desktopSelection.Navigate(1, 0, control, shift); break;
             case 0x28: _desktopSelection.Navigate(0, 1, control, shift); break;
+            case 0x24: _desktopSelection.NavigateToEdge(last: false, control, shift); break;
+            case 0x23: _desktopSelection.NavigateToEdge(last: true, control, shift); break;
             case 0x41 when control: _desktopSelection.All(); break;
             case 0x20: _desktopSelection.ToggleFocus(); break;
+            case 0x43 when control && shift: CopyDesktopPaths(layer); return true;
             case 0x43 when control: RunDesktopVerb(_desktopSelection.Selected, "copy"); return true;
+            case 0x4E when control && shift: CreateDesktopFolder(layer); return true;
             case 0x58 when control: RunDesktopVerb(_desktopSelection.Selected, "cut"); return true;
-            case 0x56 when control: RunDesktopVerb([], "paste"); return true;
+            case 0x56 when control && !shift: PasteDesktopFiles(layer.Handle); return true;
             case 0x2E: RunDesktopVerb(_desktopSelection.Selected, "delete", permanent: shift); return true;
+            case 0x71 when CanRenameDesktopBatch(_desktopSelection.Selected):
+                Win32.GetCursorPos(out var renamePoint);
+                RenameDesktopBatch(_desktopSelection.Selected, layer.Handle, renamePoint);
+                return true;
             case 0x71 when _desktopSelection.Focus is { } rename: RenameDesktopFile(rename); return true;
             case 0x74: RunOperation(() => RefreshTakeover(reload: true, refreshView: true)); return true;
             case 0x0D:
@@ -232,135 +262,6 @@ internal sealed partial class ApplicationHost
         }
         RedrawDesktop();
         return true;
-    }
-
-    private NativeWindow MenuWindow => _menuWindow ??= new NativeWindow("DeskContainer.Menu", 0, 0x80,
-        new(0, 0, 0, 0), 0, (message, wp, lp) => _shellMenu?.Forward(message, wp, lp), AppLog.WindowProcedureFailed);
-
-    public void DesktopContext(DesktopIconLayer layer, Win32.Point point, bool keyboard)
-    {
-        if (!CanEdit || _menuOpen) return;
-        string? name = keyboard ? _desktopSelection.Focus : DesktopHit(point.ToLayout()).Name;
-        if (name is not null) _desktopSelection.ContextTarget(name);
-        else _desktopSelection.Clear();
-        string[] names = name is null ? [] : _desktopSelection.Selected;
-        RedrawDesktop();
-        ShowShellMenu(names, point, layer.Handle, layer);
-    }
-
-    public void ShowGroupItemMenu(GroupWindow source, string name, Win32.Point point)
-    {
-        if (CanEdit && TakeoverCanInteract) ShowShellMenu([name], point, source.Handle, renameAnchor: source.ItemLabelAnchor(point));
-    }
-
-    private void ShowShellMenu(string[] names, Win32.Point point, nint source, DesktopIconLayer? layer = null, Win32.Rect? renameAnchor = null)
-    {
-        _menuOpen = true;
-        nint menu = 0;
-        DesktopShellMenu? shellMenu = null;
-        Action? local = null;
-        var view = _takeoverRead!.View;
-        try
-        {
-            nint owner = MenuWindow.Handle;
-            Win32.SetWindowPos(owner, 0, point.X, point.Y, 0, 0, 0x215); // Keep the popup owner on the cursor monitor.
-            using var session = OpenCurrentDesktop(view);
-            shellMenu = session.CreateMenu(names, owner, SelectionIds(_takeoverRead!, names));
-            _shellMenu = shellMenu;
-            menu = Win32.CreatePopupMenu();
-            if (menu == 0) throw new InvalidOperationException("无法创建桌面菜单。");
-            shellMenu.Populate(menu, Win32.GetKeyState(0x10) < 0, allowRename: names.Length == 1);
-            var actions = names.Length == 0 ? AddDesktopLayoutMenu(shellMenu, menu) : new Dictionary<uint, Action>();
-            Win32.SetForegroundWindow(owner);
-            uint command = Win32.TrackPopupMenuEx(menu, 0x102, point.X, point.Y, owner, 0);
-            Win32.PostMessage(owner, 0, 0, 0);
-            if (command == 0 || _resetShell || !TakeoverCanInteract) return;
-            if (actions.TryGetValue(command, out var action)) local = action;
-            else if (names.Length == 1 && shellMenu.IsRename(menu, command))
-                local = () => RenameDesktopFile(names[0], point, renameAnchor, source);
-            else
-            {
-                if (names.Length == 0 && shellMenu.IsNewItem(menu, command))
-                    RememberDesktopPlacement(point, null);
-                nint commandOwner = names.Length == 0 ? owner : source;
-                if (commandOwner != owner) Win32.SetForegroundWindow(commandOwner);
-                shellMenu.Invoke(command, commandOwner, point);
-                _nextTakeoverRead = 0;
-            }
-        }
-        catch (Exception error)
-        {
-            string message = names.Length > 1 ? "Windows 无法为整个选区提供此菜单或命令。" : "Windows 无法打开桌面 Shell 菜单。";
-            SetStatus(message, notify: true, exception: error);
-            Win32.MessageBox(MenuWindow.Handle, message, "DeskContainer", 0x30);
-        }
-        finally
-        {
-            _shellMenu = null;
-            if (menu != 0) Win32.DestroyMenu(menu);
-            shellMenu?.Dispose();
-            _menuOpen = false;
-            if (layer is not null && TakeoverCanInteract && Win32.GetForegroundWindow() == MenuWindow.Handle)
-                FocusDesktop(layer);
-            RedrawDesktop();
-        }
-
-        if (local is not null)
-        {
-            try { local(); }
-            catch (Exception error) { SetStatus(error.Message, notify: true, exception: error); }
-        }
-    }
-
-    private Dictionary<uint, Action> AddDesktopLayoutMenu(DesktopShellMenu shellMenu, nint menu)
-    {
-        shellMenu.RemoveLayoutCommands(menu);
-        var actions = new Dictionary<uint, Action>();
-        uint id = 0x7000;
-        uint position = 0;
-        int iconSize = _layout.LooseIconSizeDip ?? _nativeDesktopMetrics.IconSizeDip;
-        AddSubmenu("查看", new (string, Action, bool)[]
-        {
-            ("大图标", () => ResizeLooseIcons(96), iconSize == 96),
-            ("中等图标", () => ResizeLooseIcons(48), iconSize == 48),
-            ("小图标", () => ResizeLooseIcons(32), iconSize == 32),
-            ("对齐到网格", AlignDesktop, _layout.AlignLooseIcons),
-        });
-        AddSubmenu("排序方式", new (string, Action, bool)[]
-        {
-            ("名称", () => ArrangeDesktop(LooseDisplayName, StringComparer.CurrentCultureIgnoreCase), false),
-            ("项目类型", () => ArrangeDesktop(cell => (Directory.Exists(cell.Name) ? 0 : 1,
-                FindLooseVisual(cell.Name, 0)?.TypeName ?? Path.GetExtension(cell.Name), LooseDisplayName(cell))), false),
-            ("大小", () => ArrangeDesktop(cell => ReadSortFileInfo(cell.Name, file => file.Length, 0L)), false),
-            ("修改日期", () => ArrangeDesktop(cell => ReadSortFileInfo(cell.Name, file => file.LastWriteTimeUtc, DateTime.MinValue)), false),
-        });
-        actions.Add(id, () => RunOperation(() => RefreshTakeover(reload: true, refreshView: true)));
-        Win32.InsertMenu(menu, position++, 0x400, id, "刷新桌面图标");
-        Win32.InsertMenu(menu, position, 0xC00, 0, null);
-        return actions;
-
-        void AddSubmenu(string caption, IEnumerable<(string Label, Action Action, bool Checked)> items)
-        {
-            nint popup = Win32.CreatePopupMenu();
-            if (popup == 0) throw new InvalidOperationException("无法创建桌面布局菜单。");
-            if (Win32.InsertMenu(menu, position++, 0x410, (nuint)popup, caption) == 0)
-            {
-                Win32.DestroyMenu(popup);
-                throw new InvalidOperationException("无法添加桌面布局菜单。");
-            }
-            foreach (var item in items)
-            {
-                Win32.AppendMenu(popup, item.Checked ? 8u : 0, id, item.Label);
-                actions.Add(id++, item.Action);
-            }
-        }
-    }
-
-    private static T ReadSortFileInfo<T>(string name, Func<FileInfo, T> read, T fallback)
-    {
-        if (!Path.IsPathFullyQualified(name)) return fallback;
-        try { return read(new FileInfo(name)); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return fallback; }
     }
 
     private void ResizeLooseIcons(int size) => RunOperation(async () =>
@@ -408,24 +309,11 @@ internal sealed partial class ApplicationHost
 
     private void RunDesktopVerb(string[] names, string verb, bool permanent = false)
     {
-        if (names.Length == 0 && verb != "paste") return;
-        RunOperation(async () =>
+        if (names.Length == 0) return;
+        RunOperation(() =>
         {
             nint owner = _desktopLayers.FirstOrDefault(layer => layer.Handle == _desktopFocus)?.Handle ?? MenuWindow.Handle;
             var read = _takeoverRead!;
-            if (verb == "paste")
-            {
-                await _shell.Invoke(() =>
-                {
-                    using var desktop = OpenCurrentDesktop(read.View);
-                    using var menu = desktop.CreateMenu([], owner);
-                    menu.InvokeVerb("paste", owner);
-                    return true;
-                });
-                _nextTakeoverRead = 0;
-                return;
-            }
-
             using var session = OpenCurrentDesktop(read.View);
             var ids = SelectionIds(read, names);
             if (verb is "copy" or "cut")
@@ -434,16 +322,17 @@ internal sealed partial class ApplicationHost
                 _desktopCut.Clear();
                 if (verb == "cut") _desktopCut.UnionWith(names);
                 RedrawDesktop();
-                return;
+                return Task.CompletedTask;
             }
             if (verb == "properties")
             {
                 using var menu = session.CreateMenu(names, owner, ids);
                 menu.InvokeVerb(verb, owner);
-                return;
+                return Task.CompletedTask;
             }
             session.DeleteSelection(names, owner, permanent, ids);
             _nextTakeoverRead = 0;
+            return Task.CompletedTask;
         });
     }
 
@@ -493,59 +382,82 @@ internal sealed partial class ApplicationHost
 
     public bool UseDesktopOleDrag => TakeoverCanInteract;
 
+    internal void DesktopRightDrag(DesktopIconLayer layer, Win32.Point start)
+    {
+        if (!CanEdit || _menuOpen || DesktopHit(layer, start.ToLayout()) is not { Name: { } name } cell) return;
+        _desktopSelection.ContextTarget(name);
+        RedrawDesktop();
+        var bounds = cell.Bounds;
+        var monitor = DesktopMonitorAt(bounds.Center);
+        int size = GetLooseIconMetrics(monitor.Dpi).Geometry.IconSize;
+        var icon = GroupItemGrid.IconBounds(bounds.ToWin32(), size, value => LayoutScale.ToPixels(value, monitor.Dpi));
+        StartDesktopDrag(_desktopSelection.Selected, name, new(start.X - bounds.Left, start.Y - bounds.Top),
+            new(FindLooseVisual(name, size), icon, start, bounds.ToWin32()), rightButton: true);
+    }
+
     public void DragGroupItem(string name, DragIcon icon)
     {
         if (UseDesktopOleDrag && _takeoverRead?.Items.ContainsKey(name) == true)
             StartDesktopDrag([name], name, default, icon);
     }
 
-    private void StartDesktopDrag(string[] names, string anchor, GridPoint grab, DragIcon icon)
+    private void StartDesktopDrag(string[] names, string anchor, GridPoint grab, DragIcon icon, bool rightButton = false)
     {
         if (!CanEdit || _takeoverRead is not { } read) return;
         int generation = _takeoverGeneration;
         _desktopDragging = true;
         _desktopMove = new(names, anchor, grab, generation);
         DesktopDrop? accepted = null;
+        bool Cancelled() => generation != _takeoverGeneration || !TakeoverCanInteract || _resetShell || _closeRequested;
+        void SetData(nint data)
+        {
+            _desktopDragData = data;
+            if (data == 0) return;
+            try { InitializeDesktopDragImage(data, anchor, icon); }
+            catch (Exception error) when (error is System.Runtime.InteropServices.COMException or
+                System.ComponentModel.Win32Exception or InvalidOperationException or NotSupportedException)
+            {
+                AppLog.Write("WARN", "无法初始化 Windows Shell 拖放图像。", error);
+            }
+        }
         try
         {
-            using var session = OpenCurrentDesktop(read.View);
-            uint effect = session.DragSelection(names, MenuWindow.Handle,
-                () => generation != _takeoverGeneration || !TakeoverCanInteract || _resetShell || _closeRequested,
-                data =>
-                {
-                    _desktopDragData = data;
-                    if (data == 0 || icon.Visual is null) return;
-                    try { InitializeDesktopDragImage(data, icon); }
-                    catch (Exception error) when (error is System.Runtime.InteropServices.COMException or
-                        System.ComponentModel.Win32Exception or InvalidOperationException or NotSupportedException)
-                    {
-                        AppLog.Write("WARN", "无法初始化 Windows Shell 拖放图像。", error);
-                    }
-                }, SelectionIds(read, names));
+            var ids = SelectionIds(read, names);
+            uint effect;
+            if (DesktopShellSession.TryDragCachedSelection(ids, MenuWindow.Handle, Cancelled, SetData, rightButton) is { } cachedEffect)
+            {
+                effect = cachedEffect;
+            }
+            else
+            {
+                using var session = OpenCurrentDesktop(read.View);
+                effect = session.DragSelection(names, MenuWindow.Handle, Cancelled, SetData, ids, rightButton);
+            }
             if (effect != 0)
             {
                 accepted = _desktopDrop;
-                _nextTakeoverRead = 0;
+                if (accepted is null) _nextTakeoverRead = 0;
             }
         }
         catch (Exception error) { SetStatus("无法拖动当前桌面选区。", notify: true, exception: error); }
         finally
         {
+            bool localDrop = _desktopDrop is not null;
             _desktopDragData = 0;
             _desktopMove = null;
             _desktopDrop = null;
             _desktopDragging = false;
-            PlaceGroupsAboveDesktop();
+            if (!localDrop) PlaceGroupsAboveDesktop();
             if (_closeRequested) TryClose();
         }
 
         if (accepted is { } drop && generation == _takeoverGeneration && CanEdit)
-            RunOperation(() => CommitDesktopDrop(names, anchor, grab, drop, icon));
+            RunOperation(() => CommitDesktopDrop(names, anchor, grab, drop, icon), invalidateGroups: drop.Group.HasValue);
     }
 
-    private void InitializeDesktopDragImage(nint data, DragIcon icon)
+    private void InitializeDesktopDragImage(nint data, string anchor, DragIcon icon)
     {
-        if (icon.Visual is not { } visual) return;
+        if (icon.Cell.Width <= 0 || icon.Bounds.Height <= 0) return;
         uint dpi = DesktopMonitorAt(icon.Origin.ToLayout()).Dpi;
         var font = GetItemFont(dpi);
         int margin = LayoutScale.ToPixels(3, dpi);
@@ -558,8 +470,8 @@ internal sealed partial class ApplicationHost
             caption.Bottom + shadow - icon.Bounds.Top);
         ShellDragImage.InitializeSource(data, artwork, icon.Origin, (ink, origin) =>
         {
-            ink.DrawIcon(visual, Relative(icon.Bounds, origin));
-            ink.DrawText(visual.DisplayName, Relative(caption, origin), font.PixelSize, font.Weight,
+            if (icon.Visual is { } visual) ink.DrawIcon(visual, Relative(icon.Bounds, origin));
+            ink.DrawText(icon.Visual?.DisplayName ?? Path.GetFileName(anchor), Relative(caption, origin), font.PixelSize, font.Weight,
                 0xFFFFFFFF, centered: true, wrap: true, shadow: shadow, family: font.Family, lineHeight: font.LineHeight);
         });
 
@@ -575,15 +487,16 @@ internal sealed partial class ApplicationHost
             ? allowed & 2 : 0;
     }
 
-    public string? DesktopDropItemAt(Win32.Point point)
+    public string? DesktopDropItemAt(DesktopIconLayer layer, Win32.Point point)
     {
-        string? name = DesktopHit(point.ToLayout()).Name;
+        string? name = DesktopHit(layer, point.ToLayout()).Name;
         return name is not null && _desktopMove?.Names.Contains(name, DesktopNames) != true ? name : null;
     }
 
     public void DesktopExternalDrop(Win32.Point point, string[] names)
     {
-        RememberDesktopPlacement(point, names);
+        // Virtual drags, including web links, can provide content without a source file path.
+        RememberDesktopPlacement(point, names.Length == 0 ? null : names, renameNewItem: false);
         if (!_closeRequested) Win32.SetTimer(Handle, DesktopChangeTimer, 150, 0);
     }
 
@@ -596,6 +509,8 @@ internal sealed partial class ApplicationHost
     {
         if (DesktopDropEffect(data, 7) is not > 0 || _desktopMove is not { } move ||
             _takeoverRead is not { } read || move.Names.Any(name => !read.Items.ContainsKey(name))) return false;
+        if (group is null && _layout.AutoArrangeLooseIcons && move.Names.All(name =>
+            _desktopSelection.Cells.Any(cell => DesktopNames.Equals(cell.Name, name)))) return false;
         _desktopDrop = new(group?.Group.Id, group?.MemberAt(point), point);
         return true;
     }
@@ -612,13 +527,29 @@ internal sealed partial class ApplicationHost
             group.Members.RemoveAll(moving.Contains);
             int index = group.Members.FindIndex(name => DesktopNames.Equals(name, drop.Before));
             group.Members.InsertRange(index < 0 ? group.Members.Count : index, names);
+            Commit(next);
         }
         else
         {
-            foreach (var group in next.Groups) group.Members.RemoveAll(moving.Contains);
+            bool removedFromGroup = false;
+            foreach (var group in next.Groups)
+                removedFromGroup |= group.Members.RemoveAll(moving.Contains) > 0;
             StoreLooseDrop(next, names, anchor, drop.Point, grab, icon);
+            if (!removedFromGroup)
+            {
+                if (ReadOnly) throw new InvalidOperationException(_store.Notice);
+                _layout = next;
+                if (_takeoverActive) RenderDesktopLayers();
+                QueueLayoutSave(next);
+            }
+            else
+            {
+                Commit(next);
+            }
         }
-        Commit(next);
-        await RefreshItems();
+        bool needsVisualRefresh = drop.Group is Guid
+            ? names.Any(name => FindVisual(name) is null)
+            : names.Any(name => _looseCatalogs.Values.All(catalog => catalog.Find(name) is null));
+        if (needsVisualRefresh) await RefreshItems();
     }
 }

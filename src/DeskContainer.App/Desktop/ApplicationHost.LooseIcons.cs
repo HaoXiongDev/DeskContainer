@@ -10,15 +10,15 @@ internal sealed partial class ApplicationHost
     private readonly DesktopSelection _desktopSelection = new();
     private readonly Dictionary<int, GroupItemCatalog> _looseCatalogs = [];
     private DesktopViewMetrics _nativeDesktopMetrics = new(48, 75, 98);
-    private sealed record PendingPlacement(Win32.Point Point, HashSet<string>? Names, long Expires);
+    private sealed record PendingPlacement(Win32.Point Point, HashSet<string>? Names, long Expires, bool RenameNewItem);
     private PendingPlacement? _pendingDesktopPlacement;
     private string? _renameNewItem;
 
-    private void RememberDesktopPlacement(Win32.Point point, IEnumerable<string>? names)
+    private void RememberDesktopPlacement(Win32.Point point, IEnumerable<string>? names, bool renameNewItem = true)
     {
         var expected = names?.Select(Path.GetFileName).OfType<string>().ToHashSet(DesktopNames);
         if (expected is { Count: 0 }) return;
-        _pendingDesktopPlacement = new(point, expected, Environment.TickCount64 + (names is null ? 3000 : 60_000));
+        _pendingDesktopPlacement = new(point, expected, Environment.TickCount64 + (names is null ? 3000 : 60_000), renameNewItem);
     }
 
     public GroupItemGrid.Metrics GetLooseIconMetrics(uint dpi)
@@ -54,7 +54,8 @@ internal sealed partial class ApplicationHost
         {
             if (!_looseCatalogs.TryGetValue(group.Key, out var catalog))
                 _looseCatalogs.Add(group.Key, catalog = new GroupItemCatalog(_shell));
-            await catalog.RefreshAtPixelSize(group.SelectMany(entry => entry.Value.Select(cell => cell.Name)), reload, group.Key);
+            await catalog.RefreshAtPixelSize(group.SelectMany(entry => entry.Value.Select(cell => cell.Name)), reload, group.Key,
+                showShortcutArrow: false);
         }
     }
 
@@ -96,8 +97,17 @@ internal sealed partial class ApplicationHost
         var uniqueIds = read.Items.Values.Where(item => item.Identity.HasValue).GroupBy(item => item.Identity!.Value)
             .Where(group => group.Count() == 1).ToDictionary(group => group.Key, group => group.Single());
         bool importPositions = !next.LooseIconPositionsImported;
-        bool changed = importPositions;
+        bool configureGrid = !next.AlignLooseIconsConfigured;
+        bool changed = importPositions || configureGrid || !next.LooseIconGridStateImported;
         next.LooseIconPositionsImported = true;
+        next.LooseIconGridStateImported = true;
+        next.AlignLooseIconsConfigured = true;
+        if (configureGrid)
+        {
+            next.AlignLooseIcons = true;
+            if (read.NativeAutoArrange) next.AutoArrangeLooseIcons = true;
+        }
+        bool snappedExisting = configureGrid && (next.AlignLooseIcons || next.AutoArrangeLooseIcons);
         foreach (var old in next.DesktopIcons.ToArray())
         {
             if (read.Items.ContainsKey(old.ParsingName) || old.Identity is not { } identity ||
@@ -118,7 +128,7 @@ internal sealed partial class ApplicationHost
         }
 
         var newNames = new HashSet<string>(DesktopNames);
-        bool oneNewFile = _pendingDesktopPlacement is { Names: null } &&
+        bool oneNewFile = _pendingDesktopPlacement is { Names: null, RenameNewItem: true } &&
             read.Items.Values.Count(item => Path.IsPathFullyQualified(item.Name) && !stored.ContainsKey(item.Name)) == 1;
         foreach (var item in read.Items.Values)
         {
@@ -152,11 +162,11 @@ internal sealed partial class ApplicationHost
             newNames.Add(item.Name);
             changed = true;
         }
-        if (newNames.Count == 0) return changed;
+        if (newNames.Count == 0 && !snappedExisting) return changed;
 
         foreach (var (monitor, cells) in BuildDesktopCells(next, read))
             foreach (var cell in cells)
-                if (newNames.Contains(cell.Name))
+                if (snappedExisting || newNames.Contains(cell.Name))
                     DesktopTakeoverLayout.Put(next, Placement(read.Items[cell.Name], monitor, cell.Bounds));
         return true;
     }
@@ -165,6 +175,8 @@ internal sealed partial class ApplicationHost
     {
         var lists = _monitors.ToDictionary(m => m, _ => new List<DesktopIconCell>());
         var occupied = _monitors.ToDictionary(m => m, _ => GroupObstacles());
+        var footprints = _monitors.ToDictionary(m => m, GetLoosePlacement);
+        bool freePlacement = !layout.AutoArrangeLooseIcons && !layout.AlignLooseIcons;
         var grouped = layout.Groups.SelectMany(DesktopTakeoverLayout.ReferenceMembers).ToHashSet(DesktopNames);
         foreach (var placement in layout.DesktopIcons)
         {
@@ -173,21 +185,33 @@ internal sealed partial class ApplicationHost
 
             var monitor = DesktopMonitorFor(placement.MonitorId);
             var preferred = PreferredCell(placement, monitor);
-            var free = LooseIconGrid.FindSpace(monitor.WorkArea, preferred, occupied[monitor], layout.AlignLooseIcons);
+            var free = FindDesktopSlot(monitor, preferred);
             if (free is null)
                 foreach (var other in _monitors.Where(m => m != monitor))
                 {
-                    free = LooseIconGrid.FindSpace(other.WorkArea, PreferredCell(placement, other), occupied[other], layout.AlignLooseIcons);
+                    free = FindDesktopSlot(other, PreferredCell(placement, other));
                     if (free is null) continue;
                     monitor = other;
                     break;
                 }
 
             var cell = free ?? FitCell(preferred, monitor.WorkArea);
-            occupied[monitor].Add(cell);
+            occupied[monitor].Add(freePlacement ? footprints[monitor].OccupiedBounds(cell) : cell);
             lists[monitor].Add(new(item.Name, cell));
         }
         return lists;
+
+        // Auto arrange compacts each screen in column order. Manual mode scales the saved DIP anchor.
+        LayoutRect? FindDesktopSlot(LayoutMonitor monitor, LayoutRect preferred) => layout.AutoArrangeLooseIcons
+            ? LooseIconGrid.FindFirstSlot(monitor.WorkArea, preferred.Width, preferred.Height, occupied[monitor])
+            : freePlacement ? footprints[monitor].FindSpace(monitor.WorkArea, preferred, occupied[monitor])
+            : LooseIconGrid.FindSpace(monitor.WorkArea, preferred, occupied[monitor], align: true);
+    }
+
+    private LooseIconPlacement GetLoosePlacement(LayoutMonitor monitor)
+    {
+        var metrics = GetLooseIconMetrics(monitor.Dpi);
+        return new(monitor.Dpi, metrics.Geometry.IconSize, metrics.Font.LineHeight);
     }
 
     private List<LayoutRect> GroupObstacles() => _groups.Select(group => group.Bounds.ToLayout()).ToList();
@@ -212,7 +236,8 @@ internal sealed partial class ApplicationHost
                 _desktopLayers.Add(new DesktopIconLayer(this, monitor));
 
         cells ??= BuildDesktopCells(_layout, read);
-        _desktopSelection.SetCells(cells.Values.SelectMany(list => list));
+        // Keep the desktop surface available for background commands when loose icons are hidden.
+        _desktopSelection.SetCells(_layout.HideLooseIcons ? [] : cells.Values.SelectMany(list => list));
         return RedrawDesktop();
     }
 
@@ -244,27 +269,60 @@ internal sealed partial class ApplicationHost
     {
         if (_takeoverRead is not { } read) return;
         var moving = names.ToHashSet(DesktopNames);
-        var prior = _desktopSelection.Cells.ToDictionary(cell => cell.Name, DesktopNames);
-        var occupied = _monitors.ToDictionary(m => m, m => GroupObstacles().Concat(_desktopSelection.Cells
-            .Where(cell => !moving.Contains(cell.Name) && m.WorkArea.Contains(cell.Bounds.Center)).Select(cell => cell.Bounds)).ToList());
+        var cells = _layout.HideLooseIcons ? BuildDesktopCells(_layout, read).Values.SelectMany(list => list) : _desktopSelection.Cells;
+        var prior = cells.ToDictionary(cell => cell.Name, DesktopNames);
         var anchorCell = prior.GetValueOrDefault(anchor).Bounds;
         var monitor = DesktopMonitorAt(end.ToLayout());
+        var footprint = GetLoosePlacement(monitor);
+        bool freePlacement = !next.AutoArrangeLooseIcons && !next.AlignLooseIcons;
+        var occupied = GroupObstacles();
+        foreach (var cell in prior.Values)
+            if (!moving.Contains(cell.Name) && monitor.WorkArea.Contains(cell.Bounds.Center))
+                occupied.Add(freePlacement ? footprint.OccupiedBounds(cell.Bounds) : cell.Bounds);
         double ratio = anchorCell.Width == 0 ? 1 : (double)monitor.Dpi / DesktopMonitorAt(anchorCell.Center).Dpi;
         var placements = new List<DesktopIconPlacement>(names.Count);
+        LayoutRect? snappedAnchor = null;
         foreach (string name in names.OrderByDescending(name => DesktopNames.Equals(anchor, name)))
         {
             var item = read.Items[name];
             var template = PreferredCell(new(name, monitor.Id, 0, 0, item.Identity), monitor);
             var old = prior.GetValueOrDefault(name).Bounds;
             var targetGrab = old.Width == 0 ? GrabOnTargetDesktop(icon, template, monitor) : default;
-            int x = end.X + (old.Width == 0 ? -targetGrab.X : (int)Math.Round((old.Left - anchorCell.Left - grab.X) * ratio));
-            int y = end.Y + (old.Height == 0 ? -targetGrab.Y : (int)Math.Round((old.Top - anchorCell.Top - grab.Y) * ratio));
-            var bounds = LooseIconGrid.FindSpace(monitor.WorkArea, new(x, y, template.Width, template.Height),
-                occupied[monitor], next.AlignLooseIcons);
+            int x;
+            int y;
+            if (old.Width > 0 && snappedAnchor is { } anchored && !freePlacement && !next.AutoArrangeLooseIcons)
+            {
+                var origin = LooseIconGrid.AlignedDropOrigin(anchored, anchorCell, old, ratio);
+                x = origin.X;
+                y = origin.Y;
+            }
+            else
+            {
+                x = end.X + (old.Width == 0 ? -targetGrab.X : (int)Math.Round((old.Left - anchorCell.Left - grab.X) * ratio));
+                y = end.Y + (old.Height == 0 ? -targetGrab.Y : (int)Math.Round((old.Top - anchorCell.Top - grab.Y) * ratio));
+            }
+            var preferred = new LayoutRect(x, y, template.Width, template.Height);
+            var bounds = next.AutoArrangeLooseIcons
+                ? LooseIconGrid.FindFirstSlot(monitor.WorkArea, template.Width, template.Height, occupied)
+                : freePlacement ? footprint.FindSpace(monitor.WorkArea, preferred, occupied)
+                : LooseIconGrid.FindSpace(monitor.WorkArea, preferred, occupied, align: true);
             if (bounds is not { } free) throw new InvalidOperationException("目标显示器没有足够的空格，布局已保留。");
 
-            occupied[monitor].Add(free);
+            occupied.Add(freePlacement ? footprint.OccupiedBounds(free) : free);
             placements.Add(Placement(item, monitor, free));
+            snappedAnchor ??= free;
+        }
+        if (next.AutoArrangeLooseIcons)
+        {
+            // Return group members to the end of the loose-icon order, where the new slots were reserved.
+            next.DesktopIcons.RemoveAll(icon => moving.Contains(icon.ParsingName));
+        }
+        else if (freePlacement)
+        {
+            // A previously displaced neighbour must keep its on-screen bounds when the layout is rebuilt.
+            foreach (var cell in prior.Values)
+                if (!moving.Contains(cell.Name) && read.Items.TryGetValue(cell.Name, out var item))
+                    DesktopTakeoverLayout.Put(next, Placement(item, DesktopMonitorAt(cell.Bounds.Center), cell.Bounds));
         }
         foreach (var placement in placements) DesktopTakeoverLayout.Put(next, placement);
     }
@@ -303,6 +361,12 @@ internal sealed partial class ApplicationHost
             for (int i = 0; i < sorted.Length; i++)
                 DesktopTakeoverLayout.Put(next, Placement(read.Items[sorted[i].Name], monitor, slots[i]));
         }
+        if (next.AutoArrangeLooseIcons)
+        {
+            // Auto arrange uses the stored order, so preserve the result of the chosen sort there too.
+            next.DesktopIcons = next.DesktopIcons.OrderBy(icon => icon.MonitorId)
+                .ThenBy(icon => icon.X).ThenBy(icon => icon.Y).ToList();
+        }
         Commit(next);
     }
 
@@ -310,11 +374,38 @@ internal sealed partial class ApplicationHost
     {
         if (_takeoverRead is not { } read) return;
         var next = LayoutStore.Copy(_layout);
+        next.LooseIconGridStateImported = true;
+        next.AlignLooseIconsConfigured = true;
         next.AlignLooseIcons = !next.AlignLooseIcons;
         if (next.AlignLooseIcons)
             foreach (var (monitor, cells) in BuildDesktopCells(next, read))
                 foreach (var cell in cells)
                     DesktopTakeoverLayout.Put(next, Placement(read.Items[cell.Name], monitor, cell.Bounds));
         Commit(next);
+    }
+
+    private void ToggleDesktopAutoArrange()
+    {
+        if (_takeoverRead is not { } read) return;
+        var next = LayoutStore.Copy(_layout);
+        next.LooseIconGridStateImported = true;
+        next.AlignLooseIconsConfigured = true;
+        next.AutoArrangeLooseIcons = !next.AutoArrangeLooseIcons;
+        // Use the current visual order when enabling and keep the compacted positions when disabling.
+        foreach (var (monitor, cells) in BuildDesktopCells(_layout, read))
+            foreach (var cell in cells)
+                DesktopTakeoverLayout.Put(next, Placement(read.Items[cell.Name], monitor, cell.Bounds));
+        if (next.AutoArrangeLooseIcons)
+            next.DesktopIcons = next.DesktopIcons.OrderBy(icon => icon.MonitorId, DesktopNames)
+                .ThenBy(icon => icon.X).ThenBy(icon => icon.Y).ToList();
+        Commit(next);
+    }
+
+    private void ToggleLooseDesktopIcons()
+    {
+        var next = LayoutStore.Copy(_layout);
+        next.HideLooseIcons = !next.HideLooseIcons;
+        Commit(next);
+        PlaceGroupsAboveDesktop();
     }
 }

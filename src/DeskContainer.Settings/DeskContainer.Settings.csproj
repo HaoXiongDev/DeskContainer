@@ -11,7 +11,12 @@
     <SelfContained>true</SelfContained>
     <PublishAot>true</PublishAot>
     <OptimizationPreference>Size</OptimizationPreference>
-    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <UseWinUI>true</UseWinUI>
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <WindowsAppSdkDeploymentManagerInitialize>false</WindowsAppSdkDeploymentManagerInitialize>
+    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>..\DeskContainer.App\resources\icons\DeskContainer.ico</ApplicationIcon>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -20,17 +25,16 @@
   <ItemGroup>
     <Content Include="$(ApplicationIcon)" Link="DeskContainer.ico"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <PackageReference Include="Avalonia.Win32" Version="12.2.0" />
-    <PackageReference Include="Avalonia.HarfBuzz" Version="12.2.0" />
-    <PackageReference Include="Avalonia.Skia" Version="12.2.0" />
-    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.0" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.0" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.4654" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools.MSIX" Version="1.7.251221100" PrivateAssets="all" />
     <ProjectReference Include="..\DeskContainer.Core\DeskContainer.Core.csproj" />
     <ProjectReference Include="..\DeskContainer.Windows\DeskContainer.Windows.csproj" />
   </ItemGroup>
   <Target Name="TrimSettingsPublishFiles" AfterTargets="ComputeFilesToPublish">
     <ItemGroup>
-      <!-- Software rendering does not load ANGLE. Keep debug symbols in the build output. -->
-      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(Filename)%(Extension)' == 'av_libglesv2.dll' Or '%(Extension)' == '.pdb'" />
+      <!-- Omit debug symbols from the portable app. -->
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(Extension)' == '.pdb'" />
     </ItemGroup>
   </Target>
 </Project>

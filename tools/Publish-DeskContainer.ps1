@@ -45,6 +45,14 @@ try {
             throw
         }
         $settingsPublished = $true
+        # dotnet publish overwrites matching files and leaves obsolete files in place.
+        foreach ($legacyName in @('av_libglesv2.dll', 'libHarfBuzzSharp.dll', 'libHarfBuzzSharp.pdb',
+                'libSkiaSharp.dll', 'libSkiaSharp.pdb')) {
+            $legacyFile = Join-Path $OutputDirectory $legacyName
+            if (Test-Path -LiteralPath $legacyFile -PathType Leaf) {
+                Remove-Item -LiteralPath $legacyFile -ErrorAction Stop
+            }
+        }
     }
     finally {
         if ((Test-Path -LiteralPath $stagingDirectory) -and

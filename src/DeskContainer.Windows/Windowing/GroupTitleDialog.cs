@@ -1,92 +1,183 @@
-using Avalonia;
-using Avalonia.Controls;
-using Avalonia.Input;
-using Avalonia.Media;
-using Avalonia.Styling;
-using Avalonia.Threading;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
 using Microsoft.Win32;
 
 namespace DeskContainer.Windows;
 
-public static class GroupTitleDialog
+public static partial class GroupTitleDialog
 {
     public const int MaximumLength = 128;
 
     public static string? Show(string initialTitle, bool light, Win32.Rect? anchor = null)
+        => Show(initialTitle, light, anchor, "重命名分组", null);
+
+    public static unsafe string? Show(string initialTitle, bool light, Win32.Rect? anchor, string title, string? placeholder)
     {
-        DesktopRendering.Initialize();
         Win32.GetCursorPos(out var cursor);
-        var monitorPoint = anchor is { } rect
-            ? new Win32.Point(rect.Left + rect.Width / 2, rect.Top + rect.Height / 2)
-            : cursor;
-        var monitor = DesktopCoordinates.GetMonitorAtPoint(monitorPoint) ?? DesktopCoordinates.GetMonitorAtCursor();
+        var point = anchor is { } rect ? new Win32.Point(rect.Left + rect.Width / 2, rect.Top + rect.Height / 2) : cursor;
+        var monitor = DesktopCoordinates.GetMonitorAtPoint(point) ?? DesktopCoordinates.GetMonitorAtCursor();
         uint dpi = monitor?.Dpi ?? 96;
         var workArea = monitor?.WorkArea ?? new Win32.Rect(0, 0,
             Math.Max(800, Win32.GetSystemMetrics(0)), Math.Max(600, Win32.GetSystemMetrics(1)));
         var bounds = ComputeBounds(anchor, cursor, workArea, dpi);
         var palette = CreatePalette(light, ReadSystemAccentPalette());
-        var input = new TextBox { Text = initialTitle, MaxLength = MaximumLength };
-        var confirm = new Button
-        {
-            Content = "✓",
-            IsDefault = true,
-            IsEnabled = !string.IsNullOrWhiteSpace(initialTitle),
-            Background = CompositionInk.Brush(palette.Accent),
-            Foreground = CompositionInk.Brush(palette.AccentGlyph),
-        };
-        var cancel = new Button { Content = "✕", IsCancel = true };
-        Avalonia.Automation.AutomationProperties.SetName(confirm, "保存");
-        Avalonia.Automation.AutomationProperties.SetName(cancel, "取消");
-        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"), ColumnSpacing = 6 };
-        Grid.SetColumn(confirm, 1);
-        Grid.SetColumn(cancel, 2);
-        row.Children.AddRange([input, confirm, cancel]);
-        var popup = new Window
-        {
-            Title = "重命名分组",
-            Position = new PixelPoint(bounds.Left, bounds.Top),
-            Width = bounds.Width * 96d / dpi,
-            Height = bounds.Height * 96d / dpi,
-            WindowDecorations = WindowDecorations.None,
-            ShowInTaskbar = false,
-            CanResize = false,
-            Topmost = true,
-            Background = Brushes.Transparent,
-            RequestedThemeVariant = light ? ThemeVariant.Light : ThemeVariant.Dark,
-            TransparencyLevelHint = [WindowTransparencyLevel.Transparent],
-            Content = new Border
-            {
-                Background = CompositionInk.Brush(palette.FallbackSurface),
-                BorderBrush = CompositionInk.Brush(palette.FallbackBorder),
-                CornerRadius = new CornerRadius(8),
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(9),
-                Child = row,
-            },
-        };
+        const int saveId = 1, cancelId = 2;
+        nint edit = 0, saveButton = 0;
+        bool ready = false, finished = false;
+        string? result = null;
+        nint brush = Win32.CreateSolidBrush(light ? 0x00F9F9F9u : 0x002B2B2Bu);
+        nint editBrush = Win32.CreateSolidBrush(palette.InputColorRef);
+        nint font = Win32.CreateFont(-Scale(14, dpi), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0, "Segoe UI");
 
-        string? title = null;
-        using var closed = new CancellationTokenSource();
-        popup.Closed += (_, _) => closed.Cancel();
-        popup.Opened += (_, _) =>
+        try
         {
-            input.Focus();
-            input.SelectAll();
-        };
-        popup.Deactivated += (_, _) => popup.Close();
-        confirm.Click += (_, _) =>
+            using var window = new NativeWindow(title, 0x80000000, 0x88, bounds, 0, Procedure,
+                error => { System.Diagnostics.Debug.WriteLine(error); finished = true; });
+            int margin = Scale(9, dpi), gap = Scale(6, dpi), buttonWidth = Scale(50, dpi);
+            int controlHeight = bounds.Height - 2 * margin;
+            int cancelX = bounds.Width - margin - buttonWidth;
+            int saveX = cancelX - gap - buttonWidth;
+            edit = CreateControl("EDIT", initialTitle, 0x50810080, 0, margin, saveX - 2 * margin, controlHeight);
+            saveButton = CreateControl("BUTTON", "保存", 0x50010001, saveId, saveX, buttonWidth, controlHeight);
+            nint cancelButton = CreateControl("BUTTON", "取消", 0x50010000, cancelId, cancelX, buttonWidth, controlHeight);
+            nint CreateControl(string className, string text, uint style, int id, int x, int width, int height)
+            {
+                nint control = Win32.CreateWindowEx(0, className, text, style, x, margin, width, height,
+                    window.Handle, id, Win32.GetModuleHandle(null), 0);
+                if (control == 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
+                if (font != 0) Win32.SendMessage(control, 0x0030, (nuint)font, 1);
+                return control;
+            }
+
+            Win32.SetWindowPos(edit, 0, margin, margin, saveX - 2 * margin, controlHeight, 0x14);
+            Win32.SendMessage(edit, 0x00C5, MaximumLength, 0); // EM_SETLIMITTEXT
+            if (placeholder is not null)
+            {
+                fixed (char* text = placeholder)
+                    Win32.SendMessage(edit, 0x1501, 0, (nint)text); // EM_SETCUEBANNER
+            }
+            if (!light)
+            {
+                SetWindowTheme(saveButton, "DarkMode_Explorer", null);
+                SetWindowTheme(cancelButton, "DarkMode_Explorer", null);
+            }
+            EnableWindow(saveButton, string.IsNullOrWhiteSpace(initialTitle) ? 0 : 1);
+            Win32.ShowWindow(window.Handle, 5);
+            Win32.SetForegroundWindow(window.Handle);
+            SetFocus(edit);
+            Win32.SendMessage(edit, 0x00B1, 0, -1); // EM_SETSEL
+            ready = true;
+
+            while (!finished)
+            {
+                int status = Win32.GetMessage(out var message, 0, 0, 0);
+                if (status < 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
+                if (status == 0)
+                {
+                    Win32.PostQuitMessage((int)message.WParam);
+                    return null;
+                }
+
+                bool fromDialog = message.Hwnd == window.Handle || message.Hwnd == edit ||
+                    message.Hwnd == saveButton || message.Hwnd == cancelButton;
+                if (fromDialog && message.Id == 0x0100 &&
+                    (message.Hwnd != edit || !HasImeComposition(edit)))
+                {
+                    switch (message.WParam)
+                    {
+                        case 0x1B:
+                            finished = true;
+                            continue;
+                        case 0x0D:
+                            if (message.Hwnd == cancelButton) finished = true;
+                            else Commit();
+                            continue;
+                        case 0x09:
+                            bool reverse = Win32.GetKeyState(0x10) < 0;
+                            nint next = message.Hwnd == edit ? (reverse ? cancelButton : saveButton)
+                                : message.Hwnd == saveButton ? (reverse ? edit : cancelButton)
+                                : reverse ? saveButton : edit;
+                            if (!IsWindowEnabled(next)) next = reverse ? edit : cancelButton;
+                            SetFocus(next);
+                            continue;
+                    }
+                }
+
+                Win32.TranslateMessage(in message);
+                Win32.DispatchMessage(in message);
+            }
+            return result;
+        }
+        finally
         {
-            if (input.Text?.Trim() is not { Length: > 0 } text) return;
-            title = text;
-            popup.Close();
-        };
-        cancel.Click += (_, _) => popup.Close();
-        input.TextChanged += (_, _) => confirm.IsEnabled = !string.IsNullOrWhiteSpace(input.Text);
-        popup.Show();
-        try { Dispatcher.UIThread.MainLoop(closed.Token); }
-        finally { if (popup.IsVisible) popup.Close(); }
-        return title;
+            if (brush != 0) Win32.DeleteObject(brush);
+            if (editBrush != 0) Win32.DeleteObject(editBrush);
+            if (font != 0) Win32.DeleteObject(font);
+        }
+
+        string ReadTitle()
+        {
+            char* buffer = stackalloc char[MaximumLength + 1];
+            int length = GetWindowText(edit, buffer, MaximumLength + 1);
+            return new string(new ReadOnlySpan<char>(buffer, length).Trim());
+        }
+
+        void Commit()
+        {
+            string text = ReadTitle();
+            if (text.Length == 0) return;
+            result = text;
+            finished = true;
+        }
+
+        nint? Procedure(uint message, nuint wp, nint lp)
+        {
+            switch (message)
+            {
+                case 0x0010: // WM_CLOSE
+                case 0x0006 when ready && (wp & 0xFFFF) == 0: // WM_ACTIVATE / WA_INACTIVE
+                    finished = true;
+                    return 0;
+                case 0x0014: // WM_ERASEBKGND
+                    var area = new Win32.Rect(0, 0, bounds.Width, bounds.Height);
+                    return Win32.FillRect((nint)wp, in area, brush);
+                case 0x0133 when lp == edit: // WM_CTLCOLOREDIT
+                    Win32.SetTextColor((nint)wp, palette.TextColorRef);
+                    SetBkColor((nint)wp, palette.InputColorRef);
+                    return editBrush;
+                case 0x0111: // WM_COMMAND
+                    if (lp == edit && (wp >> 16) == 0x0300 && saveButton != 0)
+                        EnableWindow(saveButton, ReadTitle().Length == 0 ? 0 : 1);
+                    else if (lp != 0 && (wp & 0xFFFF) == saveId) Commit();
+                    else if (lp != 0 && (wp & 0xFFFF) == cancelId) finished = true;
+                    return 0;
+                default:
+                    return null;
+            }
+        }
     }
+
+    private static bool HasImeComposition(nint edit)
+    {
+        nint context = ImmGetContext(edit);
+        if (context == 0) return false;
+        try { return ImmGetCompositionString(context, 8, 0, 0) > 0; }
+        finally { ImmReleaseContext(edit, context); }
+    }
+
+    [LibraryImport("user32.dll")] private static partial nint SetFocus(nint window);
+    [LibraryImport("user32.dll")] private static partial int EnableWindow(nint window, int enabled);
+    [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool IsWindowEnabled(nint window);
+    [LibraryImport("user32.dll", EntryPoint = "GetWindowTextW")]
+    private static unsafe partial int GetWindowText(nint window, char* text, int capacity);
+    [LibraryImport("gdi32.dll")] private static partial uint SetBkColor(nint dc, uint color);
+    [LibraryImport("uxtheme.dll", StringMarshalling = StringMarshalling.Utf16)]
+    private static partial int SetWindowTheme(nint window, string? application, string? classList);
+    [LibraryImport("imm32.dll")] private static partial nint ImmGetContext(nint window);
+    [LibraryImport("imm32.dll")] private static partial int ImmReleaseContext(nint window, nint context);
+    [LibraryImport("imm32.dll", EntryPoint = "ImmGetCompositionStringW")]
+    private static partial int ImmGetCompositionString(nint context, uint index, nint buffer, uint bytes);
+
 
     internal static Win32.Rect ComputeBounds(Win32.Rect? anchor, Win32.Point fallbackCursor, Win32.Rect workArea, uint dpi)
     {

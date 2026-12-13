@@ -9,6 +9,14 @@ internal static unsafe class WicIcons
     private static readonly Guid FactoryClass = new("CACAF262-9370-4615-A13B-9F5539DA4C0A");
     private static readonly Guid Bgra = new("6FDDC324-4E03-4BFE-B185-3D77768DC90F");
     private static readonly Guid Pbgra = new("6FDDC324-4E03-4BFE-B185-3D77768DC910");
+    [ThreadStatic]
+    private static nint _threadFactory;
+
+    internal static nint GetThreadFactory()
+    {
+        if (_threadFactory == 0) _threadFactory = CreateFactory();
+        return _threadFactory;
+    }
 
     internal static nint CreateFactory()
     {

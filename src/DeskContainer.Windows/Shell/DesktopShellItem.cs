@@ -72,6 +72,7 @@ public static unsafe partial class DesktopShellItem
     {
         private nint _imaging;
         private uint[] _jumbo = [];
+        private (int List, nint Images, int Width)[]? _imageLists;
         private bool _disposed;
 
         public DesktopIconLoader(int iconPixels) : this(iconPixels, showShortcutArrow: true) { }
@@ -80,6 +81,23 @@ public static unsafe partial class DesktopShellItem
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             return LoadVisual(parsingName, index => LoadDesktopSizedIcon(index, iconPixels, this), showShortcutArrow);
+        }
+
+        internal (int List, nint Images, int Width)[] GetImageLists()
+        {
+            if (_imageLists is not null) return _imageLists;
+            var lists = new List<(int List, nint Images, int Width)>(DesktopImageLists.Length);
+            foreach (int list in DesktopImageLists)
+            {
+                if (SHGetImageList(list, in ImageListId, out nint images) < 0 || images == 0) continue;
+                if (ImageList_GetIconSize(images, out int width, out _) == 0 || width <= 0)
+                {
+                    ComVtbl.Release(images);
+                    continue;
+                }
+                lists.Add((list, images, width));
+            }
+            return _imageLists = [.. lists];
         }
 
         internal bool ReadJumbo(nint icon, int size)
@@ -94,6 +112,11 @@ public static unsafe partial class DesktopShellItem
         {
             if (_disposed) return;
             _disposed = true;
+            if (_imageLists is { } lists)
+            {
+                foreach ((_, nint images, _) in lists) ComVtbl.Release(images);
+                _imageLists = null;
+            }
             ComVtbl.Release(_imaging);
         }
     }
@@ -155,32 +178,26 @@ public static unsafe partial class DesktopShellItem
         int bestWidth = 0;
         try
         {
-            foreach (int list in DesktopImageLists)
+            foreach ((int list, nint images, int width) in loader.GetImageLists())
             {
-                if (SHGetImageList(list, in ImageListId, out nint images) < 0 || images == 0) continue;
-                try
+                int score = Math.Abs(target - width) * (width < target ? 2 : 1);
+                // A full jumbo image is a better source for a large zoom. Some legacy
+                // icons are small pictures in the corner of a transparent jumbo frame.
+                bool jumbo = list == 4;
+                if (jumbo && bestWidth >= target) continue;
+                if (score >= bestScore && !jumbo) continue;
+                nint icon = ExtractImageListIcon(images, index);
+                if (icon == 0) continue;
+                if (jumbo && !loader.ReadJumbo(icon, width))
                 {
-                    if (ImageList_GetIconSize(images, out int width, out _) == 0 || width <= 0) continue;
-                    int score = Math.Abs(target - width) * (width < target ? 2 : 1);
-                    // A full jumbo image is a better source for a large zoom. Some legacy
-                    // icons are small pictures in the corner of a transparent jumbo frame.
-                    bool jumbo = list == 4;
-                    if (jumbo && bestWidth >= target) continue;
-                    if (score >= bestScore && !jumbo) continue;
-                    nint icon = ExtractImageListIcon(images, index);
-                    if (icon == 0) continue;
-                    if (jumbo && !loader.ReadJumbo(icon, width))
-                    {
-                        Win32.DestroyIcon(icon);
-                        continue;
-                    }
-                    if (best != 0) Win32.DestroyIcon(best);
-                    best = icon;
-                    bestScore = score;
-                    bestWidth = width;
-                    if (score == 0) break;
+                    Win32.DestroyIcon(icon);
+                    continue;
                 }
-                finally { ComVtbl.Release(images); }
+                if (best != 0) Win32.DestroyIcon(best);
+                best = icon;
+                bestScore = score;
+                bestWidth = width;
+                if (score == 0) break;
             }
             nint result = best;
             best = 0;

@@ -274,6 +274,7 @@ public sealed partial class DesktopShellSession : IDisposable
                 FindWindowStrategy = _findWindowStrategy,
                 AutoArrangeEnabled = autoArrange,
                 AutoArrangeHResult = autoArrangeHResult,
+                SnapToGridEnabled = ReadSnapToGrid(),
                 SpacingX = spacingHResult >= 0 ? spacing.X : 0,
                 SpacingY = spacingHResult >= 0 ? spacing.Y : 0,
                 SpacingHResult = spacingHResult,
@@ -563,6 +564,15 @@ public sealed partial class DesktopShellSession : IDisposable
 
         throw new DesktopShellException("IFolderView::GetAutoArrange", hr);
     }
+
+    public const uint FolderFlagSnapToGrid = 0x00000004u; // FWF_SNAPTOGRID (ShObjIdl_core.h)
+
+    public static bool HasSnapToGridFlag(uint folderFlags) => (folderFlags & FolderFlagSnapToGrid) != 0;
+
+    private bool ReadSnapToGrid() =>
+        _folderView is IFolderView2 view &&
+        view.GetCurrentFolderFlags(out uint flags) >= 0 &&
+        HasSnapToGridFlag(flags);
 
     /// <summary>
     /// Enumerates the view's PIDLs and converts each into a desktop absolute parsing name. All

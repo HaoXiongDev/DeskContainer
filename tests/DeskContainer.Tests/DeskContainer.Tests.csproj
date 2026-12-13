@@ -3,9 +3,19 @@
     <TargetFramework>$(DeskContainerWindowsTargetFramework)</TargetFramework>
     <SupportedOSPlatformVersion>$(DeskContainerWindowsMinimumVersion)</SupportedOSPlatformVersion>
     <IsPackable>false</IsPackable>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == '' and '$(Platform)' == 'ARM64'">win-arm64</RuntimeIdentifier>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
+    <PlatformTarget Condition="'$(RuntimeIdentifier)' == 'win-x64'">x64</PlatformTarget>
+    <PlatformTarget Condition="'$(RuntimeIdentifier)' == 'win-arm64'">ARM64</PlatformTarget>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <WindowsAppSdkUndockedRegFreeWinRTInitialize>false</WindowsAppSdkUndockedRegFreeWinRTInitialize>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- CsWinRT1032 flags collection expressions bound to interface parameters. The test project never
+         crosses a WinRT boundary, so the projection rule produces noise without an actionable fix. -->
+    <NoWarn>$(NoWarn);CsWinRT1032</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
@@ -19,4 +29,8 @@
     <ProjectReference Include="..\..\src\DeskContainer.Core\DeskContainer.Core.csproj" />
     <ProjectReference Include="..\..\src\DeskContainer.Windows\DeskContainer.Windows.csproj" />
   </ItemGroup>
+  <Target Name="CopyWindowsAppSdkTestManifest" AfterTargets="Build">
+    <Copy SourceFiles="$(IntermediateOutputPath)Manifests/app.manifest"
+          DestinationFiles="$(TargetDir)DeskContainer.Tests.manifest" SkipUnchangedFiles="true" />
+  </Target>
 </Project>

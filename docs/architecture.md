@@ -1,6 +1,6 @@
 # DeskContainer 架构设计
 
-DeskContainer 在 Windows 交互会话中管理桌面分组。主程序使用 .NET Native AOT、Win32 和 Windows Shell COM，绘制使用 Avalonia 12，设置界面运行在独立进程中。
+DeskContainer 在 Windows 交互会话中管理桌面分组。主程序使用 .NET Native AOT、Win32 和 Windows Shell COM，绘制使用 Microsoft.UI.Composition 和 Win2D，设置界面使用 WinUI 3 并运行在独立进程中。
 
 ## 项目依赖与职责
 
@@ -30,7 +30,7 @@ Core 和 Windows 独立编译。App 在 [LayoutCoordinates](../src/DeskContainer
 2. App 应用窗口位置并驱动吸附反馈。组内绘制、点击和滚动使用同一套 Core 网格几何，窗口层持有当前选中项和首个可见行。
 3. 松手后，Core 把窗口矩形换算为相对工作区的 DIP。App 保存布局，再更新已提交的窗口状态。显示器缺失时，恢复计算按主显示器可见区域临时放置分组。 [GroupPlacement](../src/DeskContainer.Core/Layout/GroupPlacement.cs) · [GroupGrid](../src/DeskContainer.Core/Layout/GroupGrid.cs) · [GroupCommands](../src/DeskContainer.App/Groups/GroupCommands.cs)
 
-拖动分区标题或组合窗口的六点手柄时，交叠面积达到较小分区面积的 10% 即显示合并提示。松手后两组共用一个窗口，各组保留原有成员和名称。版本 3 布局保存窗口位置所属的分区、标签顺序和活动标签。旧版布局中的分区继续独立显示。Explorer 裁剪仍检查所有分区的成员。 [GroupTabs](../src/DeskContainer.Core/Layout/GroupTabs.cs)
+拖动分区标题或组合窗口的六点手柄时，只有光标真正进入另一个可见分区的静止矩形才显示合并提示：窗口矩形即使已经盖住相邻分区，也保持原始尺寸并继续按边缘吸附对齐。合并态下光标停在目标内或距其边缘 12dp 以内保持目标，移出 12dp 到空白桌面即恢复独立拖动，跨越相邻接缝超过 12dp 则切换到新的目标。松手后两组共用一个窗口，各组保留原有成员和名称。按下和移动消息可能不会送达分组窗口（其他窗口占用鼠标捕获，或高完整性进程如任务管理器拦下输入）；此时全局鼠标钩子接替按下，拖动改由光标轮询驱动，不依赖鼠标捕获。版本 3 布局保存窗口位置所属的分区、标签顺序和活动标签。旧版布局中的分区继续独立显示。Explorer 裁剪仍检查所有分区的成员。 [GroupTabs](../src/DeskContainer.Core/Layout/GroupTabs.cs) · [GroupPress](../src/DeskContainer.App/Groups/ApplicationHost.GroupPress.cs)
 
 ### Shell 拖放、桌面裁剪和恢复
 
@@ -40,7 +40,7 @@ Core 和 Windows 独立编译。App 在 [LayoutCoordinates](../src/DeskContainer
 
 ### 分组渲染
 
-桌面和分组画在 DeskContainer 自有的 Avalonia 顶层窗口中。Win32 负责栈序、输入和交互区域裁切。散落图标逐项保留绘制内容，框选使用独立视觉元素。Shell 提取图标，WIC 将原生图标转换为 Avalonia 位图。接管前等待 Avalonia 合成批次完成。原生 OLE 和专用 Shell 菜单窗口沿用现有逻辑，打开及菜单相关命令使用当前桌面快照中的 PIDL。 [桌面窗口](../src/DeskContainer.Windows/Rendering/DesktopSurfaceWindow.cs) · [分组绘制](../src/DeskContainer.App/Groups/GroupCompositionFrame.cs)
+桌面和分组由 Microsoft.UI.Composition 的视觉树绘制。Win32 顶层窗口管理栈序、输入和裁切，禁用输入的 ContentIsland 子窗口承载视觉树。Win2D 绘制图标、文字和拖放图像，散落图标逐项缓存绘制内容。隐藏 Explorer 图标之前等待合成提交完成。Shell 项目、文件操作和拖放仍使用 Shell COM 与 OLE。 [桌面窗口](../src/DeskContainer.Windows/Rendering/DesktopSurfaceWindow.cs) · [分组绘制](../src/DeskContainer.App/Groups/GroupCompositionFrame.cs)
 
 ## 数据、兼容与验证
 

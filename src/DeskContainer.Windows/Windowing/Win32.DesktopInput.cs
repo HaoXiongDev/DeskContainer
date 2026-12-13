@@ -15,6 +15,7 @@ public static unsafe partial class Win32
     public static partial int InsertMenu(nint menu, uint position, uint flags, nuint item, string? label);
     [LibraryImport("user32.dll")] public static partial int AddClipboardFormatListener(nint window);
     [LibraryImport("user32.dll")] public static partial int RemoveClipboardFormatListener(nint window);
+    [LibraryImport("user32.dll")] public static partial int GetPointerType(uint pointer, out uint type);
     [LibraryImport("user32.dll")] private static partial int TrackMouseEvent(ref MouseTracking tracking);
 
     [StructLayout(LayoutKind.Sequential)]

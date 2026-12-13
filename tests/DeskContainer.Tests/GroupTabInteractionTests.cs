@@ -1,6 +1,4 @@
 using System.Runtime.InteropServices;
-using Avalonia;
-using Avalonia.Media.Imaging;
 using DeskContainer.App;
 using DeskContainer.Core;
 using DeskContainer.Windows;
@@ -13,6 +11,12 @@ public sealed partial class GroupTabInteractionTests
     [LibraryImport("user32.dll", EntryPoint = "GetClassLongPtrW")]
     private static partial nuint GetClassLongPtr(nint window, int index);
 
+    [LibraryImport("user32.dll")]
+    private static partial int GetWindowRgn(nint window, nint region);
+
+    [LibraryImport("gdi32.dll")]
+    private static unsafe partial int GetRgnBox(nint region, Win32.Rect* bounds);
+
     [Fact]
     public async Task NativeWindowRoutesTitleDragTabClickDetachAndRename()
     {
@@ -21,6 +25,7 @@ public sealed partial class GroupTabInteractionTests
         {
             try
             {
+                using var activation = new TestActivationContext();
                 ExerciseWindow();
                 result.SetResult();
             }
@@ -28,7 +33,7 @@ public sealed partial class GroupTabInteractionTests
         }) { IsBackground = true };
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        await result.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        await result.Task.WaitAsync(TimeSpan.FromSeconds(45));
     }
 
     private static void VerifyIconsAtMultipleOffsets()
@@ -44,25 +49,19 @@ public sealed partial class GroupTabInteractionTests
             ink.DrawIcon(icon, new(97, 73, size, size));
         });
 
-        using var target = new RenderTargetBitmap(new PixelSize(192, 128));
-        using (var context = target.CreateDrawingContext())
-            canvas.Render(context);
-
-        var first = ReadIcon(new PixelRect(4, 4, size, size));
+        var pixels = canvas.CopyPixels();
+        var first = ReadIcon(4, 4);
         Assert.Contains(Enumerable.Range(0, size * size), pixel => first[pixel * 4 + 3] > 0);
-        Assert.Equal(first, ReadIcon(new PixelRect(97, 73, size, size)));
+        Assert.Equal(first, ReadIcon(97, 73));
 
-        byte[] ReadIcon(PixelRect rect)
+        byte[] ReadIcon(int x, int y)
         {
             var result = new byte[byteCount];
-            nint buffer = Marshal.AllocHGlobal(byteCount);
-            try
+            for (int row = 0; row < size; row++)
             {
-                target.CopyPixels(rect, buffer, byteCount, stride);
-                Marshal.Copy(buffer, result, 0, byteCount);
-                return result;
+                pixels.AsSpan(((y + row) * 192 + x) * 4, stride).CopyTo(result.AsSpan(row * stride, stride));
             }
-            finally { Marshal.FreeHGlobal(buffer); }
+            return result;
         }
     }
 
@@ -80,12 +79,29 @@ public sealed partial class GroupTabInteractionTests
             new(180, 190, 530, 260), new(), true);
         Assert.NotEqual((nuint)0, GetClassLongPtr(first.Handle, -26) & 0x0008); // GCL_STYLE / CS_DBLCLKS
         VerifyIconsAtMultipleOffsets();
+        VerifyFirstCaptionLineIsVisible();
         actions.Target = second;
         int Scale(int value) => LayoutScale.ToPixels(value, Math.Max(96u, Win32.GetDpiForWindow(first.Handle)));
         var grab = new Win32.Point(Scale(20), Scale(20));
         var original = first.Bounds;
         var target = second.Bounds;
-        var move = new Win32.Point(target.Left - Scale(60) - original.Left, target.Top + Scale(100) - original.Top);
+        // Dragged down from above: the window already overlaps the target by far more than the merge
+        // threshold, but the pointer has not entered it yet, so it must keep its size and stay separate.
+        var overlapOnly = new Win32.Point(target.Left - Scale(60) - original.Left, target.Top + Scale(100) - original.Top);
+        Mouse(first, 0x0201, grab);
+        Mouse(first, 0x0200, overlapOnly);
+        Assert.True(GroupTabs.MergeOverlap(first.RestingBounds.ToLayout(), second.RestingBounds.ToLayout()) >
+            GroupTabs.MergeThreshold);
+        Assert.Null(first.CurrentMergeTarget);
+        Assert.Equal(original.Width, first.Bounds.Width);
+        Assert.Equal(original.Height, first.Bounds.Height);
+        Mouse(first, 0x0202, grab);
+        Assert.Null(actions.MergedInto);
+        Assert.Null(first.CurrentMergeTarget);
+        first.SetBounds(original);
+
+        // The same drag merges once the pointer is inside the target.
+        var move = new Win32.Point(target.Left + Scale(90) - original.Left, target.Top + Scale(90) - original.Top);
         Mouse(first, 0x0201, grab);
         Mouse(first, 0x0200, move);
         var droppedBounds = first.Bounds;
@@ -94,6 +110,20 @@ public sealed partial class GroupTabInteractionTests
         Assert.Same(second, actions.MergedInto);
         Assert.Equal(droppedBounds, actions.BoundsAtMerge);
         Assert.Equal(droppedBounds, first.Bounds);
+
+        first.SetBounds(original);
+
+        // A press can be swallowed by another window or process that holds the mouse capture. The host then
+        // starts the same gesture from the hook's screen point, which must drag and route merging the same way.
+        var hookedPress = new Win32.Point(original.Left + grab.X, original.Top + grab.Y);
+        first.BeginManipulationAtScreen(hookedPress);
+        Assert.True(first.IsManipulating);
+        Mouse(first, 0x0200, move);
+        Assert.Equal(droppedBounds, first.Bounds);
+        Assert.Same(second, first.CurrentMergeTarget);
+        Mouse(first, 0x0202, grab);
+        Assert.Equal(droppedBounds, actions.BoundsAtMerge);
+        Assert.False(first.IsManipulating);
 
         first.SetBounds(original);
         actions.AcceptMerge = false;
@@ -126,6 +156,41 @@ public sealed partial class GroupTabInteractionTests
         Assert.True(actions.RenameAnchors[0].Width > 0 && actions.RenameAnchors[0].Height > 0);
         Assert.Equal(second.Bounds.Left, actions.RenameAnchors[1].Left);
         Assert.Equal(second.Bounds.Top, actions.RenameAnchors[1].Top);
+
+        second.ConfigureCollapse(true, CollapseAnimationSpeed.Moderate);
+        var blankHeader = new Win32.Point(Scale(220), Scale(20));
+        Mouse(second, 0x0201, blankHeader);
+        Mouse(second, 0x0202, blankHeader);
+        Assert.Empty(actions.CollapseChanges);
+
+        Mouse(second, 0x0203, blankHeader);
+        Assert.True(second.IsCollapsed);
+        Mouse(second, 0x0203, blankHeader);
+        Assert.False(second.IsCollapsed);
+        Assert.False(second.IsTemporaryExpanded);
+        Assert.Equal([true, false], actions.CollapseChanges);
+
+        Mouse(second, 0x0203, grab);
+        Assert.Equal([destination.Id, destination.Id, destination.Id], actions.Renamed);
+        second.ConfigureCollapse(false, CollapseAnimationSpeed.Fast);
+        Mouse(second, 0x0203, blankHeader);
+        Assert.Equal([true, false], actions.CollapseChanges);
+        ExerciseRepeatedMergeHoverCycles(font);
+    }
+
+    private static void VerifyFirstCaptionLineIsVisible()
+    {
+        const int width = 100, height = 44;
+        using var text = new CompositionCanvas();
+        text.Draw(width, height, ink =>
+            ink.DrawText("项目资料\nEdge", new(0, 0, width, height), 16, 400, 0xFFFFFFFF,
+                wrap: true, lineHeight: 22));
+        var pixels = text.CopyPixels();
+        int InkRows(int start, int end) => Enumerable.Range(start, end - start).Count(row =>
+            Enumerable.Range(0, width).Any(column => pixels[(row * width + column) * 4 + 3] > 32));
+
+        Assert.True(InkRows(0, 22) >= 9);
+        Assert.True(InkRows(22, 44) >= 9);
     }
 
     [Fact]
@@ -181,6 +246,191 @@ public sealed partial class GroupTabInteractionTests
     public void LerpColorHandlesDecreasingAlphaAndColorChannels() =>
         Assert.Equal(0xE6003C94u, GroupTitleDialog.LerpColor(0xFF004CB0u, 0xCC002C78u, 0.5f));
 
+    [Fact]
+    public void SelectWindowMergeTargetIndexUsesSeamHysteresisAcrossAdjacentTargets()
+    {
+        LayoutRect[] candidates =
+        [
+            new(200, 100, 300, 200),
+            new(200, 300, 300, 200),
+        ];
+        var proposed = new LayoutRect(150, 220, 240, 160);
+        const int seamMargin = 12;
+
+        // Pointer inside top target selects index 0.
+        Assert.Equal(0, GroupTabs.SelectWindowMergeTargetIndex(candidates, proposed, new(250, 280), -1, seamMargin));
+        // Crossing into bottom target within 12px seam margin keeps index 0 (no seam jitter).
+        Assert.Equal(0, GroupTabs.SelectWindowMergeTargetIndex(candidates, proposed, new(250, 306), 0, seamMargin));
+        // Moving > 12px past the seam switches decisively to index 1.
+        Assert.Equal(1, GroupTabs.SelectWindowMergeTargetIndex(candidates, proposed, new(250, 314), 0, seamMargin));
+        // Wiggling back within 12px above the seam keeps index 1.
+        Assert.Equal(1, GroupTabs.SelectWindowMergeTargetIndex(candidates, proposed, new(250, 294), 1, seamMargin));
+        // Leaving the target beyond the 12px margin exits the merge even though the dragged rectangle overlaps.
+        Assert.Equal(-1, GroupTabs.SelectWindowMergeTargetIndex(candidates, proposed, new(50, 50), 1, seamMargin));
+        // The whole-window overlap fallback only applies to legacy callers that pass no pointer.
+        Assert.Equal(1, GroupTabs.SelectWindowMergeTargetIndex(candidates, proposed, default, 1, seamMargin));
+    }
+
+    [Fact]
+    public void SelectWindowMergeTargetIndexWaitsForPointerInsteadOfWindowOverlap()
+    {
+        LayoutRect[] candidates = [new(200, 300, 300, 200)];
+        const int seamMargin = 12;
+        // Title-bar drag from above: the proposed rectangle already covers a quarter of the lower group.
+        var proposed = new LayoutRect(180, 150, 340, 200);
+        Assert.True(GroupTabs.MergeOverlap(proposed, candidates[0]) > GroupTabs.MergeThreshold);
+
+        // Pointer still above the target: no merge, so the window keeps its full size and normal snapping.
+        Assert.Equal(-1, GroupTabs.SelectWindowMergeTargetIndex(candidates, proposed, new(300, 280), -1, seamMargin));
+        Assert.Equal(-1, GroupTabs.SelectWindowMergeTargetIndex(candidates, proposed, new(300, 292), -1, seamMargin));
+        // Pointer entering the resting bounds triggers the merge.
+        Assert.Equal(0, GroupTabs.SelectWindowMergeTargetIndex(candidates, proposed, new(300, 300), -1, seamMargin));
+        Assert.Equal(0, GroupTabs.SelectWindowMergeTargetIndex(candidates, proposed, new(300, 450), -1, seamMargin));
+
+        // Inside the target keeps it.
+        Assert.Equal(0, GroupTabs.SelectWindowMergeTargetIndex(candidates, proposed, new(300, 400), 0, seamMargin));
+        // Within 12dp outside the target keeps it.
+        Assert.Equal(0, GroupTabs.SelectWindowMergeTargetIndex(candidates, proposed, new(188, 400), 0, seamMargin));
+        Assert.Equal(0, GroupTabs.SelectWindowMergeTargetIndex(candidates, proposed, new(300, 511), 0, seamMargin));
+        // More than 12dp outside the target into blank desktop exits the merge.
+        Assert.Equal(-1, GroupTabs.SelectWindowMergeTargetIndex(candidates, proposed, new(180, 400), 0, seamMargin));
+        Assert.Equal(-1, GroupTabs.SelectWindowMergeTargetIndex(candidates, proposed, new(300, 513), 0, seamMargin));
+        Assert.Equal(-1, GroupTabs.SelectWindowMergeTargetIndex(candidates, proposed, new(300, 600), 0, seamMargin));
+    }
+
+    [Fact]
+    public void SelectWindowMergeTargetIndexFallsBackToOverlapOnlyWithoutPointer()
+    {
+        LayoutRect[] candidates = [new(0, 0, 200, 200), new(400, 0, 200, 200)];
+        const int seamMargin = 12;
+
+        // Legacy callers pass no pointer and keep the whole-window overlap decision.
+        var covered = new LayoutRect(400, 20, 200, 200);
+        Assert.Equal(1, GroupTabs.SelectWindowMergeTargetIndex(candidates, covered, default, -1, seamMargin));
+        var below = new LayoutRect(10, 160, 200, 200);
+        Assert.Equal(0, GroupTabs.SelectWindowMergeTargetIndex(candidates, below, default, -1, seamMargin));
+        // Below 10% overlap nothing merges, and the sticky margin for the current target is still lower.
+        var slight = new LayoutRect(10, 184, 200, 200);
+        Assert.True(GroupTabs.MergeOverlap(slight, candidates[0]) is > GroupTabs.MergeThreshold * 0.72 and < GroupTabs.MergeThreshold);
+        Assert.Equal(-1, GroupTabs.SelectWindowMergeTargetIndex(candidates, slight, default, -1, seamMargin));
+        Assert.Equal(0, GroupTabs.SelectWindowMergeTargetIndex(candidates, slight, default, 0, seamMargin));
+    }
+
+    private static void ExerciseRepeatedMergeHoverCycles(DesktopIconFont font)
+    {
+        var actions = new WindowActions(font);
+        var sourceGroup = new DesktopGroup { Title = "分组 3", Members = ["a.txt", "b.txt"] };
+        var targetGroup = new DesktopGroup { Title = "分组 2", Members = ["c.txt", "d.txt", "e.txt"] };
+        using var source = new GroupWindow(actions, 0, new(sourceGroup, [sourceGroup], sourceGroup),
+            new(40, 120, 280, 180), new(), true);
+        using var target = new GroupWindow(actions, 0, new(targetGroup, [targetGroup], targetGroup),
+            new(360, 120, 380, 220), new(), true);
+        source.ConfigureCollapse(true, CollapseAnimationSpeed.Moderate);
+        target.ConfigureCollapse(true, CollapseAnimationSpeed.Moderate);
+        actions.Target = target;
+
+        int Scale(int value) => LayoutScale.ToPixels(value, Math.Max(96u, Win32.GetDpiForWindow(source.Handle)));
+        var grab = new Win32.Point(Scale(20), Scale(20));
+        var insideTarget = new Win32.Point(target.Bounds.Left + Scale(90) - source.Bounds.Left,
+            target.Bounds.Top + Scale(90) - source.Bounds.Top);
+        var outsideTarget = new Win32.Point(Scale(20), Scale(20));
+
+        long ts = System.Diagnostics.Stopwatch.GetTimestamp();
+        long frameTicks = System.Diagnostics.Stopwatch.Frequency / 60;
+        var proc = System.Diagnostics.Process.GetCurrentProcess();
+
+        static void PumpMessages()
+        {
+            while (Win32.PeekMessage(out var msg, 0, 0, 0, 1) != 0)
+            {
+                Win32.TranslateMessage(in msg);
+                Win32.DispatchMessage(in msg);
+            }
+        }
+
+        void PumpFrames(int count, Win32.Point? moveBase = null)
+        {
+            for (int f = 0; f < count; f++)
+            {
+                if (moveBase is { } pt)
+                    Mouse(source, 0x0200, new(pt.X + (f % 5) * 2, pt.Y + (f % 3) * 2));
+                ts += frameTicks;
+                source.AdvanceAnimation(ts);
+                target.AdvanceAnimation(ts);
+                var t1 = source.WhenRendered();
+                var t2 = target.WhenRendered();
+                long deadline = System.Diagnostics.Stopwatch.GetTimestamp() + System.Diagnostics.Stopwatch.Frequency;
+                while ((!t1.IsCompleted || !t2.IsCompleted) && System.Diagnostics.Stopwatch.GetTimestamp() < deadline)
+                {
+                    PumpMessages();
+                    Thread.Sleep(1);
+                }
+                PumpMessages();
+            }
+        }
+
+        source.Invalidate();
+        target.Invalidate();
+        Win32.SendMessage(source.Handle, 0x000F, 0, 0);
+        Win32.SendMessage(target.Handle, 0x000F, 0, 0);
+        PumpMessages();
+        Win32.GetWindowRect(source.Handle, out var initialSourceRect);
+        Win32.GetWindowRect(target.Handle, out var initialTargetRect);
+
+        long gc10 = 0, priv10 = 0, gc40 = 0, priv40 = 0;
+        Mouse(source, 0x0201, grab);
+        for (int i = 1; i <= 40; i++)
+        {
+            Mouse(source, 0x0200, insideTarget);
+            PumpFrames(8, insideTarget);
+            if (i == 1) VerifyPresentedRegion(target);
+            Mouse(source, 0x0200, outsideTarget);
+            PumpFrames(8, outsideTarget);
+            if (i is 10 or 40)
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                long gc = GC.GetTotalMemory(true);
+                proc.Refresh();
+                long priv = proc.PrivateMemorySize64;
+                if (i == 10) (gc10, priv10) = (gc, priv);
+                else (gc40, priv40) = (gc, priv);
+            }
+        }
+        Mouse(source, 0x0202, outsideTarget);
+        long gcDelta = gc40 - gc10;
+        long privDelta = priv40 - priv10;
+        Assert.True(gcDelta < 5 * 1048576L, $"Managed heap grew by {gcDelta / 1048576.0:F2} MB ({gc10 / 1048576.0:F2} -> {gc40 / 1048576.0:F2}).");
+        Assert.True(privDelta < 25 * 1048576L, $"Private memory grew by {privDelta / 1048576.0:F2} MB ({priv10 / 1048576.0:F2} -> {priv40 / 1048576.0:F2}).");
+
+        Win32.GetWindowRect(source.Handle, out var finalSourceRect);
+        Win32.GetWindowRect(target.Handle, out var finalTargetRect);
+        Assert.Equal(initialSourceRect.Width, finalSourceRect.Width);
+        Assert.Equal(initialSourceRect.Height, finalSourceRect.Height);
+        Assert.Equal(initialTargetRect.Width, finalTargetRect.Width);
+        Assert.Equal(initialTargetRect.Height, finalTargetRect.Height);
+    }
+
+    private static unsafe void VerifyPresentedRegion(GroupWindow group)
+    {
+        Assert.NotEqual(0, Win32.GetWindowRect(group.Handle, out var window));
+        nint region = Win32.CreateRectRgn(0, 0, 0, 0);
+        Assert.NotEqual(nint.Zero, region);
+        try
+        {
+            Assert.NotEqual(0, GetWindowRgn(group.Handle, region));
+            Win32.Rect clip = default;
+            Assert.NotEqual(0, GetRgnBox(region, &clip));
+            var card = group.Bounds;
+            Assert.True(window.Left + clip.Left <= card.Left && window.Top + clip.Top <= card.Top &&
+                        window.Left + clip.Right >= card.Right && window.Top + clip.Bottom >= card.Bottom);
+        }
+        finally
+        {
+            Win32.DeleteObject(region);
+        }
+    }
+
     private static void Mouse(GroupWindow window, uint message, Win32.Point point) =>
         Win32.SendMessage(window.Handle, message, 0, (nint)(unchecked((ushort)point.X) | (point.Y << 16)));
 
@@ -194,14 +444,22 @@ public sealed partial class GroupTabInteractionTests
         public Guid? Detached { get; private set; }
         public List<Guid> Renamed { get; } = [];
         public List<Win32.Rect> RenameAnchors { get; } = [];
+        public List<bool> CollapseChanges { get; } = [];
         public bool CanEdit => true;
         public IReadOnlyList<string> VisibleMembers(DesktopGroup group) => group.Members;
         public GroupWindow? FindMergeTarget(GroupWindow source, Win32.Point point) =>
             Target?.IsMergeHeader(point) == true ? Target : null;
-        public GroupWindow? FindWindowMergeTarget(GroupWindow source, Win32.Rect proposedBounds) =>
-            Target is { } target && GroupTabs.MergeOverlap(proposedBounds.ToLayout(), target.Bounds.ToLayout()) >=
-                GroupTabs.MergeThreshold ? target : null;
-        public bool MergeGroups(GroupWindow source, GroupWindow target)
+        public GroupWindow? FindWindowMergeTarget(GroupWindow source, Win32.Rect proposedBounds, Win32.Point pointer = default)
+        {
+            if (Target is not { } target) return null;
+            LayoutRect[] candidates = [target.RestingBounds.ToLayout()];
+            uint dpi = Math.Max(96u, Win32.GetDpiForWindow(source.Handle));
+            int currentIndex = source.CurrentMergeTarget == target ? 0 : -1;
+            int selected = GroupTabs.SelectWindowMergeTargetIndex(candidates, proposedBounds.ToLayout(),
+                pointer.ToLayout(), currentIndex, LayoutScale.ToPixels(12, dpi));
+            return selected >= 0 ? target : null;
+        }
+        public bool MergeGroups(GroupWindow source, GroupWindow target, Win32.Point dropPoint = default)
         {
             BoundsAtMerge = source.Bounds;
             MergedInto = AcceptMerge ? target : null;
@@ -216,6 +474,12 @@ public sealed partial class GroupTabInteractionTests
         public void DropItem(GroupWindow source, string name, Win32.Point screenPoint) { }
         public void UpdateGroupSnapGlow(GroupWindow source, SnapGlow? horizontal, SnapGlow? vertical) { }
         public void SaveGroupBounds(GroupWindow group) { }
+        public void SaveGroupCollapse(GroupWindow window, bool collapsed)
+        {
+            CollapseChanges.Add(collapsed);
+            var next = new DesktopGroup { Id = window.Anchor.Id, Title = window.Anchor.Title, IsCollapsed = collapsed };
+            window.UpdateLayout(new(next, [next], next));
+        }
         public void ShowGroupMenu(GroupWindow group) { }
         public void RenameGroup(Guid groupId, Win32.Rect anchor)
         {

@@ -38,3 +38,24 @@ public static class LayoutScale
 {
     public static int ToPixels(double dip, uint dpi) => (int)Math.Round(dip * dpi / 96d);
 }
+
+public static class LayoutGeometry
+{
+    public static bool ContainsRoundedRect(float x, float y, float width, float height, float radius)
+    {
+        if (width <= 0 || height <= 0 || x < 0 || y < 0 || x >= width || y >= height)
+        {
+            return false;
+        }
+
+        if (radius <= 0)
+        {
+            return true;
+        }
+
+        float r = MathF.Min(radius, MathF.Min(width, height) / 2f);
+        float dx = x < r ? r - x : x > width - r ? x - (width - r) : 0f;
+        float dy = y < r ? r - y : y > height - r ? y - (height - r) : 0f;
+        return dx == 0f || dy == 0f || dx * dx + dy * dy <= r * r;
+    }
+}

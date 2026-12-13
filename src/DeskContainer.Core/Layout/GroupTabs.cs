@@ -51,6 +51,61 @@ public static class GroupTabs
         return (double)width * height / smallerArea;
     }
 
+    public static int SelectWindowMergeTargetIndex(IReadOnlyList<LayoutRect> candidates, LayoutRect proposed,
+        GridPoint pointer, int currentIndex, int seamMarginPixels)
+    {
+        // A tracked pointer decides on its own: merging only starts once the cursor really enters a group,
+        // so a window whose rectangle already overlaps a neighbor (dragged down from above) keeps its
+        // original size and normal snapping until the cursor arrives.
+        if (pointer != default) return SelectPointerTargetIndex(candidates, pointer, currentIndex, seamMarginPixels);
+
+        // Legacy callers without a pointer keep the whole-window overlap fallback.
+        int bestIndex = -1;
+        double bestScore = double.NegativeInfinity;
+        for (int i = 0; i < candidates.Count; i++)
+        {
+            double overlap = MergeOverlap(proposed, candidates[i]);
+            double threshold = i == currentIndex ? MergeThreshold * 0.72 : MergeThreshold;
+            if (overlap < threshold) continue;
+            double score = i == currentIndex ? overlap + 0.08 : overlap;
+            if (score > bestScore)
+            {
+                bestScore = score;
+                bestIndex = i;
+            }
+        }
+        return bestIndex;
+    }
+
+    private static int SelectPointerTargetIndex(IReadOnlyList<LayoutRect> candidates, GridPoint pointer,
+        int currentIndex, int seamMarginPixels)
+    {
+        bool currentValid = (uint)currentIndex < (uint)candidates.Count;
+        if (currentValid && candidates[currentIndex].Contains(pointer)) return currentIndex;
+
+        int pointerHit = -1;
+        for (int i = 0; i < candidates.Count; i++)
+        {
+            if (candidates[i].Contains(pointer))
+            {
+                pointerHit = i;
+                break;
+            }
+        }
+
+        // Keep the active target while the pointer is inside it or within the seam margin of its edges,
+        // which absorbs jitter across the seam shared with an adjacent group.
+        if (currentValid && NearRect(candidates[currentIndex], pointer, seamMarginPixels)) return currentIndex;
+        if (pointerHit >= 0) return pointerHit;
+
+        // The pointer left the merged target for blank desktop: drop the merge and restore normal dragging.
+        return -1;
+    }
+
+    private static bool NearRect(LayoutRect rect, GridPoint point, int margin) =>
+        point.X >= rect.Left - margin && point.X < rect.Right + margin &&
+        point.Y >= rect.Top - margin && point.Y < rect.Bottom + margin;
+
     public static IEnumerable<GroupWindowLayout> Windows(DesktopLayout layout)
     {
         var groups = layout.Groups.ToDictionary(group => group.Id);

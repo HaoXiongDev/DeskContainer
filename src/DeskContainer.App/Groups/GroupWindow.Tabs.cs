@@ -106,6 +106,8 @@ internal sealed partial class GroupWindow
         GroupContact? reflected = null;
         if (target is not null)
         {
+            _mergePointer = pointer;
+            target.UpdateMergePointer(pointer, movingBounds.HasValue ? _visibleMembers.Count : 1);
             if (movingBounds is { } source)
             {
                 target.HighlightMerge(GroupContact.Between(target.Bounds, source));
@@ -113,17 +115,32 @@ internal sealed partial class GroupWindow
             }
             else target.HighlightMerge(GroupContact.AtPointer(target.Bounds, pointer, target._mergeContact?.Side));
         }
-        if (_reflectedContact == reflected) return;
+        if (_reflectedContact == reflected)
+        {
+            if ((reflected.HasValue || target is not null) && !Animating)
+                Win32.InvalidateRect(Handle, 0, 0);
+            if (target is not null && !target.Animating)
+                Win32.InvalidateRect(target.Handle, 0, 0);
+            return;
+        }
         bool headerChanged = _reflectedContact.HasValue != reflected.HasValue;
         _reflectedContact = reflected;
-        if (headerChanged) Invalidate();
-        else Win32.InvalidateRect(Handle, 0, 0);
+        if (headerChanged) UpdateMergeVisualState();
+        Win32.InvalidateRect(Handle, 0, 0);
+    }
+
+    internal void UpdateMergePointer(Win32.Point pointer, int incomingCount)
+    {
+        _mergePointer = pointer;
+        _mergeIncomingCount = incomingCount;
     }
 
     private void HighlightMerge(GroupContact? contact)
     {
         if (_mergeContact == contact) return;
+        bool activeChanged = _mergeContact.HasValue != contact.HasValue;
         _mergeContact = contact;
+        if (activeChanged) UpdateMergeVisualState();
         Win32.InvalidateRect(Handle, 0, 0);
     }
 

@@ -102,31 +102,39 @@ internal sealed partial class ApplicationHost
         return null;
     }
 
-    public GroupWindow? FindWindowMergeTarget(GroupWindow source, Win32.Rect proposedBounds)
+    public GroupWindow? FindWindowMergeTarget(GroupWindow source, Win32.Rect proposedBounds, Win32.Point pointer = default)
     {
-        var proposed = proposedBounds.ToLayout();
-        GroupWindow? best = null;
-        double bestOverlap = 0;
+        var candidates = new List<GroupWindow>(_groups.Count);
+        var bounds = new List<LayoutRect>(_groups.Count);
+        int currentIndex = -1;
         foreach (var candidate in _groups)
         {
             if (candidate == source || Win32.IsWindowVisible(candidate.Handle) == 0) continue;
-            double overlap = GroupTabs.MergeOverlap(proposed, candidate.RestingBounds.ToLayout());
-            if (overlap < GroupTabs.MergeThreshold || overlap <= bestOverlap) continue;
-            best = candidate;
-            bestOverlap = overlap;
+            if (candidate == source.CurrentMergeTarget) currentIndex = candidates.Count;
+            candidates.Add(candidate);
+            bounds.Add(candidate.RestingBounds.ToLayout());
         }
-        return best;
+        if (candidates.Count == 0) return null;
+        uint dpi = Win32.GetDpiForWindow(source.Handle);
+        int seamMargin = LayoutScale.ToPixels(12, dpi == 0 ? 96u : dpi);
+        int selected = GroupTabs.SelectWindowMergeTargetIndex(bounds, proposedBounds.ToLayout(),
+            pointer.ToLayout(), currentIndex, seamMargin);
+        return selected >= 0 ? candidates[selected] : null;
     }
 
-    public bool MergeGroups(GroupWindow source, GroupWindow target)
+    public bool MergeGroups(GroupWindow source, GroupWindow target, Win32.Point dropPoint = default)
     {
         if (!CanEdit || !_groups.Contains(source) || !_groups.Contains(target)) return false;
+        Guid targetAnchorId = target.Anchor.Id;
+        var addedMembers = VisibleMembers(source.Group).ToList();
         RunOperation(() =>
         {
             var next = LayoutStore.Copy(_layout);
             if (GroupTabs.Merge(next, source.Anchor.Id, target.Anchor.Id))
             {
                 Commit(next);
+                var targetWindow = _groups.FirstOrDefault(group => group.Anchor.Id == targetAnchorId);
+                targetWindow?.TriggerMergeAccept(dropPoint, addedMembers);
                 SetStatus("分区已合并为标签。");
             }
             return Task.CompletedTask;

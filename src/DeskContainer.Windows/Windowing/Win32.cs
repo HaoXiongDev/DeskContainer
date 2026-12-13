@@ -49,6 +49,13 @@ public static unsafe partial class Win32
     }
     [StructLayout(LayoutKind.Sequential)]
     public struct MinMaxInfo { public Point Reserved, MaxSize, MaxPosition, MinTrack, MaxTrack; }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct WindowPosition
+    {
+        public nint Window, After;
+        public int X, Y, Width, Height;
+        public uint Flags;
+    }
 
     [LibraryImport("kernel32.dll", EntryPoint = "GetModuleHandleW", StringMarshalling = StringMarshalling.Utf16)] public static partial nint GetModuleHandle(string? name);
     [LibraryImport("kernel32.dll")] public static partial uint GetCurrentThreadId();
@@ -132,10 +139,13 @@ public static unsafe partial class Win32
     [LibraryImport("user32.dll")] public static partial int GetWindowRgn(nint hwnd, nint region);
     [LibraryImport("comctl32.dll")] private static partial int InitCommonControlsEx(in CommonControls controls);
 
-    public static bool InitializeListViewControls()
+    public static bool InitializeListViewControls() => InitializeCommonControls(1);
+
+    internal static bool InitializeToolTipControls() => InitializeCommonControls(4);
+
+    private static bool InitializeCommonControls(uint classes)
     {
-        const uint listViewClasses = 1;
-        var controls = new CommonControls((uint)sizeof(CommonControls), listViewClasses);
+        var controls = new CommonControls((uint)sizeof(CommonControls), classes);
         return InitCommonControlsEx(in controls) != 0;
     }
 

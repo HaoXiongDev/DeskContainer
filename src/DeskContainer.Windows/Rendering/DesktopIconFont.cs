@@ -27,6 +27,10 @@ public sealed unsafe partial class DesktopIconFont
         LineHeight = Math.Max(1, (int)Math.Ceiling(PixelSize * 1.25));
     }
 
+    public bool Matches(DesktopIconFont other) =>
+        string.Equals(Family, other.Family, StringComparison.Ordinal) &&
+        PixelSize == other.PixelSize && Weight == other.Weight && LineHeight == other.LineHeight;
+
     [LibraryImport("user32.dll")]
     private static partial int SystemParametersInfoForDpi(uint action, uint parameter, out LogFont font, uint flags, uint dpi);
 }

@@ -70,6 +70,7 @@ internal sealed class SettingsGroupEntry
 {
     public Guid Id { get; init; }
     public string Title { get; init; } = "";
+    public List<string>? Members { get; init; }
 }
 
 public sealed class GroupSnapSettings
@@ -176,6 +177,7 @@ public static class AppSettingsStore
             {
                 Id = group.Id,
                 Title = group.Title,
+                Members = group.Members?.Where(member => !string.IsNullOrWhiteSpace(member)).ToList() ?? [],
             }).ToArray();
         }
         catch (FileNotFoundException) { return []; }

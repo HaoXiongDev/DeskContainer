@@ -6,8 +6,10 @@ namespace DeskContainer.Windows;
 public sealed unsafe partial class DesktopShellClipboard : IDisposable
 {
     private static readonly ushort PreferredEffect = (ushort)RegisterClipboardFormat("Preferred DropEffect");
+    private static readonly uint ShellIdList = RegisterClipboardFormat("Shell IDList Array");
     private nint _owned;
     public bool IsCurrent => _owned != 0 && OleIsCurrentClipboard(_owned) == 0;
+    public static bool HasFilePaths => IsClipboardFormatAvailable(15) != 0 || IsClipboardFormatAvailable(ShellIdList) != 0;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct Format
@@ -51,6 +53,70 @@ public sealed unsafe partial class DesktopShellClipboard : IDisposable
         finally { if (memory != 0) GlobalFree(memory); }
     }
 
+    public static void SetText(nint owner, string text)
+    {
+        const uint movableZeroInitialized = 0x42, unicodeText = 13;
+        nint memory = GlobalAlloc(movableZeroInitialized, checked((nuint)(text.Length + 1) * sizeof(char)));
+        if (memory == 0) throw new OutOfMemoryException();
+        try
+        {
+            nint address = GlobalLock(memory);
+            if (address == 0) throw new System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError());
+            try { text.AsSpan().CopyTo(new Span<char>((void*)address, text.Length)); }
+            finally { GlobalUnlock(memory); }
+
+            if (OpenClipboard(owner) == 0) throw new System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError());
+            try
+            {
+                if (EmptyClipboard() == 0 || SetClipboardData(unicodeText, memory) == 0)
+                    throw new System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError());
+                memory = 0; // Windows owns the Unicode buffer after a successful SetClipboardData.
+            }
+            finally { CloseClipboard(); }
+        }
+        finally { if (memory != 0) GlobalFree(memory); }
+    }
+
+    public bool PasteFiles(string folder, nint owner, bool asShortcut = false)
+    {
+        // Use our original STA data object for an in-process paste. Shell may read it synchronously.
+        if (IsCurrent) return PasteData(_owned, folder, owner, asShortcut);
+        Check(OleGetClipboard(out nint data), "OleGetClipboard");
+        if (data == 0) return false;
+        try { return PasteData(data, folder, owner, asShortcut); }
+        finally { ComVtbl.Release(data); }
+    }
+
+    private static bool PasteData(nint data, string folder, nint owner, bool asShortcut)
+    {
+        string[] paths = FileDropTarget.ReadPaths(data).Where(Path.IsPathFullyQualified)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (paths.Length == 0) return false;
+        if (asShortcut)
+        {
+            foreach (string path in paths) DesktopShellSession.CreateShortcut(folder, path);
+            return true;
+        }
+        return DesktopShellSession.TransferFiles(paths, folder, ReadPreferredEffect(data) == 2, owner);
+    }
+
+    private static uint ReadPreferredEffect(nint data)
+    {
+        var format = NewFormat();
+        Medium medium = default;
+        var getData = (delegate* unmanaged[Stdcall]<nint, Format*, Medium*, int>)(*(nint**)data)[3];
+        if (getData(data, &format, &medium) < 0) return 1;
+        try
+        {
+            if (medium.Type != 1 || GlobalSize(medium.Handle) < sizeof(uint)) return 1;
+            nint memory = GlobalLock(medium.Handle);
+            if (memory == 0) return 1;
+            try { return (*(uint*)memory & 2) != 0 ? 2u : 1u; }
+            finally { GlobalUnlock(medium.Handle); }
+        }
+        finally { ReleaseStgMedium(ref medium); }
+    }
+
     private static Format NewFormat() => new() { Id = PreferredEffect, Aspect = 1, Index = -1, Media = 1 };
 
     private static void Check(int hr, string operation)
@@ -68,11 +134,19 @@ public sealed unsafe partial class DesktopShellClipboard : IDisposable
 
     [LibraryImport("kernel32.dll")] private static partial nint GlobalAlloc(uint flags, nuint bytes);
     [LibraryImport("kernel32.dll")] private static partial nint GlobalFree(nint memory);
-    [LibraryImport("kernel32.dll")] private static partial nint GlobalLock(nint memory);
+    [LibraryImport("kernel32.dll", SetLastError = true)] private static partial nint GlobalLock(nint memory);
     [LibraryImport("kernel32.dll")] private static partial int GlobalUnlock(nint memory);
+    [LibraryImport("kernel32.dll")] private static partial nuint GlobalSize(nint memory);
+    [LibraryImport("ole32.dll")] private static partial int OleGetClipboard(out nint data);
+    [LibraryImport("ole32.dll")] private static partial void ReleaseStgMedium(ref Medium medium);
     [LibraryImport("ole32.dll")] private static partial int OleSetClipboard(nint data);
     [LibraryImport("ole32.dll")] private static partial int OleIsCurrentClipboard(nint data);
     [LibraryImport("ole32.dll")] private static partial int OleFlushClipboard();
+    [LibraryImport("user32.dll", SetLastError = true)] private static partial int OpenClipboard(nint owner);
+    [LibraryImport("user32.dll", SetLastError = true)] private static partial int EmptyClipboard();
+    [LibraryImport("user32.dll", SetLastError = true)] private static partial nint SetClipboardData(uint format, nint memory);
+    [LibraryImport("user32.dll")] private static partial int CloseClipboard();
+    [LibraryImport("user32.dll")] private static partial int IsClipboardFormatAvailable(uint format);
     [LibraryImport("user32.dll", EntryPoint = "RegisterClipboardFormatW", StringMarshalling = StringMarshalling.Utf16)]
     private static partial uint RegisterClipboardFormat(string format);
 }

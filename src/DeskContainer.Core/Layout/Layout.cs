@@ -14,6 +14,14 @@ public sealed class DesktopLayout
     public bool LooseIconPositionsImported { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool AlignLooseIcons { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool AlignLooseIconsConfigured { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool LooseIconGridStateImported { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool AutoArrangeLooseIcons { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool HideLooseIcons { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? LooseIconSizeDip { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

@@ -8,6 +8,23 @@ namespace DeskContainer.Tests;
 public sealed class GroupCollapseTests
 {
     [Fact]
+    public void FastSettingCoversMoreDistanceInBothDirections()
+    {
+        foreach (var (start, end) in new[] { (0, 1), (1, 0) })
+        {
+            var moderate = new GroupSpring(start);
+            moderate.Retarget(end);
+            var fast = moderate;
+            for (int frame = 0; frame < 5; frame++)
+            {
+                fast.Advance(0.016f, GroupWindow.CollapseResponse(CollapseAnimationSpeed.Fast), 0.88f);
+                moderate.Advance(0.016f, GroupWindow.CollapseResponse(CollapseAnimationSpeed.Moderate), 0.88f);
+            }
+            Assert.True(Math.Abs(fast.Value - start) - Math.Abs(moderate.Value - start) > 0.15f);
+        }
+    }
+
+    [Fact]
     public void RetargetKeepsCurrentHeightAndVelocityAndCanReverse()
     {
         var spring = new GroupSpring(1);
@@ -91,5 +108,21 @@ public sealed class GroupCollapseTests
         Assert.Equal(CollapseAnimationSpeed.Fast, saved.CollapseAnimationSpeed);
         using var json = JsonDocument.Parse(File.ReadAllText(path));
         Assert.Equal("Fast", json.RootElement.GetProperty("collapseAnimationSpeed").GetString());
+    }
+
+    [Theory]
+    [InlineData(0f, 0f, 0f, true)]
+    [InlineData(-0.1f, 10f, 0f, false)]
+    [InlineData(100f, 50f, 0f, false)]
+    [InlineData(0.5f, 0.5f, 8f, false)]
+    [InlineData(99.5f, 0.5f, 8f, false)]
+    [InlineData(0.5f, 99.5f, 8f, false)]
+    [InlineData(99.5f, 99.5f, 8f, false)]
+    [InlineData(3f, 3f, 8f, true)]
+    [InlineData(0f, 50f, 8f, true)]
+    [InlineData(50f, 50f, 8f, true)]
+    public void RoundedRectHitTestRespectsCornerArcs(float x, float y, float radius, bool expected)
+    {
+        Assert.Equal(expected, LayoutGeometry.ContainsRoundedRect(x, y, 100f, 100f, radius));
     }
 }

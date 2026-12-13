@@ -1,31 +1,44 @@
-using Avalonia;
-using Avalonia.Themes.Fluent;
+using Microsoft.Graphics.Canvas;
+using Microsoft.Graphics.Canvas.UI.Composition;
+using Microsoft.UI.Composition;
+using Microsoft.UI.Composition.Core;
+using Microsoft.UI.Dispatching;
 
 namespace DeskContainer.Windows;
 
 public static class DesktopRendering
 {
-    private static bool _initialized;
+    [ThreadStatic] private static RenderContext? _context;
 
-    public static void Initialize()
+    internal static RenderContext Context => _context ??= new();
+    public static void Initialize() => _ = Context;
+
+    internal sealed class RenderContext
     {
-        if (_initialized || Application.Current is not null) return;
+        private readonly DispatcherQueueController? _queueController;
+        internal DispatcherQueue Queue { get; }
+        internal CompositorController Controller { get; }
+        internal Compositor Compositor => Controller.Compositor;
+        internal CanvasDevice Device { get; }
+        internal CompositionGraphicsDevice Graphics { get; }
 
-        AppBuilder.Configure<DesktopApplication>()
-            .UseWin32()
-            .UseSkia()
-            .UseHarfBuzz()
-            .With(new Win32PlatformOptions
+        internal RenderContext()
+        {
+            WinRT.ComWrappersSupport.InitializeComWrappers();
+            if (DispatcherQueue.GetForCurrentThread() is { } queue)
             {
-                RenderingMode = [Win32RenderingMode.AngleEgl, Win32RenderingMode.Software],
-                CompositionMode = [Win32CompositionMode.DirectComposition, Win32CompositionMode.RedirectionSurface],
-            })
-            .SetupWithoutStarting();
-        _initialized = true;
-    }
+                Queue = queue;
+            }
+            else
+            {
+                _queueController = DispatcherQueueController.CreateOnCurrentThread();
+                Queue = _queueController.DispatcherQueue;
+            }
 
-    private sealed class DesktopApplication : Application
-    {
-        public DesktopApplication() => Styles.Add(new FluentTheme());
+            Controller = new CompositorController();
+            Controller.CommitNeeded += (_, _) => Controller.Commit();
+            Device = CanvasDevice.GetSharedDevice();
+            Graphics = CanvasComposition.CreateCompositionGraphicsDevice(Compositor, Device);
+        }
     }
 }

@@ -1,0 +1,379 @@
+using System.Runtime.InteropServices;
+using DeskContainer.Windows;
+using DeskContainer.Windows.Interop;
+using Xunit;
+
+namespace DeskContainer.Tests;
+
+public sealed unsafe partial class DesktopShellDropTests
+{
+    [Fact]
+    public void BlankDesktopAndShellItemNegotiateTheirOwnEffects() => RunOnSta(VerifyShellDrop);
+
+    [Theory]
+    [InlineData(1u, 0u, false)]
+    [InlineData(1u, 8u, true)]
+    [InlineData(2u, 0u, false)]
+    public void ItemDropPreservesTheDragButtonAndCurrentModifiers(uint button, uint modifiers, bool hoverItem) => RunOnSta(() =>
+    {
+        using var ole = new OleApartment();
+        using var workspace = new TestWorkspace();
+        string source = Path.Combine(workspace.Root, "release-test.txt");
+        File.WriteAllText(source, "DeskContainer release test");
+        nint data = CreateDataObject(workspace.Root, source);
+        try
+        {
+            using var window = new NativeWindow("", 0x80000000, 0, new(0, 0, 120, 80), 0, (_, _, _) => null, _ => { });
+            var target = new RecordingDropTarget();
+            Win32.Point item = new(80, 10), blank = new(10, 10);
+            using var drop = new DesktopDropTarget(window.Handle, (_, allowed) => allowed & 2,
+                (_, _) => throw new InvalidOperationException("The drop should be delegated to the item."),
+                error => throw new InvalidOperationException("Failed to delegate the test drop.", error),
+                point => point.Equals(item) ? "target" : null, null, _ => target);
+            uint effect = 7;
+            Assert.Equal(0, drop.DragEnter(data, button, blank, ref effect));
+            if (hoverItem) Assert.Equal(0, drop.DragOver(button, item, ref effect));
+            Assert.Equal(0, drop.Drop(data, modifiers, item, ref effect));
+            Assert.Equal(1u, effect);
+            Assert.Equal(hoverItem ? button : button | modifiers, target.EnterKeys);
+            Assert.Equal(button | modifiers, target.DropKeys);
+        }
+        finally { ComVtbl.Release(data); }
+    });
+
+    [Fact]
+    public void NativeTooltipStaysNearThePointerAndInsideItsMonitor() => RunOnSta(() =>
+    {
+        nint previous = Win32.SetThreadDpiAwarenessContext(-4);
+        try
+        {
+            foreach (var monitor in DesktopCoordinates.GetMonitors())
+            {
+                var area = monitor.WorkArea;
+                using var owner = new NativeWindow("", 0x80000000, 0, area, 0, (_, _, _) => null, _ => { });
+                using var tooltip = new DesktopToolTip(owner.Handle);
+                var pointer = new Win32.Point(area.Right - 4, area.Bottom - 4);
+                tooltip.Show("Desktop tooltip test", pointer, area, monitor.Dpi);
+                Assert.NotEqual(0, tooltip.Handle);
+                Assert.NotEqual(0, Win32.IsWindowVisible(tooltip.Handle));
+                Assert.NotEqual(0, Win32.GetWindowRect(tooltip.Handle, out var bounds));
+                Assert.InRange(bounds.Left, area.Left, pointer.X);
+                Assert.InRange(bounds.Top, area.Top, pointer.Y);
+                Assert.InRange(bounds.Right, pointer.X - 40, area.Right);
+                Assert.InRange(bounds.Bottom, pointer.Y - 60, area.Bottom);
+                tooltip.Hide();
+                Assert.Equal(0, tooltip.Handle);
+            }
+        }
+        finally { Win32.SetThreadDpiAwarenessContext(previous); }
+    });
+
+    private sealed class RecordingDropTarget : IFileDropTarget
+    {
+        public uint EnterKeys { get; private set; }
+        public uint DropKeys { get; private set; }
+        public int DragEnter(nint data, uint keys, Win32.Point point, ref uint effect) { EnterKeys = keys; effect = 1; return 0; }
+        public int DragOver(uint keys, Win32.Point point, ref uint effect) { effect = 1; return 0; }
+        public int DragLeave() => 0;
+        public int Drop(nint data, uint keys, Win32.Point point, ref uint effect) { DropKeys = keys; effect = 1; return 0; }
+    }
+
+    [Fact]
+    public void RightButtonDropSourceWaitsForRightReleaseAndHandlesCancellation()
+    {
+        var source = new DesktopDropSource(() => false, button: 2);
+        Assert.Equal(0, source.QueryContinueDrag(0, 2 | 8u));
+        Assert.Equal(0x40100, source.QueryContinueDrag(0, 8));
+        Assert.Equal(0x40101, source.QueryContinueDrag(1, 2));
+        Assert.Equal(0x40101, source.QueryContinueDrag(0, 3));
+    }
+
+    [Theory]
+    [InlineData(2u, true, true)]
+    [InlineData(1u, true, true)]
+    [InlineData(4u, true, true)]
+    [InlineData(0u, true, false)]
+    [InlineData(2u, false, false)]
+    public void DropSourceUsesCleanArrowOnlyWhenLayeredAndDropIsAllowed(uint effect, bool showingLayered, bool expected)
+    {
+        Assert.Equal(expected, DesktopDropSource.ShouldUseCleanArrowCursor(effect, showingLayered));
+        Assert.False(ShellDropDescription.IsShowingLayered(0));
+    }
+
+    [Fact]
+    public void ItemHoverDelaySkipsTransientHoverAndStillDropsImmediately() => RunOnSta(() =>
+    {
+        using var ole = new OleApartment();
+        using var workspace = new TestWorkspace();
+        string source = Path.Combine(workspace.Root, "hover-test.txt");
+        File.WriteAllText(source, "hover delay test");
+        nint data = CreateDataObject(workspace.Root, source);
+        try
+        {
+            using var window = new NativeWindow("", 0x80000000, 0, new(0, 0, 120, 80), 0, (_, _, _) => null, _ => { });
+            var target = new RecordingDropTarget();
+            int resolveCount = 0;
+            Win32.Point item = new(80, 10), blank = new(10, 10);
+            using var drop = new DesktopDropTarget(window.Handle, (_, allowed) => allowed & 2,
+                (_, _) => true,
+                error => throw new InvalidOperationException("Failed to delegate the test drop.", error),
+                point => point.Equals(item) ? "target" : null, null,
+                _ => { resolveCount++; return target; },
+                itemResolveDelayMs: 60);
+
+            uint effect = 7;
+            Assert.Equal(0, drop.DragEnter(data, 1, blank, ref effect));
+            Assert.Equal(2u, effect);
+            Assert.Equal(0, resolveCount);
+
+            effect = 7;
+            Assert.Equal(0, drop.DragOver(1, item, ref effect));
+            Assert.Equal(2u, effect);
+            Assert.Equal(0, resolveCount);
+
+            Thread.Sleep(80);
+            effect = 7;
+            Assert.Equal(0, drop.DragOver(1, item, ref effect));
+            Assert.Equal(1u, effect);
+            Assert.Equal(1, resolveCount);
+
+            Assert.Equal(0, drop.DragOver(1, blank, ref effect));
+            Assert.Equal(2u, effect);
+
+            effect = 7;
+            Assert.Equal(0, drop.Drop(data, 0, item, ref effect));
+            Assert.Equal(1u, effect);
+            Assert.Equal(2, resolveCount);
+        }
+        finally { ComVtbl.Release(data); }
+    });
+
+    [Fact]
+    public void WarmUpDesktopFolderAndCachedDragRejectEmptyInput() => RunOnSta(() =>
+    {
+        using var ole = new OleApartment();
+        DesktopShellSession.WarmUpDesktopFolder();
+        Assert.Null(DesktopShellSession.TryDragCachedSelection([], 0, () => false, _ => { }));
+    });
+
+    [Fact]
+    public void MouseClickSubscriptionRunsHooksOffCallerThreadAndDisposesCleanly()
+    {
+        using var receiver = new NativeWindow("", 0x80000000, 0, new(0, 0, 80, 60), 0, (_, _, _) => null, _ => { });
+        using var subscription = new MouseClickSubscription(receiver.Handle, 0x8005, 0x8008);
+        subscription.WatchPointerLeave(receiver.Handle, 0x800C);
+        subscription.AcknowledgePointerLeave(receiver.Handle);
+        subscription.WatchEscape(0x800A);
+        subscription.WatchEscape(0);
+    }
+
+    [Fact]
+    public void CachedBackgroundAndEmptySelectionMenusBehaveSafely() => RunOnSta(() =>
+    {
+        using var ole = new OleApartment();
+        using var window = new NativeWindow("", 0x80000000, 0, new(0, 0, 80, 60), 0, (_, _, _) => null, _ => { });
+        using var backgroundMenu = DesktopShellSession.TryCreateLocalBackgroundMenu(window.Handle);
+        Assert.Null(DesktopShellSession.TryCreateCachedSelectionMenu([], window.Handle));
+    });
+
+    [Fact]
+    public void ClipboardPasteCopiesMovesAndCreatesShortcutsThroughTheShell() => RunOnSta(() =>
+    {
+        using var ole = new OleApartment();
+        using var workspace = new TestWorkspace();
+        using var clipboard = new DesktopShellClipboard();
+        using var owner = new NativeWindow("", 0x80000000, 0, new(0, 0, 120, 80), 0, (_, _, _) => null, _ => { });
+        string destination = Directory.CreateDirectory(Path.Combine(workspace.Root, "destination")).FullName;
+        string source = Path.Combine(workspace.Root, "clipboard-test.txt");
+        File.WriteAllText(source, "DeskContainer paste test");
+        OleGetClipboard(out nint previous);
+        nint data = CreateDataObject(workspace.Root, source);
+        try
+        {
+            clipboard.Set(data, cut: false);
+            Assert.True(clipboard.PasteFiles(destination, owner.Handle));
+            string copy = Path.Combine(destination, Path.GetFileName(source));
+            Assert.True(SpinWait.SpinUntil(() => File.Exists(copy), TimeSpan.FromSeconds(5)));
+            Assert.True(File.Exists(source));
+
+            Assert.True(clipboard.PasteFiles(destination, owner.Handle, asShortcut: true));
+            Assert.True(SpinWait.SpinUntil(() => Directory.GetFiles(destination, "*.lnk").Length == 1, TimeSpan.FromSeconds(5)));
+            File.Delete(copy);
+
+            clipboard.Set(data, cut: true);
+            Assert.True(clipboard.PasteFiles(destination, owner.Handle));
+            Assert.True(SpinWait.SpinUntil(() => File.Exists(copy) && !File.Exists(source), TimeSpan.FromSeconds(5)));
+        }
+        finally
+        {
+            if (clipboard.IsCurrent) OleSetClipboard(previous);
+            ComVtbl.Release(previous);
+            ComVtbl.Release(data);
+        }
+    });
+
+    [Fact]
+    public void ShellCreatesUniqueFoldersWithoutReplacingExistingItems() => RunOnSta(() =>
+    {
+        using var ole = new OleApartment();
+        using var workspace = new TestWorkspace();
+        string parent = Directory.CreateDirectory(Path.Combine(workspace.Root, "new folders")).FullName;
+        string first = Path.Combine(parent, "新建文件夹");
+        Assert.True(DesktopShellSession.CreateFolder(parent, "新建文件夹", 0));
+        string marker = Path.Combine(first, "existing.txt");
+        File.WriteAllText(marker, "existing folder");
+        Assert.True(DesktopShellSession.CreateFolder(parent, "新建文件夹", 0));
+        Assert.Equal(2, Directory.GetDirectories(parent).Length);
+        Assert.Equal("existing folder", File.ReadAllText(marker));
+    });
+
+    [Fact]
+    public void BatchRenameKeepsFileContentsAndLetsTheShellResolveConflicts() => RunOnSta(() =>
+    {
+        using var ole = new OleApartment();
+        using var workspace = new TestWorkspace();
+        string first = Path.Combine(workspace.Root, "first.txt");
+        string second = Path.Combine(workspace.Root, "second.md");
+        string occupied = Path.Combine(workspace.Root, "Test (1).txt");
+        File.WriteAllText(first, "first");
+        File.WriteAllText(second, "second");
+        File.WriteAllText(occupied, "existing");
+        Assert.True(DesktopShellSession.RenameFiles([(first, "Test (1).txt"), (second, "Test (2).md")], 0));
+        Assert.Equal("existing", File.ReadAllText(occupied));
+        Assert.Equal("second", File.ReadAllText(Path.Combine(workspace.Root, "Test (2).md")));
+        Assert.False(File.Exists(first));
+        Assert.Contains(Directory.GetFiles(workspace.Root, "*.txt"), file => File.ReadAllText(file) == "first");
+    });
+
+    private static void RunOnSta(Action verify)
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try { verify(); }
+            catch (Exception error) { failure = error; }
+        }) { IsBackground = true };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(15)));
+        Assert.Null(failure);
+    }
+
+    private static void VerifyShellDrop()
+    {
+        using var ole = new OleApartment();
+        using var workspace = new TestWorkspace();
+        string source = Path.Combine(workspace.Root, "drop-test.txt");
+        string application = Path.Combine(Environment.SystemDirectory, "notepad.exe");
+        string destination = Directory.CreateDirectory(Path.Combine(workspace.Root, "destination")).FullName;
+        DesktopShellSession.CreateShortcut(destination, application);
+        string shortcut = Directory.GetFiles(destination, "*.lnk").Single();
+        File.WriteAllText(source, "DeskContainer drag test");
+        nint data = CreateDataObject(workspace.Root, source);
+        try
+        {
+            using var window = new NativeWindow("", 0x80000000, 0, new(0, 0, 120, 80), 0, (_, _, _) => null, _ => { });
+            Win32.Point applicationPoint = new(80, 10), blankPoint = new(10, 10), folderPoint = new(50, 10), shortcutPoint = new(100, 10);
+            Win32.Point? placed = null;
+            using var drop = new DesktopDropTarget(window.Handle, (candidate, allowed) =>
+                DesktopDropTarget.SameData(candidate, data) ? allowed & 2 : null,
+                (_, point) => { placed = point; return true; },
+                error => throw new InvalidOperationException("Failed to negotiate with the Shell drop target.", error),
+                point => point.Equals(applicationPoint) ? application : point.Equals(shortcutPoint) ? shortcut :
+                    point.Equals(folderPoint) ? destination : null, null);
+            ShellDropDescription.EnableDragText(data);
+
+            uint effect = 7;
+            Assert.Equal(0, drop.DragEnter(data, 1, blankPoint, ref effect));
+            Assert.Equal(2u, effect);
+            Assert.Equal(0, drop.DragOver(1, applicationPoint, ref effect));
+            Assert.Equal(1u, effect);
+            Assert.False(string.IsNullOrWhiteSpace(ReadDescription(data)));
+            Assert.Equal(0, drop.DragOver(1, shortcutPoint, ref effect));
+            Assert.Equal(1u, effect);
+            Assert.False(string.IsNullOrWhiteSpace(ReadDescription(data)));
+
+            // The pointer can leave an icon between the final hover notification and release.
+            Assert.Equal(0, drop.Drop(data, 0, blankPoint, ref effect));
+            Assert.Equal(2u, effect);
+            Assert.Equal(blankPoint, placed);
+            Assert.True(File.Exists(source));
+
+            effect = 7;
+            Assert.Equal(0, drop.DragEnter(data, 9, folderPoint, ref effect)); // MK_CONTROL | MK_LBUTTON
+            Assert.Equal(1u, effect);
+            Assert.Equal(0, drop.Drop(data, 8, folderPoint, ref effect));
+            Assert.Equal(1u, effect);
+            string copied = Path.Combine(destination, Path.GetFileName(source));
+            Assert.True(SpinWait.SpinUntil(() => File.Exists(copied), TimeSpan.FromSeconds(5)));
+            Assert.Equal(File.ReadAllText(source), File.ReadAllText(copied));
+        }
+        finally { ComVtbl.Release(data); }
+    }
+
+    private static nint CreateDataObject(string directory, string file)
+    {
+        Marshal.ThrowExceptionForHR(DesktopShellItem.ParseDisplayName(directory, 0, out nint folder, 0, out _));
+        nint item = 0;
+        try
+        {
+            Marshal.ThrowExceptionForHR(DesktopShellItem.ParseDisplayName(file, 0, out item, 0, out _));
+            nint child = ILFindLastID(item);
+            Guid iid = new("0000010E-0000-0000-C000-000000000046");
+            Marshal.ThrowExceptionForHR(SHCreateDataObject(folder, 1, &child, 0, in iid, out nint data));
+            return data;
+        }
+        finally
+        {
+            ShellPidl.Free(item);
+            ShellPidl.Free(folder);
+        }
+    }
+
+    private static string? ReadDescription(nint pointer)
+    {
+        var format = new DataFormat
+        {
+            Id = (ushort)RegisterClipboardFormat("DropDescription"), Aspect = 1, Index = -1, Type = 1,
+        };
+        DataMedium medium = default;
+        var getData = (delegate* unmanaged[Stdcall]<nint, DataFormat*, DataMedium*, int>)(*(nint**)pointer)[3];
+        if (getData(pointer, &format, &medium) != 0) return null;
+        try
+        {
+            nint text = GlobalLock(medium.Handle);
+            if (text == 0) return null;
+            try { return Marshal.PtrToStringUni(text + sizeof(int)); }
+            finally { GlobalUnlock(medium.Handle); }
+        }
+        finally { ReleaseStgMedium(ref medium); }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DataFormat
+    {
+        public ushort Id;
+        public nint Target;
+        public uint Aspect;
+        public int Index;
+        public uint Type;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DataMedium
+    {
+        public uint Type;
+        public nint Handle, Release;
+    }
+
+    [LibraryImport("shell32.dll")]
+    private static partial int SHCreateDataObject(nint folder, uint count, nint* children, nint inner, in Guid iid, out nint data);
+    [LibraryImport("shell32.dll")] private static partial nint ILFindLastID(nint item);
+    [LibraryImport("user32.dll", EntryPoint = "RegisterClipboardFormatW", StringMarshalling = StringMarshalling.Utf16)]
+    private static partial uint RegisterClipboardFormat(string format);
+    [LibraryImport("kernel32.dll")] private static partial nint GlobalLock(nint handle);
+    [LibraryImport("kernel32.dll")] private static partial int GlobalUnlock(nint handle);
+    [LibraryImport("ole32.dll")] private static partial void ReleaseStgMedium(ref DataMedium medium);
+    [LibraryImport("ole32.dll")] private static partial int OleGetClipboard(out nint data);
+    [LibraryImport("ole32.dll")] private static partial int OleSetClipboard(nint data);
+}

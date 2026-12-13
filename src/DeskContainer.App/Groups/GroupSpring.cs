@@ -9,6 +9,8 @@ internal struct GroupSpring(float value)
 
     public void Retarget(float target) => Target = target;
 
+    public void Kick(float velocity) => Velocity += velocity;
+
     public void Settle()
     {
         Value = Target;

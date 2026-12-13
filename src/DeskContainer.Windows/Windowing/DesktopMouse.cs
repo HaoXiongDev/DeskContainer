@@ -1,8 +1,12 @@
-namespace DeskContainer.Windows;
+﻿namespace DeskContainer.Windows;
 
 public static class DesktopMouse
 {
-    public static int PrimaryVirtualKey => Win32.GetSystemMetrics(23) == 0 ? 0x01 : 0x02; // SM_SWAPBUTTON
+    public const int LeftButton = 0x01, RightButton = 0x02; // VK_LBUTTON / VK_RBUTTON
+
+    // SM_SWAPBUTTON reports the user swapped the physical buttons, so the primary button is the right one.
+    public static bool IsSwapped => Win32.GetSystemMetrics(23) != 0;
+    public static int PrimaryVirtualKey => IsSwapped ? RightButton : LeftButton;
 
     public static bool IsOutsideDragArea(Win32.Point origin, Win32.Point current, uint dpi)
     {
