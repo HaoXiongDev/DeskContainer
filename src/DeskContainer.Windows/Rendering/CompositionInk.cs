@@ -105,7 +105,7 @@ public class CompositionCanvas : IDisposable
     }
 }
 
-public sealed class CompositionInk
+public sealed partial class CompositionInk
 {
     private static readonly ConditionalWeakTable<DesktopItemVisual, Dictionary<(int Width, int Height), CanvasBitmap>> Icons = new();
     private readonly CanvasDrawingSession _drawing;

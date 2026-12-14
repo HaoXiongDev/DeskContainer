@@ -75,6 +75,11 @@
             <FontIcon Glyph="" />
           </NavigationViewItem.Icon>
         </NavigationViewItem>
+        <NavigationViewItem Content="灵动岛" Tag="4">
+          <NavigationViewItem.Icon>
+            <FontIcon Glyph="" />
+          </NavigationViewItem.Icon>
+        </NavigationViewItem>
         <NavigationViewItem Content="常规" Tag="3">
           <NavigationViewItem.Icon>
             <FontIcon Glyph="" />
@@ -284,6 +289,86 @@
                 </Grid>
               </Border>
               <StackPanel x:Name="GroupEditors" Spacing="6" />
+            </StackPanel>
+            <StackPanel x:Name="IslandPage" Spacing="8" Visibility="Collapsed">
+              <TextBlock Text="灵动岛" Style="{StaticResource TitleTextBlockStyle}" Margin="0,0,0,14" />
+              <Border x:Name="RowIslandEnabled" Style="{StaticResource SettingCard}">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+                  <StackPanel VerticalAlignment="Center" Spacing="3">
+                    <TextBlock Text="启用通知灵动岛" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                    <TextBlock Text="仅在收到 Windows 通知或查看专注摘要时在顶部非抢焦弹出，平时完全隐藏" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                  </StackPanel>
+                  <ToggleSwitch x:Name="IslandEnabled" Grid.Column="1" AutomationProperties.Name="启用通知灵动岛" Toggled="OnIslandEnabledToggled" />
+                </Grid>
+              </Border>
+              <Border x:Name="RowIslandMaterial" Style="{StaticResource SettingCard}">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+                  <StackPanel VerticalAlignment="Center" Spacing="3">
+                    <TextBlock Text="表面材质" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                    <TextBlock Text="选择 Acrylic 或高对比 Mica Alt 材质层次" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                  </StackPanel>
+                  <ComboBox x:Name="IslandMaterialSelector" Grid.Column="1" AutomationProperties.Name="表面材质" MinWidth="148" SelectionChanged="OnIslandMaterialChanged">
+                    <ComboBoxItem Content="跟随系统" />
+                    <ComboBoxItem Content="深色 Acrylic" />
+                    <ComboBoxItem Content="浅色 Acrylic" />
+                    <ComboBoxItem Content="Mica Alt 高对比" />
+                  </ComboBox>
+                </Grid>
+              </Border>
+              <Border x:Name="RowIslandAccent" Style="{StaticResource SettingCard}">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+                  <StackPanel VerticalAlignment="Center" Spacing="3">
+                    <TextBlock Text="强调色" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                    <TextBlock Text="焦点指示条、进度条与主操作按钮强调色" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                  </StackPanel>
+                  <ComboBox x:Name="IslandAccentSelector" Grid.Column="1" AutomationProperties.Name="强调色" MinWidth="148" SelectionChanged="OnIslandAccentChanged">
+                    <ComboBoxItem Content="跟随系统" />
+                    <ComboBoxItem Content="Windows 蓝" />
+                    <ComboBoxItem Content="极光紫" />
+                    <ComboBoxItem Content="樱花浅粉" />
+                  </ComboBox>
+                </Grid>
+              </Border>
+              <Border x:Name="RowIslandFullscreen" Style="{StaticResource SettingCard}">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+                  <StackPanel VerticalAlignment="Center" Spacing="3">
+                    <TextBlock Text="全屏与演示静默模式" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                    <TextBlock Text="全屏游戏或演示时彻底隐藏，并将通知收入静音摘要队列" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                  </StackPanel>
+                  <ToggleSwitch x:Name="IslandQuietFullscreen" Grid.Column="1" AutomationProperties.Name="全屏与演示静默模式" Toggled="OnIslandQuietFullscreenToggled" />
+                </Grid>
+              </Border>
+              <Border x:Name="RowIslandAltPass" Style="{StaticResource SettingCard}">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+                  <StackPanel VerticalAlignment="Center" Spacing="3">
+                    <TextBlock Text="按住 Alt 键即时点击穿透" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                    <TextBlock Text="按住 Alt 降低透明度并开启 WS_EX_TRANSPARENT 点穿底栏" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                  </StackPanel>
+                  <ToggleSwitch x:Name="IslandAltClickThrough" Grid.Column="1" AutomationProperties.Name="按住 Alt 键即时点击穿透" Toggled="OnIslandAltClickThroughToggled" />
+                </Grid>
+              </Border>
+              <Border x:Name="RowIslandHotkey" Style="{StaticResource SettingCard}">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+                  <StackPanel VerticalAlignment="Center" Spacing="3">
+                    <TextBlock Text="专注摘要唤醒热键" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                    <TextBlock x:Name="IslandHotkeyStatusText" Text="当前热键：Alt + Space" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                  </StackPanel>
+                  <ComboBox x:Name="IslandHotkeySelector" Grid.Column="1" AutomationProperties.Name="专注摘要唤醒热键" MinWidth="160" SelectionChanged="OnIslandHotkeyChanged">
+                    <ComboBoxItem Content="Alt + Space" />
+                    <ComboBoxItem Content="Ctrl + Alt + Space" />
+                  </ComboBox>
+                </Grid>
+              </Border>
+              <Border Style="{StaticResource SettingCard}">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+                  <StackPanel VerticalAlignment="Center" Spacing="3">
+                    <TextBlock Text="已安装组件" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                    <TextBlock x:Name="IslandComponentsSummary" Text="动态发现运行时自注册组件，缺失不影响基础功能" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                  </StackPanel>
+                  <Button Grid.Column="1" Content="刷新" Click="OnRefreshIslandComponents" />
+                </Grid>
+              </Border>
+              <StackPanel x:Name="IslandComponentsPanel" Spacing="6" />
             </StackPanel>
             <StackPanel x:Name="GeneralPage" Spacing="8" Visibility="Collapsed">
               <TextBlock Text="常规" Style="{StaticResource TitleTextBlockStyle}" Margin="0,0,0,14" />

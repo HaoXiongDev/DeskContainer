@@ -63,6 +63,11 @@ public sealed partial class SettingsWindow : Window
             new("折叠设置", "折叠 收起 展开 双击 标题栏 动画速度", 1, CollapseDetailsExpander, CollapseDetailsExpander),
             new("新建分组默认尺寸", "尺寸 宽度 高度 默认大小", 1, RowSize, GroupWidth),
             new("桌面分组重命名", "分组 名称 标题 重命名 管理", 2, GroupsCard),
+            new("启用通知灵动岛", "灵动岛 通知 开关", 4, RowIslandEnabled, IslandEnabled),
+            new("表面材质", "灵动岛 材质 acrylic mica", 4, RowIslandMaterial, IslandMaterialSelector),
+            new("强调色", "灵动岛 强调色 主题色", 4, RowIslandAccent, IslandAccentSelector),
+            new("全屏与演示静默模式", "灵动岛 全屏 游戏 专注 摘要", 4, RowIslandFullscreen, IslandQuietFullscreen),
+            new("按住 Alt 键即时点击穿透", "灵动岛 alt 点击穿透 transparent", 4, RowIslandAltPass, IslandAltClickThrough),
             new("登录 Windows 时自动启动", "开机 启动 自启 登录 windows", 3, RowAutoStart, LaunchAtSignIn),
             new("配置文件目录", "配置 json 目录 路径 维护", 3, RowConfig),
             new("恢复默认设置", "重置 默认 恢复 还原", 3, RowReset),
@@ -137,6 +142,7 @@ public sealed partial class SettingsWindow : Window
         LayoutPage.Visibility = page == 1 ? Visibility.Visible : Visibility.Collapsed;
         GroupsPage.Visibility = page == 2 ? Visibility.Visible : Visibility.Collapsed;
         GeneralPage.Visibility = page == 3 ? Visibility.Visible : Visibility.Collapsed;
+        IslandPage.Visibility = page == 4 ? Visibility.Visible : Visibility.Collapsed;
         ContentScroll.ChangeView(null, 0, null, disableAnimation: true);
 
         if (page == 2)
@@ -146,6 +152,10 @@ public sealed partial class SettingsWindow : Window
         else if (page == 3)
         {
             RefreshStartupRegistration();
+        }
+        else if (page == 4)
+        {
+            RefreshIslandComponents(_currentSettings);
         }
     }
 
@@ -223,6 +233,7 @@ public sealed partial class SettingsWindow : Window
             _theme = appearance.Theme;
             CornerStyleSegmented.SelectedIndex = GroupAppearanceSettings.GetCornerRadiusDip(appearance.CornerStyle) > 0 ? 0 : 1;
             BackgroundTransparency.Value = GroupAppearanceSettings.ClampBackgroundTransparency(appearance.BackgroundTransparency);
+            DisplayDynamicIsland(settings);
         });
 
         _transparencyDirty = false;
@@ -548,6 +559,7 @@ public sealed partial class SettingsWindow : Window
             EnableCollapse = enabled,
             CollapseAnimationSpeed = speed,
             Appearance = current.Appearance,
+            DynamicIsland = current.ResolveDynamicIsland(),
             GroupSnap = current.GroupSnap,
             NewGroup = current.NewGroup,
             Groups = current.Groups,
@@ -988,6 +1000,7 @@ public sealed partial class SettingsWindow : Window
             CollapseAnimationSpeed = current.CollapseAnimationSpeed,
             LaunchAtSignIn = launchAtSignIn,
             Appearance = current.ResolveAppearance(),
+            DynamicIsland = current.ResolveDynamicIsland(),
             GroupSnap = current.GroupSnap,
             NewGroup = current.NewGroup,
             Groups = current.Groups,
@@ -1011,6 +1024,7 @@ public sealed partial class SettingsWindow : Window
                 CornerStyle = cornerStyle ?? previous.CornerStyle,
                 BackgroundTransparency = transparency ?? previous.BackgroundTransparency,
             },
+            DynamicIsland = current.ResolveDynamicIsland(),
             GroupSnap = current.GroupSnap,
             NewGroup = current.NewGroup,
             Groups = current.Groups,
@@ -1032,6 +1046,7 @@ public sealed partial class SettingsWindow : Window
             CollapseAnimationSpeed = current.CollapseAnimationSpeed,
             LaunchAtSignIn = current.LaunchAtSignIn,
             Appearance = current.ResolveAppearance(),
+            DynamicIsland = current.ResolveDynamicIsland(),
             GroupSnap = new GroupSnapSettings
             {
                 Enabled = enabled ?? previous.Enabled,
@@ -1054,6 +1069,7 @@ public sealed partial class SettingsWindow : Window
             CollapseAnimationSpeed = current.CollapseAnimationSpeed,
             LaunchAtSignIn = current.LaunchAtSignIn,
             Appearance = current.ResolveAppearance(),
+            DynamicIsland = current.ResolveDynamicIsland(),
             GroupSnap = current.GroupSnap,
             NewGroup = new NewGroupSettings
             {

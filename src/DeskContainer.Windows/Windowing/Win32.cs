@@ -85,6 +85,7 @@ public static unsafe partial class Win32
     [LibraryImport("user32.dll")] public static partial int ClientToScreen(nint hwnd, ref Point point);
     [LibraryImport("user32.dll")] public static partial int ScreenToClient(nint hwnd, ref Point point);
     [LibraryImport("user32.dll")] public static partial nint GetWindow(nint hwnd, uint command);
+    [LibraryImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] public static partial nint GetWindowLongPtr(nint hwnd, int index);
     [LibraryImport("user32.dll")] public static partial nint GetAncestor(nint hwnd, uint flags);
     [LibraryImport("user32.dll")] public static partial int SetForegroundWindow(nint hwnd);
     [LibraryImport("user32.dll")] public static partial int IsWindow(nint hwnd);
