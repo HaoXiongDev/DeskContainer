@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using DeskContainer.Core.DynamicIsland;
 using DeskContainer.Windows;
 using DeskContainer.Windows.DynamicIsland;
@@ -11,6 +12,11 @@ internal sealed class DynamicIslandController : IAsyncDisposable
     private const uint AltStateChangedMessage = 0x8102;
     private const uint FrameTickMessage = 0x8104;
     private const uint CountdownTimerId = 41;
+    private const uint PointerWatchdogTimerId = 43;
+    private const int PointerPollIntervalMs = 16;
+    private const int ExpandedLeaveDebounceMs = 200;
+    private static readonly long ExpandedLeaveDebounceTicks =
+        Stopwatch.Frequency * ExpandedLeaveDebounceMs / 1000;
 
     private readonly NativeWindow _messageWindow;
     private readonly IslandSurfaceHost _surfaceHost;
@@ -24,9 +30,11 @@ internal sealed class DynamicIslandController : IAsyncDisposable
     private MonitorGeometry _monitor;
     private DynamicIslandSettings _settings;
     private IslandThemeTokens _tokens;
-    private long _lastFrameTickMs;
+    private long _lastFrameTimestamp;
     private bool _frameTimerRunning;
     private bool _countdownTimerRunning;
+    private bool _pointerWatchdogRunning;
+    private long _expandedLeaveDeadlineTimestamp;
     private bool _hotKeyRegistered;
     private bool _disposed;
     private string? _hoveredHitId;
@@ -86,7 +94,7 @@ internal sealed class DynamicIslandController : IAsyncDisposable
         }
 
         _kernel.StateChanged += () => SyncAndRender();
-        _lastFrameTickMs = Environment.TickCount64;
+        _lastFrameTimestamp = Stopwatch.GetTimestamp();
     }
 
     public async ValueTask StartAsync()
@@ -128,7 +136,7 @@ internal sealed class DynamicIslandController : IAsyncDisposable
     {
         if (!_settings.Enabled) return;
         _kernel.TriggerWakeHotkey();
-        SyncAndRender(fastHotkeyWake: true);
+        SyncAndRender();
     }
 
     public void PushTestNotification()
@@ -189,6 +197,9 @@ internal sealed class DynamicIslandController : IAsyncDisposable
             case 0x0113 when wp == CountdownTimerId:
                 _kernel.Tick(50);
                 return 0;
+            case 0x0113 when wp == PointerWatchdogTimerId:
+                EvaluateExpandedLeave();
+                return 0;
         }
 
         return null;
@@ -202,7 +213,13 @@ internal sealed class DynamicIslandController : IAsyncDisposable
             {
                 Win32.TrackMouseLeave(_surfaceHost.InteractionHandle);
                 _kernel.SetHovered(true);
-                var hit = _frame.HitTest(UnpackClientPoint(lp));
+                if (_expandedLeaveDeadlineTimestamp != 0)
+                {
+                    EvaluateExpandedLeave();
+                }
+
+                var point = UnpackClientPoint(lp);
+                var hit = _frame.HitTest(point);
                 string? nextHover = hit is { Kind: IslandHitKind.ActionButton } ? hit.Value.TargetId : null;
                 if (!string.Equals(nextHover, _hoveredHitId, StringComparison.Ordinal))
                 {
@@ -214,15 +231,17 @@ internal sealed class DynamicIslandController : IAsyncDisposable
                 return 0;
             }
             case 0x02A3: // WM_MOUSELEAVE
+            {
                 _kernel.SetHovered(false);
-                if (_hoveredHitId is not null)
+                _hoveredHitId = null;
+                _frame.SetInteractionHighlight(null, _pressedHitId);
+                if (!EvaluateExpandedLeave())
                 {
-                    _hoveredHitId = null;
-                    _frame.SetInteractionHighlight(null, _pressedHitId);
-                    RenderNow();
+                    SyncAndRender();
                 }
 
                 return 0;
+            }
             case 0x0203: // WM_LBUTTONDBLCLK replaces the second down.
             case 0x0201:
             {
@@ -293,7 +312,7 @@ internal sealed class DynamicIslandController : IAsyncDisposable
         _kernel.UpdateForegroundState(state);
     }
 
-    private void SyncAndRender(bool fastHotkeyWake = false)
+    private void SyncAndRender()
     {
         if (_disposed) return;
 
@@ -301,6 +320,11 @@ internal sealed class DynamicIslandController : IAsyncDisposable
         {
             CancelPress();
             StopTimers();
+            _expandedLeaveDeadlineTimestamp = 0;
+            _frame.SnapHidden();
+            _hoveredHitId = null;
+            _frame.SetInteractionHighlight(null, null);
+            _kernel.SetHovered(false);
             _surfaceHost.SetVisualBounds(default, visible: false);
             _surfaceHost.UpdateInteraction(default, visible: false, clickThrough: true);
             return;
@@ -310,6 +334,10 @@ internal sealed class DynamicIslandController : IAsyncDisposable
         bool visible = view.Kind != IslandRenderKind.Hidden;
         bool ghostPass = visible && (_kernel.IsAltHeld && _settings.EnableAltClickThrough || view.IsGhostClickThrough);
 
+        if (!visible || ghostPass || view.Kind != IslandRenderKind.MediaExpanded)
+        {
+            _expandedLeaveDeadlineTimestamp = 0;
+        }
         if (!visible || ghostPass)
         {
             _kernel.SetHovered(false);
@@ -328,11 +356,61 @@ internal sealed class DynamicIslandController : IAsyncDisposable
             _countdownTimerRunning = false;
         }
 
-        bool preview = view.Kind is IslandRenderKind.MediaCompact or IslandRenderKind.MediaExpanded;
-        bool reducedMotion = !preview && !DesktopAppearance.ClientAnimationsEnabled;
-        _frame.RetargetState(view, visible, ghostPass, reducedMotion, fastHotkeyWake);
-        RenderNow(view, visible, ghostPass);
+        bool reducedMotion = !DesktopAppearance.ClientAnimationsEnabled;
+        _frame.RetargetState(view, visible, ghostPass, reducedMotion);
+        RenderNow(view, visible, ghostPass, 0f);
         if (_frame.IsAnimating) EnsureFrameTimer();
+        UpdatePointerWatchdog(view, visible, ghostPass);
+    }
+
+    // The expanded card closes only after the pointer has stayed outside its target
+    // region for a short debounce. Returning within the debounce cancels the pending
+    // close; once closing starts, pointer re-entry does nothing — opening is click-only.
+    private bool EvaluateExpandedLeave()
+    {
+        if (_disposed || !_settings.Enabled) return false;
+
+        var view = _kernel.ResolveActiveView();
+        if (view.Kind != IslandRenderKind.MediaExpanded)
+        {
+            _expandedLeaveDeadlineTimestamp = 0;
+            return false;
+        }
+
+        bool ghostPass = view.IsGhostClickThrough ||
+            (_kernel.IsAltHeld && _settings.EnableAltClickThrough);
+        if (ghostPass)
+        {
+            _expandedLeaveDeadlineTimestamp = 0;
+            return false;
+        }
+
+        if (_pressedView is not null)
+        {
+            _expandedLeaveDeadlineTimestamp = 0;
+            return false;
+        }
+
+        if (Win32.GetCursorPos(out var cursor) == 0) return false;
+
+        long now = Stopwatch.GetTimestamp();
+        if (_frame.IsInsideTargetShell(_monitor, view, cursor))
+        {
+            _expandedLeaveDeadlineTimestamp = 0;
+            return false;
+        }
+
+        if (_expandedLeaveDeadlineTimestamp == 0)
+        {
+            _expandedLeaveDeadlineTimestamp = now + ExpandedLeaveDebounceTicks;
+            return false;
+        }
+
+        if (now < _expandedLeaveDeadlineTimestamp) return false;
+
+        _expandedLeaveDeadlineTimestamp = 0;
+        _kernel.CollapseExpandedMedia();
+        return true;
     }
 
     private void TickFrame()
@@ -343,10 +421,18 @@ internal sealed class DynamicIslandController : IAsyncDisposable
             return;
         }
 
+        long now = Stopwatch.GetTimestamp();
+        float deltaSeconds = _frameTimerRunning
+            ? Math.Clamp((float)((now - _lastFrameTimestamp) / (double)Stopwatch.Frequency), 0f, 0.05f)
+            : 0f;
+        _lastFrameTimestamp = now;
+
+        EvaluateExpandedLeave();
+
         var view = _kernel.ResolveActiveView();
         bool visible = view.Kind != IslandRenderKind.Hidden;
         bool ghostPass = visible && (_kernel.IsAltHeld && _settings.EnableAltClickThrough || view.IsGhostClickThrough);
-        RenderNow(view, visible, ghostPass);
+        RenderNow(view, visible, ghostPass, deltaSeconds);
 
         if (!_frame.IsAnimating)
         {
@@ -360,26 +446,29 @@ internal sealed class DynamicIslandController : IAsyncDisposable
         var view = _kernel.ResolveActiveView();
         bool visible = view.Kind != IslandRenderKind.Hidden;
         bool ghostPass = visible && (_kernel.IsAltHeld && _settings.EnableAltClickThrough || view.IsGhostClickThrough);
-        RenderNow(view, visible, ghostPass);
+        RenderNow(view, visible, ghostPass, 0f);
     }
 
-    private void RenderNow(IslandActiveView view, bool visible, bool ghostPass)
+    private void RenderNow(IslandActiveView view, bool visible, bool ghostPass, float deltaSeconds)
     {
-        long now = Environment.TickCount64;
-        float dt = !_frameTimerRunning ? 0 : Math.Clamp((now - _lastFrameTickMs) / 1000f, 0f, 0.05f);
-        _lastFrameTickMs = now;
-
-        var shellBounds = _frame.RenderFrame(dt, _monitor, view, visible);
+        var shellBounds = _frame.RenderFrame(deltaSeconds, _monitor, view, visible);
         _surfaceHost.UpdateInteraction(shellBounds, visible, ghostPass, _frame.CornerRadius);
     }
 
     private void EnsureFrameTimer()
     {
         if (_frameTimerRunning) return;
-        _lastFrameTickMs = Environment.TickCount64;
-        if (_frameTimer is null) Win32.SetTimer(_messageWindow.Handle, FrameFallbackTimerId, 16, 0);
-        else _frameTimer.Start(16);
+        _lastFrameTimestamp = Stopwatch.GetTimestamp();
+        int intervalMs = FrameIntervalMs();
+        if (_frameTimer is null) Win32.SetTimer(_messageWindow.Handle, FrameFallbackTimerId, (uint)intervalMs, 0);
+        else _frameTimer.Start(intervalMs);
         _frameTimerRunning = true;
+    }
+
+    private int FrameIntervalMs()
+    {
+        uint refreshHz = Math.Clamp(_monitor.RefreshHz, 30u, 360u);
+        return Math.Max(1, (int)Math.Round(1000.0 / refreshHz));
     }
 
     private void StopFrameTimer()
@@ -393,11 +482,33 @@ internal sealed class DynamicIslandController : IAsyncDisposable
     private void StopTimers()
     {
         StopFrameTimer();
+        StopPointerWatchdog();
         if (_countdownTimerRunning)
         {
             Win32.KillTimer(_messageWindow.Handle, CountdownTimerId);
             _countdownTimerRunning = false;
         }
+    }
+
+    private void UpdatePointerWatchdog(IslandActiveView view, bool visible, bool ghostPass)
+    {
+        bool needed = visible && !ghostPass && view.Kind == IslandRenderKind.MediaExpanded;
+        if (!needed)
+        {
+            StopPointerWatchdog();
+            return;
+        }
+
+        if (_pointerWatchdogRunning) return;
+        Win32.SetTimer(_messageWindow.Handle, PointerWatchdogTimerId, PointerPollIntervalMs, 0);
+        _pointerWatchdogRunning = true;
+    }
+
+    private void StopPointerWatchdog()
+    {
+        if (!_pointerWatchdogRunning) return;
+        Win32.KillTimer(_messageWindow.Handle, PointerWatchdogTimerId);
+        _pointerWatchdogRunning = false;
     }
 
     private static Win32.Point UnpackClientPoint(nint lp) =>

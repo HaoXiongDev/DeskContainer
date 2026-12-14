@@ -171,4 +171,47 @@ public sealed class DynamicIslandRegistryTests
         Assert.Equal(IslandRenderKind.FocusSummary, view.Kind);
         Assert.Contains("1 条未读", view.Expanded?.Title);
     }
+
+    [Fact]
+    public async Task CollapseExpandedMediaReturnsToCompact()
+    {
+        using var workspace = new TestWorkspace();
+        var registry = new DynamicIslandComponentRegistry();
+
+        await using var kernel = new DynamicIslandKernel(registry, new ImmediateSyncContext(), workspace.Root);
+        await kernel.InitializeAsync(new DynamicIslandSettings(), "Alt + Space");
+
+        await kernel.HandleInteractionAsync(new IslandInteraction(IslandInteractionKind.ToggleExpand));
+        Assert.Equal(IslandRenderKind.MediaExpanded, kernel.ResolveActiveView().Kind);
+
+        kernel.CollapseExpandedMedia();
+        Assert.Equal(IslandRenderKind.MediaCompact, kernel.ResolveActiveView().Kind);
+    }
+
+    [Fact]
+    public async Task ClickInterruptsLeaveCollapseAndCollapseIsIdempotent()
+    {
+        using var workspace = new TestWorkspace();
+        var registry = new DynamicIslandComponentRegistry();
+
+        await using var kernel = new DynamicIslandKernel(registry, new ImmediateSyncContext(), workspace.Root);
+        await kernel.InitializeAsync(new DynamicIslandSettings(), "Alt + Space");
+
+        await kernel.HandleInteractionAsync(new IslandInteraction(IslandInteractionKind.ToggleExpand));
+        Assert.Equal(IslandRenderKind.MediaExpanded, kernel.ResolveActiveView().Kind);
+
+        int changes = 0;
+        kernel.StateChanged += () => changes++;
+
+        kernel.CollapseExpandedMedia();
+        Assert.Equal(IslandRenderKind.MediaCompact, kernel.ResolveActiveView().Kind);
+        Assert.Equal(1, changes);
+
+        kernel.CollapseExpandedMedia();
+        Assert.Equal(1, changes);
+
+        await kernel.HandleInteractionAsync(new IslandInteraction(IslandInteractionKind.ToggleExpand));
+        Assert.Equal(IslandRenderKind.MediaExpanded, kernel.ResolveActiveView().Kind);
+        Assert.Equal(2, changes);
+    }
 }

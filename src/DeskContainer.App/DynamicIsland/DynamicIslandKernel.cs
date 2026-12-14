@@ -154,6 +154,17 @@ internal sealed class DynamicIslandKernel : IAsyncDisposable
         NotifyChanged();
     }
 
+    public void CollapseExpandedMedia()
+    {
+        if (!_mediaExpanded)
+        {
+            return;
+        }
+
+        _mediaExpanded = false;
+        NotifyChanged();
+    }
+
     public void PushDiagnosticNotification()
     {
         _diagCounter++;

@@ -70,7 +70,9 @@ internal sealed class IslandMediaPreview : IDisposable
         if (!visual.IsVisible) return;
         visual.CenterPoint = new Vector3(visual.Size / 2, 0);
         visual.Offset = new Vector3((shell - visual.Size) / 2, 0);
-        visual.Scale = new Vector3(new Vector2(0.92f + 0.08f * opacity), 1);
+        // Apple blur + scale crossfade: content materializes alongside the shell morph.
+        float scale = 0.92f + 0.08f * opacity;
+        visual.Scale = new Vector3(scale, scale, 1f);
         visual.Opacity = opacity;
         _blur[index].Properties.InsertScalar("Entrance.BlurAmount", 6 * _scale * (1 - opacity));
     }

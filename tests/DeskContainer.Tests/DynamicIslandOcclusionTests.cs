@@ -24,6 +24,102 @@ public sealed class DynamicIslandOcclusionTests
     }
 
     [Fact]
+    public void AppleSpringOvershootsAndPreservesVelocityWhenRetargeted()
+    {
+        var width = new IslandSpring(254f, 0.42f, 0.74f, 0.08f);
+        width.SetTarget(414f);
+        for (int i = 0; i < 5; i++)
+        {
+            Assert.True(width.Advance(0.05f));
+        }
+
+        Assert.True(width.Value > 414.01f);
+        float current = width.Value;
+        float velocity = width.Velocity;
+
+        width.SetTarget(254f);
+        Assert.Equal(current, width.Value, precision: 3);
+        Assert.Equal(velocity, width.Velocity, precision: 3);
+        for (int i = 0; i < 30; i++)
+        {
+            width.Advance(0.016f);
+        }
+
+        Assert.True(width.Value < current - 0.01f);
+        for (int i = 0; i < 200 && !width.IsSettled; i++)
+        {
+            width.Advance(0.016f);
+        }
+
+        Assert.True(width.IsSettled);
+        Assert.False(width.Advance(0.016f));
+        Assert.Equal(254f, width.Value, precision: 3);
+    }
+
+    [Fact]
+    public void MidFlightRetargetKeepsPresentationValueAndVelocityAcrossRepeatedInterruptions()
+    {
+        var width = new IslandSpring(254f, 0.42f, 0.74f, 0.08f);
+        width.SetTarget(414f);
+        for (int i = 0; i < 8; i++)
+        {
+            Assert.True(width.Advance(0.016f));
+        }
+
+        float expandingValue = width.Value;
+        float expandingVelocity = width.Velocity;
+        Assert.InRange(expandingValue, 254.01f, 413.99f);
+        Assert.True(expandingVelocity > 0f);
+
+        // Pointer leaves while the island is still expanding: reverse without a jump.
+        width.SetTarget(254f);
+        Assert.Equal(expandingValue, width.Value, precision: 3);
+        Assert.Equal(expandingVelocity, width.Velocity, precision: 3);
+        width.Advance(0.016f);
+        Assert.True(width.Value > expandingValue);
+
+        for (int i = 0; i < 8; i++)
+        {
+            width.Advance(0.016f);
+        }
+
+        float collapsingValue = width.Value;
+        float collapsingVelocity = width.Velocity;
+        Assert.True(collapsingVelocity < 0f);
+
+        // Pointer re-enters mid-collapse: reverse again while inheriting current velocity.
+        width.SetTarget(414f);
+        Assert.Equal(collapsingValue, width.Value, precision: 3);
+        Assert.Equal(collapsingVelocity, width.Velocity, precision: 3);
+        width.Advance(0.016f);
+        Assert.True(width.Value < collapsingValue);
+
+        for (int i = 0; i < 300 && !width.IsSettled; i++)
+        {
+            width.Advance(0.016f);
+        }
+
+        Assert.True(width.IsSettled);
+        Assert.False(width.Advance(0.016f));
+        Assert.Equal(414f, width.Value, precision: 2);
+        Assert.Equal(0f, width.Velocity, precision: 2);
+    }
+
+    [Fact]
+    public void AppleSpringOpacityIsCriticallyDamped()
+    {
+        var opacity = new IslandSpring(1f, 0.22f, 1f, 0.002f);
+        opacity.SetTarget(0.22f);
+        for (int i = 0; i < 120; i++)
+        {
+            opacity.Advance(0.016f);
+            Assert.InRange(opacity.Value, 0.219f, 1.001f);
+        }
+
+        Assert.InRange(opacity.Value, 0.219f, 0.221f);
+    }
+
+    [Fact]
     public void AutoHideGripRetractsWithClickThroughOnTopOcclusion()
     {
         var input = new IslandOcclusionInput(

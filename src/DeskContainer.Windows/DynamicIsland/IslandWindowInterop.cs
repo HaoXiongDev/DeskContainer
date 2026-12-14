@@ -17,7 +17,8 @@ public sealed record MonitorGeometry(
     Win32.Rect Bounds,
     Win32.Rect WorkArea,
     uint Dpi,
-    bool Primary);
+    bool Primary,
+    uint RefreshHz = 60);
 
 public static unsafe partial class IslandWindowInterop
 {
@@ -44,6 +45,41 @@ public static unsafe partial class IslandWindowInterop
         public uint Size;
         public uint Flags;
         public nint DefaultScheme;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private unsafe struct DisplaySettings
+    {
+        public fixed char DeviceName[32];
+        public ushort SpecVersion;
+        public ushort DriverVersion;
+        public ushort Size;
+        public ushort DriverExtra;
+        public uint Fields;
+        public int PositionX;
+        public int PositionY;
+        public uint DisplayOrientation;
+        public uint DisplayFixedOutput;
+        public short Color;
+        public short Duplex;
+        public short YResolution;
+        public short TTOption;
+        public short Collate;
+        public fixed char FormName[32];
+        public ushort LogPixels;
+        public uint BitsPerPel;
+        public uint PelsWidth;
+        public uint PelsHeight;
+        public uint DisplayFlags;
+        public uint DisplayFrequency;
+        public uint IcmMethod;
+        public uint IcmIntent;
+        public uint MediaType;
+        public uint DitherType;
+        public uint Reserved1;
+        public uint Reserved2;
+        public uint PanningWidth;
+        public uint PanningHeight;
     }
 
     [LibraryImport("shell32.dll")]
@@ -81,6 +117,9 @@ public static unsafe partial class IslandWindowInterop
 
     [LibraryImport("user32.dll", EntryPoint = "SystemParametersInfoW")]
     private static partial int SystemParametersInfoHighContrast(uint action, uint param, ref HighContrastInfo info, uint flags);
+
+    [LibraryImport("user32.dll", EntryPoint = "EnumDisplaySettingsW", StringMarshalling = StringMarshalling.Utf16)]
+    private static partial int EnumDisplaySettings(string? deviceName, int modeNumber, ref DisplaySettings settings);
 
     public static string GetWindowClassName(nint hwnd)
     {
@@ -133,7 +172,7 @@ public static unsafe partial class IslandWindowInterop
     {
         nint monitor = MonitorFromPoint(new Win32.Point(0, 0), 1); // MONITOR_DEFAULTTOPRIMARY
         return ReadMonitorGeometry(monitor)
-            ?? new MonitorGeometry(new Win32.Rect(0, 0, 1920, 1080), new Win32.Rect(0, 0, 1920, 1040), 96, true);
+            ?? new MonitorGeometry(new Win32.Rect(0, 0, 1920, 1080), new Win32.Rect(0, 0, 1920, 1040), 96, true, 60);
     }
 
     public static MonitorGeometry? GetMonitorForWindow(nint hwnd)
@@ -165,7 +204,19 @@ public static unsafe partial class IslandWindowInterop
             dpi = 96;
         }
 
-        return new MonitorGeometry(info.Bounds, info.Work, dpi, (info.Flags & 1) != 0);
+        var settings = new DisplaySettings { Size = (ushort)sizeof(DisplaySettings) };
+        string deviceName = new(info.Device);
+        uint refreshHz = 60;
+        if (EnumDisplaySettings(deviceName, -1, ref settings) != 0 ||
+            EnumDisplaySettings(null, -1, ref settings) != 0)
+        {
+            if (settings.DisplayFrequency is >= 24 and <= 1000)
+            {
+                refreshHz = settings.DisplayFrequency;
+            }
+        }
+
+        return new MonitorGeometry(info.Bounds, info.Work, dpi, (info.Flags & 1) != 0, refreshHz);
     }
 
     public static bool IsReducedTransparency()

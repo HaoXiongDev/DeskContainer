@@ -1,5 +1,4 @@
 using System.Numerics;
-using DeskContainer.Core;
 using DeskContainer.Core.DynamicIsland;
 using DeskContainer.Windows;
 using DeskContainer.Windows.DynamicIsland;
@@ -22,6 +21,12 @@ internal readonly record struct IslandHitRegion(
 internal sealed class DynamicIslandCompositionFrame : IDisposable
 {
     public const int ShadowMarginDip = 28;
+    private const float CompactRadiusDip = 19f;
+    private const float ExpandedRadiusDip = 14f;
+    private const float PressedScale = 0.955f;
+    private const float HiddenOffsetYDip = -64f;
+    private const float HiddenScale = 0.86f;
+    private const float GhostOpacity = 0.22f;
 
     private readonly IslandSurfaceHost _host;
     private readonly ContainerVisual _shellPivot;
@@ -40,23 +45,31 @@ internal sealed class DynamicIslandCompositionFrame : IDisposable
     private readonly CompositionRoundedRectangleGeometry _outerBorderGeometry;
     private readonly CompositionSpriteShape _outerBorderShape;
     private readonly CompositionColorBrush _outerBorderBrush;
-    private readonly SpriteVisual _topHighlightVisual;
-    private readonly CompositionColorBrush _topHighlightBrush;
 
     private readonly List<IslandHitRegion> _hitRegions = [];
 
     private readonly IslandMediaPreview _media;
-    private InterruptibleTween _mix = new(0);
-    private InterruptibleTween _radius = new(16);
-    private InterruptibleTween _press = new(1);
     private bool _reduced;
+    private bool _viewVisible = true;
+    private bool _pressed;
+    private bool _viewCompact = true;
+    private bool _viewWasMedia;
+    private bool _wasVisible = true;
+    private bool _springActive;
     public int CornerRadius { get; private set; }
-    private InterruptibleTween _widthDip = new(IslandMediaPreview.CompactWidth);
-    private InterruptibleTween _heightDip = new(IslandMediaPreview.CompactHeight);
-    private InterruptibleTween _offsetYDip = new(-48);
-    private InterruptibleTween _opacity = new(0);
-    private InterruptibleTween _contentOpacity = new(1);
-    private InterruptibleTween _contentOffsetY = new(0);
+    private IslandSpring _radius = new(CompactRadiusDip, 0.38f, 0.78f, 0.05f);
+    private IslandSpring _widthDip = new(IslandMediaPreview.CompactWidth, 0.42f, 0.74f, 0.08f);
+    private IslandSpring _heightDip = new(IslandMediaPreview.CompactHeight, 0.42f, 0.74f, 0.08f);
+    private IslandSpring _offsetXDip = new(0f, 0.35f, 0.76f, 0.05f);
+    private IslandSpring _offsetYDip = new(0f, 0.38f, 0.72f, 0.05f);
+    private IslandSpring _scaleX = new(1f, 0.30f, 0.64f, 0.0006f);
+    private IslandSpring _scaleY = new(1f, 0.30f, 0.64f, 0.0006f);
+    private IslandSpring _opacity = new(1f, 0.22f, 1f, 0.002f);
+    // Matches the shell width/height spring so the content crossfade shares the
+    // morph's timing family and inherits its velocity through interruptions.
+    private IslandSpring _mix = new(0f, 0.42f, 0.74f, 0.001f);
+    private IslandSpring _contentOpacity = new(1f, 0.24f, 1f, 0.002f);
+    private IslandSpring _contentOffsetY = new(0f, 0.28f, 0.86f, 0.02f);
 
     private string _lastContentKey = "";
     private bool _noiseRendered;
@@ -66,14 +79,7 @@ internal sealed class DynamicIslandCompositionFrame : IDisposable
     private string? _hoveredHitId;
     private string? _pressedHitId;
 
-    public bool IsAnimating =>
-        _mix.IsRunning || _radius.IsRunning || _press.IsRunning ||
-        _widthDip.IsRunning ||
-        _heightDip.IsRunning ||
-        _offsetYDip.IsRunning ||
-        _opacity.IsRunning ||
-        _contentOpacity.IsRunning ||
-        _contentOffsetY.IsRunning;
+    public bool IsAnimating => _springActive || !AllSpringsSettled();
 
     public DynamicIslandCompositionFrame(IslandSurfaceHost host, IslandThemeTokens initialTokens)
     {
@@ -118,11 +124,6 @@ internal sealed class DynamicIslandCompositionFrame : IDisposable
         _media = new IslandMediaPreview(_shellClipContainer);
         _contentCanvas.Attach(_shellClipContainer);
 
-        _topHighlightBrush = compositor.CreateColorBrush(CompositionInk.ColorOf(initialTokens.TopHighlightArgb));
-        _topHighlightVisual = compositor.CreateSpriteVisual();
-        _topHighlightVisual.Brush = _topHighlightBrush;
-        _shellClipContainer.Children.InsertAtTop(_topHighlightVisual);
-
         _outerBorderBrush = compositor.CreateColorBrush(CompositionInk.ColorOf(initialTokens.BorderArgb));
         _outerBorderGeometry = compositor.CreateRoundedRectangleGeometry();
         _outerBorderShape = compositor.CreateSpriteShape(_outerBorderGeometry);
@@ -139,7 +140,6 @@ internal sealed class DynamicIslandCompositionFrame : IDisposable
         _showGlass = _acrylic && !tokens.HighContrast && !IslandWindowInterop.IsReducedTransparency();
         _surfaceFillBrush.Color = CompositionInk.ColorOf(_showGlass || tokens.HighContrast
             ? tokens.SurfaceTintArgb : tokens.SurfaceFallbackArgb | 0xFF000000);
-        _topHighlightBrush.Color = CompositionInk.ColorOf(tokens.TopHighlightArgb);
         _outerBorderBrush.Color = CompositionInk.ColorOf(tokens.BorderArgb);
         _dropShadow.Color = CompositionInk.ColorOf(tokens.OuterShadowArgb);
     }
@@ -154,39 +154,65 @@ internal sealed class DynamicIslandCompositionFrame : IDisposable
         IslandActiveView view,
         bool visible,
         bool ghostPass,
-        bool reducedMotion,
-        bool fastHotkeyWake = false)
+        bool reducedMotion)
     {
         _reduced = reducedMotion;
+        _viewVisible = visible;
+        _viewCompact = view.Kind == IslandRenderKind.MediaCompact;
         bool compact = view.Kind == IslandRenderKind.MediaCompact;
         bool media = compact || view.Kind == IslandRenderKind.MediaExpanded;
-        float targetW = media ? compact ? IslandMediaPreview.CompactWidth : IslandMediaPreview.ExpandedWidth
-            : (float)(view.Expanded?.WidthDip ?? _widthDip.Target);
-        float targetH = media ? compact ? IslandMediaPreview.CompactHeight : IslandMediaPreview.ExpandedHeight
-            : (float)(view.Expanded?.HeightDip ?? _heightDip.Target);
-        float targetY = visible ? (float)IslandOcclusionStateMachine.DefaultTopMarginDip : -64f;
-        float targetOpacity = !visible ? 0f : ghostPass ? 0.22f : 1f;
-        float morphDur = fastHotkeyWake ? 0.11f : 0.43f;
-        const IslandEaseKind ease = IslandEaseKind.Smooth;
-        float posDur = visible ? morphDur : IslandMotionMath.ExitDurationSeconds;
-        float opDur = visible ? 0.24f : IslandMotionMath.ExitDurationSeconds;
+        if (media && !_viewWasMedia)
+        {
+            // Entering media from another card type: start from that card's content state
+            // instead of inheriting an unrelated shell width.
+            _mix.Snap(compact ? 0f : 1f);
+        }
+        _viewWasMedia = media;
+        // Organic impulses belong to fresh transitions from rest.
+        // Interrupting an in-flight morph only retargets, preserving velocity without a jump.
+        bool geometryAtRest = _widthDip.IsSettled && _heightDip.IsSettled && _radius.IsSettled;
 
-        if (media) _mix.Retarget(compact ? 0 : 1, 0.3f, ease, reducedMotion);
-        _radius.Retarget(compact ? 16 : 12, morphDur, IslandEaseKind.AppleSpring, reducedMotion);
-        _widthDip.Retarget(targetW, morphDur, IslandEaseKind.AppleSpring, reducedMotion);
-        _heightDip.Retarget(targetH, morphDur, IslandEaseKind.AppleSpring, reducedMotion);
-        _offsetYDip.Retarget(targetY, posDur, ease, reducedMotion);
-        _opacity.Retarget(targetOpacity, opDur, ease, reducedMotion);
+        if (visible && !_wasVisible && geometryAtRest)
+        {
+            ApplyAppleImpulse(vy: 110f, vsy: 0.18f);
+        }
+        _wasVisible = visible;
+
+        var (targetWidth, targetHeight, targetRadius) = TargetGeometry(view);
+        float previousWidth = _widthDip.Target;
+        float previousHeight = _heightDip.Target;
+        _widthDip.SetTarget(targetWidth);
+        _heightDip.SetTarget(targetHeight);
+        _radius.SetTarget(targetRadius);
+        if (geometryAtRest &&
+            (MathF.Abs(targetWidth - previousWidth) > 30f || MathF.Abs(targetHeight - previousHeight) > 25f))
+        {
+            bool expanding = targetWidth * targetHeight > previousWidth * previousHeight;
+            ApplyAppleImpulse(
+                vy: expanding ? 65f : -45f,
+                vsx: expanding ? 0.16f : -0.10f,
+                vsy: expanding ? 0.22f : -0.14f);
+        }
+
+        _offsetXDip.SetTarget(0f);
+        _offsetYDip.SetTarget(!visible ? HiddenOffsetYDip : 0f);
+        _opacity.SetTarget(!visible ? 0f : ghostPass ? GhostOpacity : 1f);
+        UpdateScaleTargets();
+
+        if (media)
+        {
+            _mix.SetTarget(compact ? 0f : 1f);
+        }
 
         if (!string.Equals(_lastContentKey, view.ContentKey, StringComparison.Ordinal))
         {
             _lastContentKey = view.ContentKey;
-            if (!media && visible && !reducedMotion && !fastHotkeyWake)
+            if (!media && visible && !reducedMotion)
             {
                 _contentOpacity.Snap(0f);
-                _contentOpacity.Retarget(1f, 0.16f, IslandEaseKind.FluentDecelerate);
+                _contentOpacity.SetTarget(1f);
                 _contentOffsetY.Snap(-4f);
-                _contentOffsetY.Retarget(0f, 0.16f, IslandEaseKind.FluentDecelerate);
+                _contentOffsetY.SetTarget(0f);
             }
             else
             {
@@ -194,10 +220,44 @@ internal sealed class DynamicIslandCompositionFrame : IDisposable
                 _contentOffsetY.Snap(0f);
             }
         }
+
+        if (reducedMotion)
+        {
+            SnapSprings();
+        }
     }
 
-    public void SetPressed(bool pressed) =>
-        _press.Retarget(pressed ? 0.955f : 1, 0.22f, IslandEaseKind.AppleSpring, _reduced);
+    public void SetPressed(bool pressed)
+    {
+        if (_pressed == pressed)
+        {
+            return;
+        }
+
+        _pressed = pressed;
+        UpdateScaleTargets();
+    }
+
+    public void SnapHidden()
+    {
+        _wasVisible = false;
+        _viewVisible = false;
+        _viewCompact = false;
+        _viewWasMedia = false;
+        _pressed = false;
+        _widthDip.Snap(IslandMediaPreview.CompactWidth);
+        _heightDip.Snap(IslandMediaPreview.CompactHeight);
+        _radius.Snap(CompactRadiusDip);
+        _offsetXDip.Snap(0f);
+        _offsetYDip.Snap(HiddenOffsetYDip);
+        _scaleX.Snap(HiddenScale);
+        _scaleY.Snap(HiddenScale);
+        _opacity.Snap(0f);
+        _mix.Snap(0f);
+        _contentOpacity.Snap(1f);
+        _contentOffsetY.Snap(0f);
+        _springActive = false;
+    }
 
     public Win32.Rect RenderFrame(
         float deltaSeconds,
@@ -206,51 +266,49 @@ internal sealed class DynamicIslandCompositionFrame : IDisposable
         bool visible)
     {
         _dpi = monitor.Dpi;
-        _mix.Advance(deltaSeconds);
-        _radius.Advance(deltaSeconds);
-        _press.Advance(deltaSeconds);
-        _widthDip.Advance(deltaSeconds);
-        _heightDip.Advance(deltaSeconds);
-        _offsetYDip.Advance(deltaSeconds);
-        _opacity.Advance(deltaSeconds);
-        _contentOpacity.Advance(deltaSeconds);
-        _contentOffsetY.Advance(deltaSeconds);
+        _springActive = AdvanceSprings(deltaSeconds);
+        float mix = Math.Clamp(_mix.Value, 0f, 1f);
 
-        int Px(double dip) => LayoutScale.ToPixels(dip, _dpi);
+        float pixelScale = _dpi / 96f;
+        int Px(double dip) => (int)MathF.Round((float)(dip * pixelScale));
 
-        float shellW = MathF.Max(1f, Px(_widthDip.Value));
-        float shellH = MathF.Max(1f, Px(_heightDip.Value));
-        float shellR = Math.Clamp(Px(_radius.Value), 0f, MathF.Min(shellW, shellH) / 2f);
+        float shellW = MathF.Max(1f, MathF.Max(120f, _widthDip.Value) * pixelScale);
+        float shellH = MathF.Max(1f, MathF.Max(28f, _heightDip.Value) * pixelScale);
+        float shellR = Math.Clamp(MathF.Max(0f, _radius.Value) * pixelScale, 0f, MathF.Min(shellW, shellH) / 2f);
+        float opacity = Math.Clamp(_opacity.Value, 0f, 1f);
+        float scaleX = MathF.Max(0.7f, _scaleX.Value);
+        float scaleY = MathF.Max(0.7f, _scaleY.Value);
         int shadowPad = Px(ShadowMarginDip);
 
-        bool shellVisible = _opacity.Value > 0.01f;
+        bool shellVisible = opacity > 0.01f;
         bool anyVisualVisible = shellVisible || visible;
 
         int centerX = monitor.WorkArea.Left + monitor.WorkArea.Width / 2;
-        int shellScreenLeft = (int)MathF.Round(centerX - shellW / 2f);
-        int shellScreenTop = monitor.WorkArea.Top + (int)MathF.Round(Px(_offsetYDip.Value));
+        int shellScreenLeft = (int)MathF.Round(centerX - shellW / 2f + _offsetXDip.Value * pixelScale);
+        int shellScreenTop = monitor.WorkArea.Top +
+            (int)MathF.Round((float)(IslandOcclusionStateMachine.DefaultTopMarginDip + _offsetYDip.Value) * pixelScale);
 
         // Keep the swap chain stationary while the centered shell morphs.
-        int canvasW = Math.Max(Px(448), (int)shellW) + shadowPad * 2;
+        int canvasW = Math.Max(Px(448), (int)MathF.Ceiling(shellW)) + shadowPad * 2;
         int canvasLeft = centerX - canvasW / 2;
         int canvasTop = monitor.WorkArea.Top;
-        int canvasH = Math.Max(Px(200), shellScreenTop + (int)shellH - canvasTop) + shadowPad;
+        int canvasH = Math.Max(Px(200), shellScreenTop + (int)MathF.Ceiling(shellH) - canvasTop) + shadowPad;
 
         _host.SetVisualBounds(new Win32.Rect(canvasLeft, canvasTop, canvasW, canvasH), anyVisualVisible);
 
         float shellLeft = shellScreenLeft - canvasLeft;
         float shellTop = shellScreenTop - canvasTop;
 
-        _shellPivot.Offset = new Vector3(shellLeft, shellTop, 0);
+        _shellPivot.Offset = new Vector3(shellLeft, shellTop, 0f);
         _shellPivot.Size = new Vector2(shellW, shellH);
-        _shellPivot.CenterPoint = new Vector3(shellW / 2, shellH / 2, 0);
-        _shellPivot.Scale = new Vector3(_press.Value, _press.Value, 1);
-        _shellPivot.Opacity = Math.Clamp(_opacity.Value, 0f, 1f);
+        _shellPivot.CenterPoint = new Vector3(shellW / 2f, 0f, 0f);
+        _shellPivot.Scale = new Vector3(scaleX, scaleY, 1f);
+        _shellPivot.Opacity = opacity;
         _shellPivot.IsVisible = shellVisible;
 
         _shadowVisual.Size = new Vector2(shellW, shellH);
-        _dropShadow.BlurRadius = Px(36);
-        _dropShadow.Offset = new Vector3(0, Px(14), 0);
+        _dropShadow.BlurRadius = 36f * pixelScale;
+        _dropShadow.Offset = new Vector3(0f, 14f * pixelScale, 0f);
         _dropShadow.Opacity = _tokens.IsLight ? 0.24f : 0.46f;
 
         _shellClipContainer.Size = new Vector2(shellW, shellH);
@@ -262,9 +320,6 @@ internal sealed class DynamicIslandCompositionFrame : IDisposable
         _noiseOverlay.Visual.Scale = new Vector3(shellW / _noiseOverlay.Visual.Size.X, shellH / _noiseOverlay.Visual.Size.Y, 1);
         _noiseOverlay.Visual.IsVisible = !_tokens.HighContrast;
 
-        _topHighlightVisual.Offset = new Vector3(shellR * 0.45f, 1f, 0);
-        _topHighlightVisual.Size = new Vector2(MathF.Max(0, shellW - shellR * 0.9f), 1f);
-
         const float stroke = 1f;
         _outerBorderVisual.Size = new Vector2(shellW, shellH);
         _outerBorderGeometry.Offset = new Vector2(stroke / 2f);
@@ -274,15 +329,15 @@ internal sealed class DynamicIslandCompositionFrame : IDisposable
 
         int drawW = Math.Max(1, (int)MathF.Ceiling(shellW));
         int drawH = Math.Max(1, (int)MathF.Ceiling(shellH));
-        _contentCanvas.Visual.Opacity = _contentOpacity.Value;
-        _contentCanvas.Visual.Offset = new Vector3(0, Px(_contentOffsetY.Value), 0);
+        _contentCanvas.Visual.Opacity = Math.Clamp(_contentOpacity.Value, 0f, 1f);
+        _contentCanvas.Visual.Offset = new Vector3(0f, _contentOffsetY.Value * pixelScale, 0f);
         _contentCanvas.Visual.IsVisible = view.Expanded is not null;
         _hitRegions.Clear();
         if (view.Kind is IslandRenderKind.MediaCompact or IslandRenderKind.MediaExpanded)
         {
-            _media.Render(new Vector2(shellW, shellH), _dpi, _tokens, _reduced, _mix.Value);
+            _media.Render(new Vector2(shellW, shellH), _dpi, _tokens, _reduced, mix);
             _hitRegions.Add(new IslandHitRegion(new Win32.Rect(0, 0, drawW, drawH), IslandHitKind.ShellBody, null));
-            if (view.Kind == IslandRenderKind.MediaExpanded && _mix.Value > 0.9f)
+            if (view.Kind == IslandRenderKind.MediaExpanded && mix > 0.9f)
             {
                 int left = (drawW - Px(IslandMediaPreview.ExpandedWidth)) / 2;
                 int top = (drawH - Px(IslandMediaPreview.ExpandedHeight)) / 2;
@@ -296,26 +351,29 @@ internal sealed class DynamicIslandCompositionFrame : IDisposable
             DrawNotificationFlyout(drawW, drawH, expanded, Px);
         }
 
-        CornerRadius = (int)MathF.Round(shellR * _press.Value);
-        int dx = (int)MathF.Round(drawW * (1 - _press.Value) / 2);
-        int dy = (int)MathF.Round(drawH * (1 - _press.Value) / 2);
-        _host.UpdateBackdrop(new Win32.Rect((int)shellLeft + dx, (int)shellTop + dy, drawW - 2 * dx, drawH - 2 * dy),
-            CornerRadius, _showGlass && _opacity.Value > 0.8f);
+        CornerRadius = (int)MathF.Round(shellR * MathF.Min(scaleX, scaleY));
+        float scaleOffsetX = shellW * (1f - scaleX) / 2f;
+        int scaledW = Math.Max(1, (int)MathF.Round(shellW * scaleX));
+        int scaledH = Math.Max(1, (int)MathF.Round(shellH * scaleY));
+        var backdropBounds = new Win32.Rect(
+            (int)MathF.Round(shellLeft + scaleOffsetX),
+            (int)MathF.Round(shellTop),
+            scaledW,
+            scaledH);
+        _inputBounds = new Win32.Rect(
+            (int)MathF.Round(shellScreenLeft + scaleOffsetX),
+            shellScreenTop,
+            scaledW,
+            scaledH);
+        _host.UpdateBackdrop(backdropBounds, CornerRadius, _showGlass && opacity > 0.8f);
         _host.CommitFrame();
-        _inputBounds = new Win32.Rect(shellScreenLeft + dx, shellScreenTop + dy, drawW - 2 * dx, drawH - 2 * dy);
         return _inputBounds;
     }
 
     public IslandHitRegion? HitTest(Win32.Point localPoint)
     {
         // Capture also delivers releases outside the rounded window.
-        int width = _inputBounds.Width;
-        int height = _inputBounds.Height;
-        if (localPoint.X < 0 || localPoint.X >= width || localPoint.Y < 0 || localPoint.Y >= height) return null;
-        float radius = Math.Min(CornerRadius, Math.Min(width, height) / 2f);
-        float x = Math.Max(radius - Math.Min(localPoint.X + 0.5f, width - localPoint.X - 0.5f), 0);
-        float y = Math.Max(radius - Math.Min(localPoint.Y + 0.5f, height - localPoint.Y - 0.5f), 0);
-        if (x * x + y * y > radius * radius) return null;
+        if (!IsInsideRoundedShell(localPoint.X, localPoint.Y)) return null;
 
         for (int i = _hitRegions.Count - 1; i >= 0; i--)
         {
@@ -328,6 +386,40 @@ internal sealed class DynamicIslandCompositionFrame : IDisposable
         }
 
         return null;
+    }
+
+    private bool IsInsideRoundedShell(int x, int y)
+    {
+        int width = _inputBounds.Width;
+        int height = _inputBounds.Height;
+        if (x < 0 || x >= width || y < 0 || y >= height) return false;
+        float radius = Math.Min(CornerRadius, Math.Min(width, height) / 2f);
+        float dx = Math.Max(radius - Math.Min(x + 0.5f, width - x - 0.5f), 0);
+        float dy = Math.Max(radius - Math.Min(y + 0.5f, height - y - 0.5f), 0);
+        return dx * dx + dy * dy <= radius * radius;
+    }
+
+    public bool IsInsideTargetShell(MonitorGeometry monitor, IslandActiveView view, Win32.Point screenPoint)
+    {
+        var (widthDip, heightDip, _) = TargetGeometry(view);
+        return IsInsideShell(monitor, widthDip, heightDip, screenPoint);
+    }
+
+    private static bool IsInsideShell(
+        MonitorGeometry monitor,
+        float widthDip,
+        float heightDip,
+        Win32.Point screenPoint)
+    {
+        float pixelScale = monitor.Dpi / 96f;
+        float width = widthDip * pixelScale;
+        float height = heightDip * pixelScale;
+        float centerX = monitor.WorkArea.Left + monitor.WorkArea.Width / 2f;
+        float left = centerX - width / 2f;
+        float top = monitor.WorkArea.Top +
+            (float)IslandOcclusionStateMachine.DefaultTopMarginDip * pixelScale;
+        return screenPoint.X >= left && screenPoint.X < left + width &&
+            screenPoint.Y >= top && screenPoint.Y < top + height;
     }
 
     private void EnsureNoiseTexture(int size)
@@ -457,6 +549,101 @@ internal sealed class DynamicIslandCompositionFrame : IDisposable
         ink.DrawText(button.Label, rect, px(12), button.Style == IslandActionStyle.Accent ? 600 : 500, fg, centered: true, middle: true, family: "Segoe UI Variable");
     }
 
+    private static (float Width, float Height, float Radius) TargetGeometry(IslandActiveView view)
+    {
+        if (view.Kind == IslandRenderKind.MediaCompact)
+        {
+            return (IslandMediaPreview.CompactWidth, IslandMediaPreview.CompactHeight, CompactRadiusDip);
+        }
+
+        if (view.Kind == IslandRenderKind.MediaExpanded)
+        {
+            return (IslandMediaPreview.ExpandedWidth, IslandMediaPreview.ExpandedHeight, ExpandedRadiusDip);
+        }
+
+        if (view.Expanded is { } expanded)
+        {
+            return ((float)expanded.WidthDip, (float)expanded.HeightDip, ExpandedRadiusDip);
+        }
+
+        return (IslandMediaPreview.CompactWidth, IslandMediaPreview.CompactHeight, CompactRadiusDip);
+    }
+
+    private void UpdateScaleTargets()
+    {
+        float target = !_viewVisible
+            ? HiddenScale
+            : _viewCompact && _pressed
+                ? PressedScale
+                : 1f;
+        _scaleX.SetTarget(target);
+        _scaleY.SetTarget(target);
+        if (_reduced)
+        {
+            _scaleX.Snap(target);
+            _scaleY.Snap(target);
+        }
+    }
+
+    private void ApplyAppleImpulse(float vx = 0f, float vy = 0f, float vsx = 0f, float vsy = 0f)
+    {
+        if (_reduced)
+        {
+            return;
+        }
+
+        _offsetXDip.Impulse(vx);
+        _offsetYDip.Impulse(vy);
+        _scaleX.Impulse(vsx);
+        _scaleY.Impulse(vsy);
+    }
+
+    private bool AdvanceSprings(float deltaSeconds)
+    {
+        bool active = false;
+        active |= _widthDip.Advance(deltaSeconds);
+        active |= _heightDip.Advance(deltaSeconds);
+        active |= _radius.Advance(deltaSeconds);
+        active |= _offsetXDip.Advance(deltaSeconds);
+        active |= _offsetYDip.Advance(deltaSeconds);
+        active |= _scaleX.Advance(deltaSeconds);
+        active |= _scaleY.Advance(deltaSeconds);
+        active |= _opacity.Advance(deltaSeconds);
+        active |= _mix.Advance(deltaSeconds);
+        active |= _contentOpacity.Advance(deltaSeconds);
+        active |= _contentOffsetY.Advance(deltaSeconds);
+        return active;
+    }
+
+    private bool AllSpringsSettled() =>
+        _widthDip.IsSettled &&
+        _heightDip.IsSettled &&
+        _radius.IsSettled &&
+        _offsetXDip.IsSettled &&
+        _offsetYDip.IsSettled &&
+        _scaleX.IsSettled &&
+        _scaleY.IsSettled &&
+        _opacity.IsSettled &&
+        _mix.IsSettled &&
+        _contentOpacity.IsSettled &&
+        _contentOffsetY.IsSettled;
+
+    private void SnapSprings()
+    {
+        _widthDip.Snap(_widthDip.Target);
+        _heightDip.Snap(_heightDip.Target);
+        _radius.Snap(_radius.Target);
+        _offsetXDip.Snap(_offsetXDip.Target);
+        _offsetYDip.Snap(_offsetYDip.Target);
+        _scaleX.Snap(_scaleX.Target);
+        _scaleY.Snap(_scaleY.Target);
+        _opacity.Snap(_opacity.Target);
+        _mix.Snap(_mix.Target);
+        _contentOpacity.Snap(_contentOpacity.Target);
+        _contentOffsetY.Snap(_contentOffsetY.Target);
+        _springActive = false;
+    }
+
     public void Dispose()
     {
         _media.Dispose();
@@ -466,8 +653,6 @@ internal sealed class DynamicIslandCompositionFrame : IDisposable
         _outerBorderShape.Dispose();
         _outerBorderGeometry.Dispose();
         _outerBorderBrush.Dispose();
-        _topHighlightVisual.Dispose();
-        _topHighlightBrush.Dispose();
         _surfaceFillVisual.Dispose();
         _surfaceFillBrush.Dispose();
         _shellClip.Dispose();
