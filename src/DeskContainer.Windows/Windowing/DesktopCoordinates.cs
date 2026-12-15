@@ -16,6 +16,27 @@ public static unsafe partial class DesktopCoordinates
     [LibraryImport("user32.dll")]
     private static partial nint MonitorFromWindow(nint window, uint flags);
 
+    // DEVMODEW from wingdi.h. No driver-specific data is requested.
+    [StructLayout(LayoutKind.Explicit, Size = 220)]
+    private struct DisplayMode
+    {
+        [FieldOffset(68)] public ushort Size;
+        [FieldOffset(184)] public uint DisplayFrequency;
+    }
+
+    [LibraryImport("user32.dll", EntryPoint = "EnumDisplaySettingsW")]
+    private static partial int EnumDisplaySettings(char* device, uint mode, ref DisplayMode settings);
+
+    public static int GetFrameIntervalMs(nint window)
+    {
+        var info = new Win32.MonitorInfo { Size = (uint)sizeof(Win32.MonitorInfo) };
+        var mode = new DisplayMode { Size = (ushort)sizeof(DisplayMode) };
+        if (Win32.GetMonitorInfo(MonitorFromWindow(window, 2), ref info) == 0 ||
+            EnumDisplaySettings(info.Device, uint.MaxValue, ref mode) == 0 || mode.DisplayFrequency < 24)
+            return 16;
+        return Math.Max(4, (int)Math.Round(1000d / mode.DisplayFrequency));
+    }
+
     public static Win32.Rect? GetWorkArea(nint window, Win32.Point titleAnchor)
     {
         var info = new Win32.MonitorInfo { Size = (uint)sizeof(Win32.MonitorInfo) };

@@ -1,3 +1,4 @@
+using System.Numerics;
 using DeskContainer.Core;
 using DeskContainer.Windows;
 
@@ -6,7 +7,12 @@ namespace DeskContainer.App;
 // Paint and hit testing use the same client rectangles, independent of screen position.
 internal sealed class GroupItemGrid(Func<string, DesktopItemVisual?> findVisual, GroupItemGrid.Metrics metrics)
 {
-    private int _firstRow;
+    private float _offset, _target;
+    private Vector2 _fade, _fadeTarget;
+    private bool _hasViewport;
+    public bool IsAnimating => IsScrolling || _fade != _fadeTarget;
+    public bool IsScrolling => _offset != _target;
+    internal int Offset => (int)MathF.Round(_offset);
     private readonly DesktopSelectionTheme _selectionTheme = new();
     public string? Selected { get; private set; }
     public Metrics Layout { get; set; } = metrics;
@@ -20,58 +26,123 @@ internal sealed class GroupItemGrid(Func<string, DesktopItemVisual?> findVisual,
     public void Select(string? name) => Selected = name;
     public void UpdateSelectionTheme() => _selectionTheme.Invalidate();
 
-    public void Reset() => _firstRow = 0;
+    public void Reset()
+    {
+        _offset = _target = 0;
+        _fade = _fadeTarget = default;
+        _hasViewport = false;
+    }
 
     public Win32.Point Fit(int count, Win32.Rect client, Win32.Rect workArea, Func<int, int> scale) =>
         Layout.Geometry.Fit(count, client.ToLayout(), workArea.ToLayout(), scale).ToWin32();
 
+    internal GroupGridViewport Viewport(Win32.Rect client, int count, Func<int, int> scale) =>
+        Layout.Geometry.Viewport(count, client.ToLayout(), Offset, scale);
+
     public string? Hit(Win32.Point point, Win32.Rect client, IReadOnlyList<string> members, Func<int, int> scale)
     {
-        int index = Layout.Geometry.Hit(point.ToLayout(), client.ToLayout(), members.Count, _firstRow, scale);
+        int index = Viewport(client, members.Count, scale).Hit(point.ToLayout());
         return index < 0 ? null : members[index];
     }
 
     public Win32.Rect CellAt(Win32.Point point, Win32.Rect client, int count, Func<int, int> scale)
     {
-        var viewport = client.ToLayout();
-        var grid = Layout.Geometry.Measure(count, viewport, scale);
-        int index = Layout.Geometry.Hit(point.ToLayout(), viewport, count, _firstRow, scale);
-        return Layout.Geometry.CellBounds(grid, index, _firstRow, scale).ToWin32();
+        var viewport = Viewport(client, count, scale);
+        int index = viewport.Hit(point.ToLayout());
+        return index < 0 ? default : viewport.CellBounds(index).ToWin32();
     }
 
-    public void Scroll(int rows, Win32.Rect client, int count, Func<int, int> scale)
+    public void Scroll(int wheelDelta, Win32.Rect client, int count, Func<int, int> scale)
     {
-        var grid = Layout.Geometry.Measure(count, client.ToLayout(), scale);
-        _firstRow = Math.Clamp(Math.Min(_firstRow, grid.LastFirstRow) + rows, 0, grid.LastFirstRow);
+        var viewport = Viewport(client, count, scale);
+        ClampScroll(viewport.MaxOffset);
+        float distance = -wheelDelta / 120f * scale(48);
+        // Reversing direction cancels any distance still queued in the old direction.
+        if (distance * (_target - _offset) < 0) _target = _offset;
+        _target = Math.Clamp(_target + distance, 0, viewport.MaxOffset);
     }
+
+    public bool AdvanceScroll(float seconds)
+    {
+        if (!IsAnimating) return false;
+        int previous = Offset;
+        float dt = Math.Max(0, seconds);
+        _offset += (_target - _offset) * (1 - MathF.Exp(-32 * dt));
+        if (MathF.Abs(_target - _offset) < 0.1f) _offset = _target;
+
+        // Track clicks and resizes can cross an edge in a single frame.
+        bool fading = _fade != _fadeTarget;
+        if (fading)
+        {
+            _fade = Vector2.Lerp(_fade, _fadeTarget, 1 - MathF.Exp(-45 * dt));
+            if (Vector2.DistanceSquared(_fade, _fadeTarget) < 0.000016f) _fade = _fadeTarget;
+        }
+        return Offset != previous || fading;
+    }
+
+    private void ClampScroll(int limit)
+    {
+        _offset = Math.Clamp(_offset, 0, limit);
+        _target = Math.Clamp(_target, 0, limit);
+    }
+
+    public void StopScroll() => _target = _offset;
 
     public bool TryScrollTo(Win32.Point point, Win32.Rect client, int count, Func<int, int> scale)
     {
-        if (Layout.Geometry.ScrollRowAt(point.ToLayout(), client.ToLayout(), count, scale) is not { } row) return false;
-        _firstRow = row;
+        var viewport = Viewport(client, count, scale);
+        if (viewport.ScrollOffsetAt(point.ToLayout()) is not { } offset) return false;
+        _offset = _target = offset;
         return true;
     }
 
+    internal static float EdgeFade(int distance, int limit)
+    {
+        if (limit <= 0 || distance <= 0) return 0;
+        float t = Math.Min(1, distance / (float)Math.Min(limit, 12));
+        return t * t * (3 - 2 * t);
+    }
+
+    internal readonly record struct ItemPose(float Scale, Vector2 Offset, float Opacity, uint Highlight);
+
     public void Paint(CompositionInk ink, Win32.Rect client, IReadOnlyList<string> members, Func<int, int> scale,
         int header, string? insertBefore, uint dpi,
-        Func<string, (float Scale, float OffsetY, float Opacity, uint Highlight)>? itemAnimator = null)
+        Func<string, ItemPose>? itemAnimator = null)
     {
-        var viewport = client.ToLayout();
-        var grid = Layout.Geometry.Measure(members.Count, viewport, scale);
-        _firstRow = Math.Min(_firstRow, grid.LastFirstRow);
-        int first = _firstRow * grid.Columns;
-        int last = Math.Min(members.Count, first + grid.VisibleRows * grid.Columns);
-        for (int index = first; index < last; index++)
+        var viewport = Viewport(client, members.Count, scale);
+        ClampScroll(viewport.MaxOffset);
+        var clip = viewport.Clip.ToWin32();
+        clip.Top -= header;
+        clip.Bottom -= header;
+        _fadeTarget = new(EdgeFade(viewport.Offset, viewport.MaxOffset),
+            EdgeFade(viewport.MaxOffset - viewport.Offset, viewport.MaxOffset));
+        if (!_hasViewport) _fade = _fadeTarget;
+        _hasViewport = true;
+        ink.DrawClipped(clip, _fade.X, _fade.Y,
+            () => PaintRows(ink, viewport, members, scale, header, insertBefore, dpi, itemAnimator));
+
+        if (viewport.Thumb(scale) is { } thumb)
+            ink.Fill(new(thumb.Left, thumb.Top - header, thumb.Width, thumb.Height), 0xFF909192, scale(1));
+    }
+
+    private void PaintRows(CompositionInk ink, GroupGridViewport viewport, IReadOnlyList<string> members,
+        Func<int, int> scale, int header, string? insertBefore, uint dpi,
+        Func<string, ItemPose>? itemAnimator)
+    {
+        for (int index = viewport.FirstIndex; index < viewport.EndIndex; index++)
         {
             string name = members[index];
-            var cell = Layout.Geometry.CellBounds(grid, index, _firstRow, scale).ToWin32();
+            var cell = viewport.CellBounds(index).ToWin32();
             cell.Top -= header;
             cell.Bottom -= header;
             var anim = itemAnimator?.Invoke(name);
-            if (anim is { OffsetY: not 0 } a)
+            if (anim is { } pose)
+                cell = new(cell.Left + (int)MathF.Round(pose.Offset.X), cell.Top + (int)MathF.Round(pose.Offset.Y),
+                    cell.Width, cell.Height);
+            if (anim is { Opacity: 0 })
             {
-                int dy = (int)MathF.Round(a.OffsetY);
-                cell = new(cell.Left, cell.Top + dy, cell.Width, cell.Height);
+                ink.Fill(new(cell.Left, cell.Top + scale(3), scale(2), cell.Height - scale(6)), 0xFF2978DC);
+                continue;
             }
             bool selected = string.Equals(name, Selected, StringComparison.OrdinalIgnoreCase);
             PaintIcon(ink, cell, Layout, scale, name, findVisual(name),
@@ -82,8 +153,6 @@ internal sealed class GroupItemGrid(Func<string, DesktopItemVisual?> findVisual,
             if (string.Equals(name, insertBefore, StringComparison.OrdinalIgnoreCase))
                 ink.Fill(new(cell.Left, cell.Top + scale(3), scale(2), cell.Height - scale(6)), 0xFF2978DC);
         }
-        if (GroupGridLayout.ScrollThumb(grid, viewport, _firstRow, scale) is { } thumb)
-            ink.Fill(new(thumb.Left, thumb.Top - header, thumb.Width, thumb.Height), 0xFF909192, scale(1));
     }
 
     internal const int CaptionSidePaddingDip = 3;

@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using Microsoft.Graphics.Canvas;
+using Microsoft.Graphics.Canvas.Brushes;
 using Microsoft.Graphics.Canvas.Text;
 using Microsoft.Graphics.Canvas.UI.Composition;
 using Microsoft.Graphics.DirectX;
@@ -59,6 +60,11 @@ public class CompositionCanvas : IDisposable
             _surface = DesktopRendering.Context.Graphics.CreateDrawingSurface(new Size(_width, _height),
                 DirectXPixelFormat.B8G8R8A8UIntNormalized, DirectXAlphaMode.Premultiplied);
             _brush = Visual.Compositor.CreateSurfaceBrush(_surface);
+            // The drawing surface and the visual may acquire their new sizes on
+            // different frames. Keep the bitmap at its original pixel scale.
+            _brush.Stretch = CompositionStretch.None;
+            _brush.HorizontalAlignmentRatio = 0;
+            _brush.VerticalAlignmentRatio = 0;
             Visual.Brush = _brush;
         }
         else if (_surface.Size.Width != _width || _surface.Size.Height != _height)
@@ -116,6 +122,34 @@ public sealed partial class CompositionInk
         Color.FromArgb((byte)(argb >> 24), (byte)(argb >> 16), (byte)(argb >> 8), (byte)argb);
 
     private static Rect RectOf(Win32.Rect bounds) => new(bounds.Left, bounds.Top, bounds.Width, bounds.Height);
+
+    public void DrawClipped(Win32.Rect bounds, float topFade, float bottomFade, Action draw)
+    {
+        if (bounds.Width <= 0 || bounds.Height <= 0) return;
+        if (topFade <= 0 && bottomFade <= 0)
+        {
+            using var clip = _drawing.CreateLayer(1, RectOf(bounds));
+            draw();
+            return;
+        }
+
+        // Only the alpha of this brush is used, as the opacity mask of the icon layer.
+        float top = Math.Min(14f / bounds.Height, 0.5f);
+        float bottom = Math.Min(24f / bounds.Height, 0.5f);
+        static CanvasGradientStop Stop(float position, float fade) => new()
+        {
+            Position = position,
+            Color = Color.FromArgb((byte)MathF.Round(255 * (1 - fade)), 255, 255, 255),
+        };
+        CanvasGradientStop[] stops = [Stop(0, topFade), Stop(top, 0), Stop(1 - bottom, 0), Stop(1, bottomFade)];
+        using var mask = new CanvasLinearGradientBrush(DesktopRendering.Context.Device, stops)
+        {
+            StartPoint = new(0, bounds.Top),
+            EndPoint = new(0, bounds.Bottom),
+        };
+        using var layer = _drawing.CreateLayer(mask, RectOf(bounds));
+        draw();
+    }
 
     public void Fill(Win32.Rect bounds, uint argb, float radius = 0) =>
         _drawing.FillRoundedRectangle(RectOf(bounds), radius, radius, ColorOf(argb));

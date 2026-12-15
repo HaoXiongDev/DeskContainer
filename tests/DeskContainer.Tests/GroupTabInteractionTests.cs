@@ -36,6 +36,24 @@ public sealed partial class GroupTabInteractionTests
         await result.Task.WaitAsync(TimeSpan.FromSeconds(45));
     }
 
+    private static void VerifyViewportAlpha()
+    {
+        using var canvas = new CompositionCanvas();
+        canvas.Draw(16, 80, ink =>
+        {
+            ink.DrawClipped(new(2, 4, 12, 72), 1, 1, () => ink.Fill(new(0, 0, 16, 80), 0xFFFFFFFF));
+        });
+        var pixels = canvas.CopyPixels();
+        int Alpha(int x, int y) => pixels[(y * 16 + x) * 4 + 3];
+        Assert.Equal(0, Alpha(8, 3));
+        Assert.Equal(0, Alpha(1, 40));
+        Assert.InRange(Alpha(8, 4), 0, 12);
+        Assert.Equal(255, Alpha(8, 30));
+        Assert.InRange(Alpha(8, 64), 110, 140);
+        Assert.InRange(Alpha(8, 75), 0, 8);
+        Assert.Equal(0, Alpha(8, 76));
+    }
+
     private static void VerifyIconsAtMultipleOffsets()
     {
         const int size = 32;
@@ -70,7 +88,7 @@ public sealed partial class GroupTabInteractionTests
         SynchronizationContext.SetSynchronizationContext(new SynchronizationContext());
         using var ole = new OleApartment();
         var font = new DesktopIconFont(96);
-        var actions = new WindowActions(font);
+        var actions = new WindowActions(font) { ClientAnimationsEnabled = false };
         var source = new DesktopGroup { Title = "截图" };
         var secondTab = new DesktopGroup { Title = "临时文件" };
         var destination = new DesktopGroup { Title = "项目资料" };
@@ -79,6 +97,7 @@ public sealed partial class GroupTabInteractionTests
             new(180, 190, 530, 260), new(), true);
         Assert.NotEqual((nuint)0, GetClassLongPtr(first.Handle, -26) & 0x0008); // GCL_STYLE / CS_DBLCLKS
         VerifyIconsAtMultipleOffsets();
+        VerifyViewportAlpha();
         VerifyFirstCaptionLineIsVisible();
         actions.Target = second;
         int Scale(int value) => LayoutScale.ToPixels(value, Math.Max(96u, Win32.GetDpiForWindow(first.Handle)));
@@ -157,6 +176,7 @@ public sealed partial class GroupTabInteractionTests
         Assert.Equal(second.Bounds.Left, actions.RenameAnchors[1].Left);
         Assert.Equal(second.Bounds.Top, actions.RenameAnchors[1].Top);
 
+        actions.ClientAnimationsEnabled = true;
         second.ConfigureCollapse(true, CollapseAnimationSpeed.Moderate);
         var blankHeader = new Win32.Point(Scale(220), Scale(20));
         Mouse(second, 0x0201, blankHeader);
@@ -165,7 +185,16 @@ public sealed partial class GroupTabInteractionTests
 
         Mouse(second, 0x0203, blankHeader);
         Assert.True(second.IsCollapsed);
+        long midpoint = System.Diagnostics.Stopwatch.GetTimestamp() + System.Diagnostics.Stopwatch.Frequency / 15;
+        Assert.True(second.AdvanceAnimation(midpoint));
+        var midway = second.Bounds;
+        Assert.InRange(midway.Height, Scale(GroupGridLayout.HeaderHeight) + 1, target.Height - 1);
+        Assert.Equal(target.Width, midway.Width);
+        VerifyPresentedRegion(second);
         Mouse(second, 0x0203, blankHeader);
+        Assert.Equal(midway, second.Bounds);
+        second.AdvanceAnimation(midpoint + System.Diagnostics.Stopwatch.Frequency);
+        Assert.Equal(target, second.Bounds);
         Assert.False(second.IsCollapsed);
         Assert.False(second.IsTemporaryExpanded);
         Assert.Equal([true, false], actions.CollapseChanges);
@@ -175,7 +204,30 @@ public sealed partial class GroupTabInteractionTests
         second.ConfigureCollapse(false, CollapseAnimationSpeed.Fast);
         Mouse(second, 0x0203, blankHeader);
         Assert.Equal([true, false], actions.CollapseChanges);
+        VerifyInterruptedTabMotion(first, source, destination);
         ExerciseRepeatedMergeHoverCycles(font);
+    }
+
+    private static void VerifyInterruptedTabMotion(GroupWindow window, DesktopGroup first, DesktopGroup second)
+    {
+        first.Members = ["a.txt", "b.txt"];
+        second.Members = ["c.txt"];
+        window.RefreshMembers();
+        Win32.SendMessage(window.Handle, 0x000F, 0, 0);
+        long timestamp = System.Diagnostics.Stopwatch.GetTimestamp();
+        long tick = System.Diagnostics.Stopwatch.Frequency / 60;
+        var bounds = window.Bounds;
+        foreach (var tab in new[] { second, first, second, first })
+        {
+            window.ShowTab(tab.Id);
+            window.AdvanceAnimation(timestamp += tick);
+            Assert.Equal(tab.Id, window.Group.Id);
+            Assert.Equal(bounds, window.Bounds);
+        }
+        window.AnimateDrop(new(bounds.Left + 90, bounds.Top + 60), first.Members);
+        for (int i = 0; i < 60; i++) window.AdvanceAnimation(timestamp += tick);
+        Assert.False(window.AdvanceAnimation(timestamp + tick));
+        Assert.Equal(bounds, window.Bounds);
     }
 
     private static void VerifyFirstCaptionLineIsVisible()
@@ -446,6 +498,7 @@ public sealed partial class GroupTabInteractionTests
         public List<Win32.Rect> RenameAnchors { get; } = [];
         public List<bool> CollapseChanges { get; } = [];
         public bool CanEdit => true;
+        public bool ClientAnimationsEnabled { get; set; } = true;
         public IReadOnlyList<string> VisibleMembers(DesktopGroup group) => group.Members;
         public GroupWindow? FindMergeTarget(GroupWindow source, Win32.Point point) =>
             Target?.IsMergeHeader(point) == true ? Target : null;

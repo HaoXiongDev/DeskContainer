@@ -8,7 +8,6 @@ internal sealed partial class ApplicationHost
 {
     private const uint GroupFrameMessage = 0x8009, GroupEscapeMessage = 0x800A, GroupPointerLeaveMessage = 0x800C;
     private const uint GroupFallbackTimer = 5;
-    private const int GroupFrameIntervalMs = 16;
     private readonly HashSet<GroupWindow> _coveredGroups = [];
     private GroupWindow? _overlayCandidate, _stackFront;
     private WindowFrameTimer? _groupFrameTimer;
@@ -116,15 +115,16 @@ internal sealed partial class ApplicationHost
         else RefreshGroupOverlap();
     }
 
-    public void RequestGroupAnimation()
+    public void RequestGroupAnimation(nint window)
     {
         if (_groupFramesRunning || _closing) return;
+        int interval = DesktopCoordinates.GetFrameIntervalMs(window);
         if (!_groupFrameTimerFailed)
         {
             try
             {
                 _groupFrameTimer ??= new WindowFrameTimer(Handle, GroupFrameMessage);
-                _groupFrameTimer.Start(GroupFrameIntervalMs);
+                _groupFrameTimer.Start(interval);
                 _groupFramesRunning = true;
                 return;
             }
@@ -134,7 +134,7 @@ internal sealed partial class ApplicationHost
                 AppLog.Write("WARN", "无法启动分组高精度帧时钟，已切换到窗口计时器。", error);
             }
         }
-        _groupFramesRunning = Win32.SetTimer(Handle, GroupFallbackTimer, GroupFrameIntervalMs, 0) != 0;
+        _groupFramesRunning = Win32.SetTimer(Handle, GroupFallbackTimer, (uint)interval, 0) != 0;
     }
 
     private void TickGroupAnimations()

@@ -8,6 +8,7 @@ public sealed class GroupSnap(IReadOnlyList<LayoutRect> neighbors, IReadOnlyList
     private int? _snappedY;
     private ResizeAlignment? _resizeX;
     private ResizeAlignment? _resizeY;
+    private bool _resizing;
 
     public bool GlowEnabled => settings.Enabled && settings.GlowEnabled;
 
@@ -39,6 +40,7 @@ public sealed class GroupSnap(IReadOnlyList<LayoutRect> neighbors, IReadOnlyList
             if (start >= end || separation < 0 || deviation >= range) return;
             bool acrossHorizontalGap = side is GlowSide.Left or GlowSide.Right;
             bool resizeAligned = (acrossHorizontalGap ? _resizeY : _resizeX)?.NeighborIndex == index;
+            if (_resizing && !resizeAligned) return;
             int intensity = resizeAligned ? 100 : 100 * (range - deviation) / range;
             if (best is null || intensity > best.Value.Edge.Intensity)
             {
@@ -52,6 +54,8 @@ public sealed class GroupSnap(IReadOnlyList<LayoutRect> neighbors, IReadOnlyList
     public LayoutRect Apply(LayoutRect bounds)
     {
         if (!settings.Enabled) return bounds;
+        _resizing = false;
+        _resizeX = _resizeY = null;
 
         var monitor = monitors.FirstOrDefault(m => m.WorkArea.Contains(bounds.Center));
         if (_monitor != monitor)
@@ -86,6 +90,7 @@ public sealed class GroupSnap(IReadOnlyList<LayoutRect> neighbors, IReadOnlyList
         int minimumWidth, int minimumHeight)
     {
         if (!settings.Enabled) return bounds;
+        _resizing = true;
 
         var monitor = monitors.FirstOrDefault(m => m.WorkArea.Contains(bounds.Center));
         if (_monitor != monitor)

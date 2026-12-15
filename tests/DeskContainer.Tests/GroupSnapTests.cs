@@ -1,5 +1,6 @@
 using DeskContainer.App;
 using DeskContainer.Core;
+using DeskContainer.Windows;
 using Xunit;
 
 namespace DeskContainer.Tests;
@@ -7,6 +8,38 @@ namespace DeskContainer.Tests;
 public sealed class GroupSnapTests
 {
     private static readonly LayoutMonitor Primary = new("primary", new(0, 0, 1000, 800), 96, true);
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void HorizontalResizeHasNoCanvasOffsetOrExtraWidthAtRelease(bool fromLeft)
+    {
+        var canvas = new Win32.Rect(1079, 214, 397, 232);
+        foreach (int width in new[] { 504, 328, 482, 350, 397 })
+        {
+            var card = new Win32.Rect(fromLeft ? 1476 - width : 1079, 214, width, 232);
+            canvas = GroupWindow.ReserveResizeCanvas(canvas, card);
+            Assert.Equal(card, canvas);
+        }
+    }
+
+    [Fact]
+    public void FastBottomResizeKeepsCanvasStableWhenReversingAboveNeighbor()
+    {
+        var initial = new Win32.Rect(1312, 672, 540, 320);
+        var canvas = initial;
+        foreach (int height in new[] { 290, 190, 276, 320, 230, 319 })
+        {
+            canvas = GroupWindow.ReserveResizeCanvas(canvas, new(1312, 672, 540, height));
+            Assert.Equal(initial, canvas);
+        }
+
+        var grown = GroupWindow.ReserveResizeCanvas(canvas, new(1312, 672, 540, 330));
+        Assert.Equal(initial.Top, grown.Top);
+        Assert.Equal(initial.Width, grown.Width);
+        Assert.Equal(1002, grown.Bottom);
+        Assert.Equal(grown, GroupWindow.ReserveResizeCanvas(grown, initial));
+    }
 
     [Fact]
     public void AdjacentGroupsKeepGapAndAlignTopEdges()
@@ -77,6 +110,16 @@ public sealed class GroupSnapTests
         var bounds = snap.Apply(new(311, 105, 160, 140));
         Assert.Equal(306, bounds.Left);
         Assert.Equal(default, snap.GetGlow(bounds));
+    }
+
+    [Fact]
+    public void ResizingBottomDoesNotLightUpUnchangedGaps()
+    {
+        var snap = new GroupSnap([new(100, 100, 200, 180), new(306, 286, 200, 260)], [Primary], new());
+
+        var resized = snap.ApplyResize(new(100, 286, 200, 160), null, GlowSide.Bottom, 140, 100);
+
+        Assert.Equal(default, snap.GetGlow(resized));
     }
 
     [Fact]

@@ -6,6 +6,7 @@ namespace DeskContainer.App;
 internal interface IGroupWindowActions
 {
     bool CanEdit { get; }
+    bool ClientAnimationsEnabled => DesktopAppearance.ClientAnimationsEnabled;
     // A higher integrity foreground window (Task Manager) makes GetAsyncKeyState report nothing, so the
     // host answers from its low-level mouse hook instead.
     bool IsPointerButtonHeld(int virtualKey) => Win32.GetAsyncKeyState(virtualKey) < 0;
@@ -13,6 +14,7 @@ internal interface IGroupWindowActions
     (GroupWindow? Group, bool Desktop) FindItemDropTarget(Win32.Point screenPoint);
     void DropItem(GroupWindow source, string name, Win32.Point screenPoint);
     bool UseDesktopOleDrag => false;
+    string[]? DraggedDesktopNames => null;
     void DragGroupItem(string name, DragIcon icon) { }
     uint? DesktopDropEffect(nint data, uint allowed) => null;
     bool AcceptGroupDrop(nint data, GroupWindow? group, Win32.Point point) => false;
@@ -24,7 +26,7 @@ internal interface IGroupWindowActions
     void SaveGroupBounds(GroupWindow group);
     void SaveGroupCollapse(GroupWindow group, bool collapsed) { }
     void GroupPresentationChanged(GroupWindow group, bool opened) { }
-    void RequestGroupAnimation() { }
+    void RequestGroupAnimation(nint window) { }
     void GroupPointerLeft(GroupWindow group) { }
     GroupWindow? FindMergeTarget(GroupWindow source, Win32.Point point);
     GroupWindow? FindWindowMergeTarget(GroupWindow source, Win32.Rect proposedBounds, Win32.Point pointer = default);

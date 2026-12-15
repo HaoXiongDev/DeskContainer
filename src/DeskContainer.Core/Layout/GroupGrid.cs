@@ -41,6 +41,19 @@ public readonly record struct GroupGridLayout(int IconSize, int CellWidth, int C
         GroupGrid.Measure(count, client.Width - 2 * scale(Padding) - scale(ScrollGutter),
             client.Height - scale(HeaderHeight + Padding) - scale(Padding), CellWidth, CellHeight);
 
+    public GroupGridViewport Viewport(int count, LayoutRect client, int offset, Func<int, int> scale)
+    {
+        var grid = Measure(count, client, scale);
+        int padding = scale(Padding);
+        int top = scale(HeaderHeight + Padding);
+        int gutter = scale(ScrollGutter);
+        var clip = new LayoutRect(padding, top, Math.Max(0, client.Width - 2 * padding - gutter),
+            Math.Max(0, client.Height - top - padding));
+        int extent = grid.Rows * CellHeight;
+        int limit = Math.Max(0, extent - clip.Height);
+        return new(grid, clip, CellWidth, CellHeight, Math.Clamp(offset, 0, limit), limit, gutter);
+    }
+
     public GridPoint Fit(int count, LayoutRect client, LayoutRect workArea, Func<int, int> scale)
     {
         var grid = Measure(count, client, scale);
@@ -58,8 +71,7 @@ public readonly record struct GroupGridLayout(int IconSize, int CellWidth, int C
         int x = point.X - scale(Padding), y = point.Y - scale(HeaderHeight + Padding);
         if (x < 0 || y < 0 || x >= client.Width - 2 * scale(Padding) - scale(ScrollGutter) ||
             y >= client.Height - scale(HeaderHeight + Padding) - scale(Padding)) return -1;
-        int row = y / CellHeight;
-        return row >= grid.VisibleRows ? -1 : grid.IndexAt(x / CellWidth, row + Math.Min(firstRow, grid.LastFirstRow));
+        return grid.IndexAt(x / CellWidth, y / CellHeight + Math.Min(firstRow, grid.LastFirstRow));
     }
 
     public int? ScrollRowAt(GridPoint point, LayoutRect client, int count, Func<int, int> scale)
@@ -88,5 +100,39 @@ public readonly record struct GroupGridLayout(int IconSize, int CellWidth, int C
         int thumbHeight = Math.Min(trackHeight, Math.Max(scale(10), trackHeight * grid.VisibleRows / grid.Rows));
         int thumbY = scale(HeaderHeight + Padding) + (trackHeight - thumbHeight) * firstRow / grid.LastFirstRow;
         return new(client.Right - scale(Padding + ScrollGutter), thumbY, scale(3), thumbHeight);
+    }
+}
+
+/// <summary>Client-pixel coordinates shared by painting, scrolling and pointer input.</summary>
+public readonly record struct GroupGridViewport(GroupGrid Grid, LayoutRect Clip, int CellWidth, int CellHeight,
+    int Offset, int MaxOffset, int Gutter)
+{
+    public int FirstIndex => Offset / CellHeight * Grid.Columns;
+    public int EndIndex => Clip.Height == 0 ? FirstIndex :
+        Math.Min(Grid.Count, (Offset + Clip.Height + CellHeight - 1) / CellHeight * Grid.Columns);
+
+    public int Hit(GridPoint point) => !Clip.Contains(point) ? -1 :
+        Grid.IndexAt((point.X - Clip.Left) / CellWidth, (point.Y - Clip.Top + Offset) / CellHeight);
+
+    public LayoutRect CellBounds(int index)
+    {
+        var cell = Grid.CellOf(index);
+        return new(Clip.Left + cell.X * CellWidth, Clip.Top + cell.Y * CellHeight - Offset, CellWidth, CellHeight);
+    }
+
+    public int? ScrollOffsetAt(GridPoint point)
+    {
+        if (MaxOffset == 0 || point.X < Clip.Right || point.X >= Clip.Right + Gutter ||
+            point.Y < Clip.Top || point.Y >= Clip.Bottom) return null;
+        return (int)Math.Round((point.Y - Clip.Top) * (double)MaxOffset / Math.Max(1, Clip.Height - 1));
+    }
+
+    public LayoutRect? Thumb(Func<int, int> scale)
+    {
+        if (MaxOffset == 0 || Clip.Height == 0) return null;
+        int height = Math.Clamp((int)Math.Round(Clip.Height * (double)Clip.Height / (Clip.Height + MaxOffset)),
+            Math.Min(scale(10), Clip.Height), Clip.Height);
+        int top = Clip.Top + (int)Math.Round((Clip.Height - height) * (double)Offset / MaxOffset);
+        return new(Clip.Right, top, scale(3), height);
     }
 }

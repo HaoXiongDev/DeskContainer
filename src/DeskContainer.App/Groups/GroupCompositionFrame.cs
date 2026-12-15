@@ -3,6 +3,7 @@ using System.Numerics;
 using DeskContainer.Core;
 using DeskContainer.Windows;
 using Microsoft.UI.Composition;
+using Windows.UI.ViewManagement;
 
 namespace DeskContainer.App;
 
@@ -12,15 +13,56 @@ internal sealed class GroupCompositionFrame : IDisposable
     private readonly ContainerVisual _card;
     private readonly CompositionRoundedRectangleGeometry _cardGeometry;
     private readonly CompositionGeometricClip _clip;
-    private readonly SpriteVisual _body, _header, _horizontal, _vertical, _contact, _scrim, _ripple;
-    private readonly CompositionRadialGradientBrush _horizontalBrush, _verticalBrush, _contactBrush, _scrimBrush, _rippleBrush;
+    private readonly SpriteVisual _body, _header, _horizontal, _vertical, _contact, _scrim;
+    private readonly CompositionRadialGradientBrush _horizontalBrush, _verticalBrush, _contactBrush;
+    private readonly CompositionColorBrush _scrimBrush;
     private readonly ShapeVisual _halo, _outline;
     private readonly CompositionSpriteShape _haloShape, _outlineShape;
     private readonly CompositionRoundedRectangleGeometry _haloGeometry, _outlineGeometry;
     private readonly CompositionColorBrush _bodyBrush, _headerBrush, _haloBrush, _outlineBrush;
     private readonly CompositionCanvas _ghost = new(), _badge = new();
     private readonly CompositionCanvas _badgeBackGlyph = new(), _badgeFrontGlyph = new();
-    internal readonly CompositionCanvas Header = new(), Content = new();
+    internal readonly CompositionCanvas Header = new();
+    internal CompositionCanvas Content { get; private set; } = new();
+    private readonly ContainerVisual _pages;
+    private readonly List<(CompositionCanvas Page, float X, float Alpha)> _outgoing = [];
+    private float _tabDistance;
+    private readonly UISettings _settings = new();
+    private uint _lightAccent, _darkAccent;
+
+    public uint Accent(bool light) => light ? _lightAccent : _darkAccent;
+
+    public void RefreshAccent()
+    {
+        _lightAccent = Read(UIColorType.AccentDark1);
+        _darkAccent = Read(UIColorType.AccentLight2);
+
+        uint Read(UIColorType type)
+        {
+            var color = _settings.GetColorValue(type);
+            return 0xFF000000u | (uint)color.R << 16 | (uint)color.G << 8 | color.B;
+        }
+    }
+
+    public void BeginTabTransition(int distance)
+    {
+        _tabDistance = distance;
+        for (int i = _outgoing.Count - 1; i >= 0; i--)
+        {
+            var page = _outgoing[i].Page;
+            if (page.Visual.Opacity < 0.01f)
+            {
+                page.Dispose();
+                _outgoing.RemoveAt(i);
+            }
+            else _outgoing[i] = (page, page.Visual.Offset.X, page.Visual.Opacity);
+        }
+        _outgoing.Add((Content, Content.Visual.Offset.X, Content.Visual.Opacity));
+        Content = new();
+        Content.Attach(_pages);
+    }
+
+    internal Vector3 ContentOffset { get; private set; }
     private Win32.Rect _windowBounds, _windowRegion;
     private uint _border;
     private float _radius;
@@ -46,10 +88,13 @@ internal sealed class GroupCompositionFrame : IDisposable
         _header = Sprite(_headerBrush);
         (_horizontal, _horizontalBrush) = Gradient();
         (_vertical, _verticalBrush) = Gradient();
-        Content.Attach(_card);
+        RefreshAccent();
+        _pages = compositor.CreateContainerVisual();
+        _card.Children.InsertAtTop(_pages);
+        Content.Attach(_pages);
         Header.Attach(_card);
-        (_scrim, _scrimBrush) = Gradient();
-        (_ripple, _rippleBrush) = Gradient();
+        _scrimBrush = compositor.CreateColorBrush();
+        _scrim = Sprite(_scrimBrush);
         _ghost.Attach(_card);
         (_contact, _contactBrush) = Gradient();
         (_halo, _haloGeometry, _haloShape) = Outline(_haloBrush);
@@ -91,20 +136,19 @@ internal sealed class GroupCompositionFrame : IDisposable
     public static uint Argb(uint colorRef, int alpha = 255) =>
         (uint)alpha << 24 | (colorRef & 255) << 16 | (colorRef & 0xFF00) | (colorRef >> 16 & 255);
 
-    public void Present(Win32.Rect canvas, float left, float top, float width, float height, float scale,
+    public void Present(Win32.Rect canvas, float left, float top, float width, float height,
         int headerHeight, float progress, float radius, float opacity, uint body, uint header, uint border,
-        float ghostProgress, float contentDimOpacity, float contentDimScale, float headerOpacity,
+        float ghostProgress, float tabProgress,
         float outlineThickness, uint haloColor, float haloThickness, float haloOpacity,
         float regionLeft, float regionTop, float regionWidth, float regionHeight)
     {
-        if (MathF.Abs(scale - 1f) < 0.0001f && ghostProgress <= 0.001f)
+        if (ghostProgress <= 0.001f)
         {
             left = MathF.Round(left);
             top = MathF.Round(top);
         }
 
         Place(_card, left, top, width, height);
-        _card.Scale = new(scale, scale, 1);
         _card.Opacity = opacity;
         _radius = Math.Clamp(radius, 0, Math.Min(width, height) / 2);
         _cardGeometry.Size = new(width, height);
@@ -116,15 +160,25 @@ internal sealed class GroupCompositionFrame : IDisposable
         Place(_body, 0, headerHeight, width, bodyHeight);
         _headerBrush.Color = CompositionInk.ColorOf(header);
         _bodyBrush.Color = CompositionInk.ColorOf(body);
-        _header.Opacity = contentFade * headerOpacity;
+        _header.Opacity = contentFade;
         _body.Opacity = contentFade;
         Header.Visual.Opacity = _header.Opacity;
 
-        float contentScale = (0.94f + 0.06f * progress) * contentDimScale;
-        Content.Visual.Offset = new(width * (1 - contentScale) / 2,
-            headerHeight + bodyHeight * (1 - contentDimScale) / 2, 0);
-        Content.Visual.Scale = new(contentScale, contentScale, 1);
-        Content.Visual.Opacity = progress * contentDimOpacity * contentFade;
+        _pages.Size = new(width, bodyHeight);
+        _pages.Opacity = contentFade * Math.Min(1, progress * 2);
+        ContentOffset = new(_tabDistance * (1 - tabProgress), headerHeight, 0);
+        Content.Visual.Offset = ContentOffset;
+        Content.Visual.Opacity = tabProgress;
+        foreach (var (page, x, alpha) in _outgoing)
+        {
+            if (tabProgress >= 1) page.Dispose();
+            else
+            {
+                page.Visual.Offset = new(x - _tabDistance * tabProgress, headerHeight, 0);
+                page.Visual.Opacity = alpha * (1 - tabProgress);
+            }
+        }
+        if (tabProgress >= 1) _outgoing.Clear();
 
         _border = border;
         _halo.IsVisible = haloColor != 0 && haloOpacity > 0.01f;
@@ -132,9 +186,9 @@ internal sealed class GroupCompositionFrame : IDisposable
         {
             _halo.Opacity = haloOpacity;
             _haloBrush.Color = CompositionInk.ColorOf(haloColor);
-            UpdateOutline(_halo, _haloGeometry, _haloShape, width, height, haloThickness / scale);
+            UpdateOutline(_halo, _haloGeometry, _haloShape, width, height, haloThickness);
         }
-        UpdateOutline(_outline, _outlineGeometry, _outlineShape, width, height, outlineThickness / scale);
+        UpdateOutline(_outline, _outlineGeometry, _outlineShape, width, height, outlineThickness);
 
         UpdateWindow(canvas, regionLeft, regionTop, regionWidth, regionHeight);
     }
@@ -154,6 +208,7 @@ internal sealed class GroupCompositionFrame : IDisposable
     {
         if (!_windowBounds.Equals(canvas))
         {
+            _surface.EnsureCompositionSize(canvas.Width, canvas.Height);
             uint flags = canvas.Width == _windowBounds.Width && canvas.Height == _windowBounds.Height ? 0x0015u : 0x0014u;
             if (Win32.SetWindowPos(_surface.Handle, 0, canvas.Left, canvas.Top, canvas.Width, canvas.Height, flags) == 0)
                 throw new Win32Exception("无法更新分组窗口位置。");
@@ -225,7 +280,7 @@ internal sealed class GroupCompositionFrame : IDisposable
     public void InvalidateGhost() => _ghostDirty = true;
 
     public void SetSnapGlow(EdgeGlow? horizontal, EdgeGlow? vertical, float x, float y, float width, float height,
-        float scale, int depth)
+        int depth)
     {
         Draw(_horizontal, _horizontalBrush, horizontal);
         Draw(_vertical, _verticalBrush, vertical);
@@ -235,38 +290,36 @@ internal sealed class GroupCompositionFrame : IDisposable
             target.IsVisible = glow.HasValue;
             if (glow is not { } edge) return;
             float origin = IsVertical(edge.Side) ? y : x;
-            float along = (edge.Start + (edge.End - edge.Start) / 2f - origin) / scale;
+            float along = (edge.Start + (edge.End - edge.Start) / 2f - origin);
             Glow(target, brush, width, height, edge.Side, along, depth,
-                Math.Max(depth, (edge.End - edge.Start) / scale * 0.65f), edge.Intensity * 0.0055f);
+                Math.Max(depth, (edge.End - edge.Start) * 0.65f), edge.Intensity * 0.0055f);
         }
     }
 
     public void SetDropFeedback(GroupDropCue cue, GroupContact? contact, float x, float y,
-        float width, float height, float scale, uint dpi, float progress,
-        Win32.Point pointer, int incomingCount, int totalCount, bool light, long tickMs)
+        float width, float height, uint dpi, float progress,
+        int incomingCount, int totalCount, bool light)
     {
         if (cue != GroupDropCue.None) _lastCue = cue;
         _contact.IsVisible = contact.HasValue;
-        uint accent = light ? 0xFF0B57D0u : 0xFFA8C7FAu;
-        _outlineBrush.Color = CompositionInk.ColorOf(cue == GroupDropCue.None ? _border : accent);
+        uint accent = Accent(light);
+        var border = Vector4.Lerp(ToVector(_border), ToVector(accent), progress);
+        _outlineBrush.Color = global::Windows.UI.Color.FromArgb((byte)border.W, (byte)border.X, (byte)border.Y, (byte)border.Z);
+        static Vector4 ToVector(uint color) => new(color >> 16 & 255, color >> 8 & 255, color & 255, color >> 24);
         int Scale(int size) => LayoutScale.ToPixels(size, dpi);
         if (contact is { } edge)
         {
             float origin = IsVertical(edge.Side) ? y : x;
-            Glow(_contact, _contactBrush, width, height, edge.Side, (edge.Position - origin) / scale,
-                Scale(16), Scale(72), 0.22f * (1f - 0.35f * progress));
+            Glow(_contact, _contactBrush, width, height, edge.Side, (edge.Position - origin),
+                Scale(16), Scale(72), 0.14f * progress);
         }
 
         _scrim.IsVisible = progress > 0.01f;
         if (_scrim.IsVisible)
         {
             Place(_scrim, 0, 0, width, height);
-            _scrim.Opacity = progress;
-            var center = new Vector2(Math.Clamp((pointer.X - x) / Math.Max(1f, scale), 0, width),
-                Math.Clamp((pointer.Y - y) / Math.Max(1f, scale), 0, height));
-            Gradient(_scrimBrush, center, new(Scale(210)),
-                light ? 0xD8AEC9FCu : 0xCF455B7Bu, light ? 0xC7D8E6FFu : 0xBC1B2A42u,
-                light ? 0xC7E8F0FEu : 0xB8101C30u, light ? 0xC7E8F0FEu : 0xB8101C30u);
+            _scrim.Opacity = 0.06f * progress;
+            _scrimBrush.Color = CompositionInk.ColorOf(accent);
         }
 
         bool show = progress > 0.02f && _lastCue != GroupDropCue.None;
@@ -313,27 +366,11 @@ internal sealed class GroupCompositionFrame : IDisposable
 
         if (_badgeWidth <= 0) return;
         var badge = _badge.Visual;
-        badge.Offset = new((width - _badgeWidth) / 2, (height - _badgeHeight) / 2, 0);
-        badge.CenterPoint = new(_badgeWidth / 2f, _badgeHeight / 2f, 0);
-        float badgeScale = 0.82f + 0.18f * progress;
-        badge.Scale = new(badgeScale, badgeScale, 1);
-        badge.Opacity = Math.Clamp(progress * 1.25f, 0, 1);
-        float pulse = 0.5f - 0.5f * MathF.Cos((tickMs % 1600) / 1600f * 2f * MathF.PI);
-        _badgeBackGlyph.Visual.Offset = new(Scale(11) + Scale(3) * pulse, Scale(11) + Scale(2) * pulse, 0);
-        _badgeBackGlyph.Visual.Opacity = 0.9f + 0.1f * pulse;
-        _badgeFrontGlyph.Visual.Offset = new(Scale(16) - Scale(3) * pulse, Scale(16) - Scale(2) * pulse, 0);
-        _badgeFrontGlyph.Visual.Opacity = 0.58f + 0.36f * pulse;
-    }
-
-    public void SetRipple(float progress, float localX, float localY, float width, float height, bool light)
-    {
-        _ripple.IsVisible = progress is > 0f and < 1f;
-        if (!_ripple.IsVisible) return;
-        float radius = MathF.Max(width, height) * 0.325f * (0.12f + 3.1f * (1f - MathF.Pow(1f - progress, 3f)));
-        Place(_ripple, 0, 0, width, height);
-        _ripple.Opacity = 0.95f * (1f - progress);
-        Gradient(_rippleBrush, new(localX, localY), new(radius),
-            light ? 0x6B0B57D0u : 0x6BA8C7FAu, light ? 0x350B57D0u : 0x35A8C7FAu, 0x14000000u, 0);
+        badge.Offset = new((width - _badgeWidth) / 2, (height - _badgeHeight) / 2 + Scale(4) * (1 - progress), 0);
+        badge.Opacity = progress;
+        _badgeBackGlyph.Visual.Offset = new(Scale(11), Scale(11), 0);
+        _badgeFrontGlyph.Visual.Offset = new(Scale(16), Scale(16), 0);
+        _badgeFrontGlyph.Visual.Opacity = 0.78f;
     }
 
     private static bool IsVertical(GlowSide side) => side is GlowSide.Left or GlowSide.Right;
@@ -386,6 +423,8 @@ internal sealed class GroupCompositionFrame : IDisposable
         _surface.Surface.Children.Remove(_card);
         Header.Dispose();
         Content.Dispose();
+        foreach (var entry in _outgoing) entry.Page.Dispose();
+        _pages.Dispose();
         _ghost.Dispose();
         _badgeBackGlyph.Dispose();
         _badgeFrontGlyph.Dispose();
@@ -396,7 +435,6 @@ internal sealed class GroupCompositionFrame : IDisposable
         _vertical.Dispose();
         _contact.Dispose();
         _scrim.Dispose();
-        _ripple.Dispose();
         _halo.Dispose();
         _outline.Dispose();
         _card.Dispose();
@@ -414,6 +452,5 @@ internal sealed class GroupCompositionFrame : IDisposable
         _verticalBrush.Dispose();
         _contactBrush.Dispose();
         _scrimBrush.Dispose();
-        _rippleBrush.Dispose();
     }
 }

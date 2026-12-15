@@ -7,18 +7,41 @@ namespace DeskContainer.Tests;
 
 public sealed class GroupCollapseTests
 {
+    [Theory]
+    [InlineData(GroupMotion.Feedback)]
+    [InlineData(GroupMotion.Fast)]
+    [InlineData(GroupMotion.Normal)]
+    public void MotionReversesFromPresentedStateAndSettlesOnTime(float duration)
+    {
+        var motion = new GroupMotion(0);
+        motion.Retarget(1, duration);
+        motion.Advance(duration * 0.4f);
+        float value = motion.Value, velocity = motion.Velocity;
+        Assert.InRange(value, 0.4f, 1);
+        motion.Retarget(0, duration);
+        Assert.Equal(value, motion.Value);
+        Assert.Equal(velocity, motion.Velocity);
+        motion.Advance(duration * 0.001f);
+        Assert.True(motion.Value > value);
+        motion.Advance(duration);
+        Assert.False(motion.IsMoving);
+        Assert.Equal(0, motion.Value);
+        Assert.Equal(0, motion.Velocity);
+    }
+
     [Fact]
     public void FastSettingCoversMoreDistanceInBothDirections()
     {
         foreach (var (start, end) in new[] { (0, 1), (1, 0) })
         {
-            var moderate = new GroupSpring(start);
-            moderate.Retarget(end);
+            var moderate = new GroupMotion(start);
             var fast = moderate;
+            moderate.Retarget(end, GroupWindow.CollapseResponse(CollapseAnimationSpeed.Moderate, end == 1));
+            fast.Retarget(end, GroupWindow.CollapseResponse(CollapseAnimationSpeed.Fast, end == 1));
             for (int frame = 0; frame < 5; frame++)
             {
-                fast.Advance(0.016f, GroupWindow.CollapseResponse(CollapseAnimationSpeed.Fast), 0.88f);
-                moderate.Advance(0.016f, GroupWindow.CollapseResponse(CollapseAnimationSpeed.Moderate), 0.88f);
+                fast.Advance(0.016f);
+                moderate.Advance(0.016f);
             }
             Assert.True(Math.Abs(fast.Value - start) - Math.Abs(moderate.Value - start) > 0.15f);
         }

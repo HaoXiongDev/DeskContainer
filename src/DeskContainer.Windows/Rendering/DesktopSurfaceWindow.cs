@@ -12,6 +12,7 @@ public sealed partial class DesktopSurfaceWindow : IDisposable
     private readonly ContentIsland _island;
     private readonly DesktopChildSiteBridge _bridge;
     private readonly NativeWindow? _input;
+    private int _siteWidth, _siteHeight;
     public ContainerVisual Surface { get; }
     public System.Numerics.Vector2 ContentSize => _island.ActualSize;
     public nint Handle => _window.Handle;
@@ -72,6 +73,20 @@ public sealed partial class DesktopSurfaceWindow : IDisposable
             if (message == 0x0005 && _input is not null) ResizeInput(); // WM_SIZE
             return procedure(message, wp, lp);
         }
+    }
+
+    // The parent clips the site. Reserve space on the composition child only, so
+    // changing the parent bounds never scales the previous frame to fill them.
+    public void EnsureCompositionSize(int width, int height)
+    {
+        if (width <= _siteWidth && height <= _siteHeight) return;
+        if (_siteWidth == 0) _bridge.ResizePolicy = ContentSizePolicy.None;
+        const int reserve = 128;
+        int nextWidth = width > _siteWidth ? width + reserve : _siteWidth;
+        int nextHeight = height > _siteHeight ? height + reserve : _siteHeight;
+        _bridge.MoveAndResize(new(0, 0, nextWidth, nextHeight));
+        _siteWidth = nextWidth;
+        _siteHeight = nextHeight;
     }
 
     private void ResizeInput()

@@ -16,6 +16,7 @@ internal sealed partial class ApplicationHost
     private bool _desktopDragging;
     private nint _desktopDragData;
     private DesktopMove? _desktopMove;
+    string[]? IGroupWindowActions.DraggedDesktopNames => _desktopMove?.Names;
     private DesktopDrop? _desktopDrop;
     private readonly DesktopShellClipboard _desktopClipboard = new();
     private nint _desktopFocus;
@@ -528,6 +529,7 @@ internal sealed partial class ApplicationHost
             int index = group.Members.FindIndex(name => DesktopNames.Equals(name, drop.Before));
             group.Members.InsertRange(index < 0 ? group.Members.Count : index, names);
             Commit(next);
+            _groups.FirstOrDefault(window => window.Group.Id == id)?.AnimateDrop(drop.Point, names);
         }
         else
         {

@@ -19,6 +19,7 @@ internal sealed partial class GroupWindow : IDisposable
     private int? _previewTransparency;
     private bool _light, _presented, _presentingBounds;
     private Win32.Rect _beforeDrag;
+    private Win32.Rect? _resizeCanvas;
     private Win32.Point _pointerOrigin;
     private GroupSnap? _groupSnap;
     private EdgeGlowFade _horizontalGlow;
@@ -38,11 +39,12 @@ internal sealed partial class GroupWindow : IDisposable
     private GroupItemDragPreview? _dragPreview;
     private string? _itemMenuPressed;
     private string? _insertBefore;
+    private bool _externalDropAddsItems;
     private GroupWindow? _hoveredGroup;
     private GroupContact? _fileDropContact, _itemDropContact, _mergeContact, _reflectedContact;
     private Win32.Point _mergePointer;
     private int _mergeIncomingCount;
-    private int _wheelDelta;
+    private int _tabWheelDelta;
     private uint _dpi = 96;
     private uint _startDpi;
     private GroupWindowLayout _layout;
@@ -70,7 +72,7 @@ internal sealed partial class GroupWindow : IDisposable
         _light = light;
         _layout = layout;
         _layoutBounds = bounds;
-        UpdateCardGeometry(bounds.Left, bounds.Top, bounds.Width, bounds.Height, 1, 1);
+        UpdateCardGeometry(bounds.Left, bounds.Top, bounds.Width, bounds.Height, 1);
         _visibleMembers = actions.VisibleMembers(Group);
         _grid = new GroupItemGrid(actions.FindVisual, actions.GetItemGridMetrics(_dpi));
         // WS_EX_TOOLWINDOW only: a press must be able to take the foreground back from an elevated
@@ -86,7 +88,7 @@ internal sealed partial class GroupWindow : IDisposable
             _dropTarget = new FileDropTarget(Handle, () => _actions.CanEdit,
                 files => _actions.AddDroppedFiles(Group.Id, files), HighlightDrop,
                 DropEffectPolicy.Effect, AppLog.DropFailed, _actions.DesktopDropEffect,
-                (data, point) => _actions.AcceptGroupDrop(data, this, point), _actions.CanAcceptGroupFiles, PreviewInsertion);
+                (data, point) => _actions.AcceptGroupDrop(data, this, point), CanAcceptFiles, PreviewInsertion);
         }
         catch { _window.Dispose(); throw; }
     }
@@ -95,6 +97,7 @@ internal sealed partial class GroupWindow : IDisposable
     {
         _appearance = appearance;
         _light = light;
+        _compositionFrame?.RefreshAccent();
         Invalidate();
     }
 
@@ -110,8 +113,8 @@ internal sealed partial class GroupWindow : IDisposable
         var current = _layoutBounds;
         if (current.Equals(bounds) && _presented) return;
         _layoutBounds = bounds;
-        bool sizeChanged = current.Width != bounds.Width || current.Height != bounds.Height;
-        _foregroundDirty |= sizeChanged;
+        // Height changes are handled separately by the content layer.
+        _foregroundDirty |= current.Width != bounds.Width;
         if (!_captured && !_openness.IsMoving) UpdateExpansionDirection();
         RenderFrame();
         if (_collapseEnabled && !_captured) _actions.GroupPresentationChanged(this, opened: false);
@@ -121,7 +124,11 @@ internal sealed partial class GroupWindow : IDisposable
 
     public void RefreshMembers()
     {
-        _visibleMembers = _actions.VisibleMembers(Group);
+        var members = _actions.VisibleMembers(Group);
+        if (!_visibleMembers.SequenceEqual(members, StringComparer.OrdinalIgnoreCase))
+            ReflowItems(members);
+        _visibleMembers = members;
+        if (_visibleMembers.Count == 0) _grid.Reset();
         if (_grid.Selected is { } selected && !_visibleMembers.Contains(selected, StringComparer.OrdinalIgnoreCase))
             _grid.Select(null);
         Invalidate();
@@ -164,25 +171,47 @@ internal sealed partial class GroupWindow : IDisposable
         return _window.PlaceAbove(below);
     }
 
-    private void HighlightDrop(Win32.Point? point) => UpdateContact(ref _fileDropContact, point);
+    private bool CanAcceptFiles(string[] names)
+    {
+        if (!_actions.CanAcceptGroupFiles(names)) return false;
+        _externalDropAddsItems = AddsItems(_visibleMembers, names);
+        return true;
+    }
+
+    internal static bool AddsItems(IReadOnlyList<string> members, ReadOnlySpan<string> names)
+    {
+        foreach (string name in names)
+            if (!members.Contains(name, StringComparer.OrdinalIgnoreCase)) return true;
+        return false;
+    }
+
+    private void HighlightDrop(Win32.Point? point)
+    {
+        bool show = point.HasValue && (_actions.DraggedDesktopNames is { } names
+            ? AddsItems(_visibleMembers, names) : _externalDropAddsItems);
+        UpdateContact(ref _fileDropContact, show ? point : null);
+    }
 
     private void PreviewInsertion(Win32.Point? point)
     {
         string? before = point is { } screen ? MemberAt(screen) : null;
-        if (string.Equals(_insertBefore, before, StringComparison.OrdinalIgnoreCase)) return;
+        string? moving = point.HasValue && _actions.DraggedDesktopNames is [var name] &&
+            _visibleMembers.Contains(name, StringComparer.OrdinalIgnoreCase) ? name : null;
+        if (string.Equals(_insertBefore, before, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(_previewItem, moving, StringComparison.OrdinalIgnoreCase)) return;
         _insertBefore = before;
+        if (moving is not null || _previewItem is not null)
+        {
+            _previewItem = moving;
+            ReflowItems(_visibleMembers);
+        }
         Invalidate();
     }
 
     private void UpdateContact(ref GroupContact? contact, Win32.Point? point)
     {
         GroupContact? next = point is { } screen ? GroupContact.AtPointer(Bounds, screen, contact?.Side) : null;
-        if (point is { } pt) _mergePointer = pt;
-        if (contact == next)
-        {
-            if (next.HasValue) Win32.InvalidateRect(Handle, 0, 0);
-            return;
-        }
+        if (contact == next) return;
         bool activeChanged = contact.HasValue != next.HasValue;
         contact = next;
         if (activeChanged)
@@ -197,7 +226,7 @@ internal sealed partial class GroupWindow : IDisposable
     {
         var point = CardPoint(screen);
         int x = point.X, y = point.Y;
-        if (x < 0 || y < 0 || x >= Client.Width || y >= _cardHeight / _cardScale) return OutsideHit;
+        if (x < 0 || y < 0 || x >= Client.Width || y >= _cardHeight) return OutsideHit;
         int edge = Scale(8);
         if (!IsCollapsed && !_openness.IsMoving)
         {
@@ -223,6 +252,7 @@ internal sealed partial class GroupWindow : IDisposable
         if (HandleTabHeaderPress(CardPoint(_pointerOrigin))) return;
         if (_dragHit == 0)
         {
+            _grid.StopScroll();
             var grabPoint = ContentPoint(CardPoint(_pointerOrigin));
             if (!_grid.TryScrollTo(grabPoint, Client, _visibleMembers.Count, Scale))
             {
@@ -230,6 +260,9 @@ internal sealed partial class GroupWindow : IDisposable
                 if (_grid.Selected is { } item && _actions.CanEdit)
                 {
                     _dragItem = item;
+                    _pressedItem = item;
+                    _press.Retarget(1, GroupMotion.Feedback);
+                    ScheduleAnimation();
                     var cell = _grid.CellAt(grabPoint, Client, _visibleMembers.Count, Scale);
                     var icon = GroupItemGrid.IconBounds(cell, _grid.Layout.Geometry.IconSize, Scale);
                     _dragIcon = new(_actions.FindVisual(item), ContentRectToScreen(icon), _pointerOrigin,
@@ -241,9 +274,15 @@ internal sealed partial class GroupWindow : IDisposable
             return;
         }
         if (!_actions.CanEdit) return;
+        if (_snap.IsMoving)
+        {
+            _layoutBounds = PresentedBounds();
+            _snap.Settle();
+        }
         _beforeDrag = ExpandedBounds;
+        if (_dragHit >= 10) _resizeCanvas = Bounds;
         CaptureDrag();
-        Invalidate();
+        if (MovingWindow) Invalidate();
     }
 
     private void CaptureDrag()
@@ -267,18 +306,18 @@ internal sealed partial class GroupWindow : IDisposable
         UpdateManipulation(pointer);
     }
 
-    private void UpdateManipulation(Win32.Point pointer, bool allowDragStart = true)
+    private void UpdateManipulation(Win32.Point pointer, bool isFinalSample = false)
     {
         _lastDragPointer = pointer;
         int dx = pointer.X - _pointerOrigin.X, dy = pointer.Y - _pointerOrigin.Y;
         if (_pressedTab is not null)
         {
-            if (allowDragStart || _dragPreview is not null) UpdateTabDrag(pointer);
+            if (!isFinalSample || _dragPreview is not null) UpdateTabDrag(pointer);
             return;
         }
         if (_dragItem is { } item)
         {
-            if (allowDragStart && !_itemDragging && DesktopMouse.IsOutsideDragArea(_pointerOrigin, pointer, _startDpi))
+            if (!isFinalSample && !_itemDragging && DesktopMouse.IsOutsideDragArea(_pointerOrigin, pointer, _startDpi))
             {
                 if (_actions.UseDesktopOleDrag)
                 {
@@ -308,8 +347,19 @@ internal sealed partial class GroupWindow : IDisposable
             if (_groupSnap is not null && _mergeTarget is null)
             {
                 var snapped = _groupSnap.Apply(footprint.ToLayout());
-                bounds = new(bounds.Left + snapped.Left - footprint.Left, bounds.Top + snapped.Top - footprint.Top,
-                    bounds.Width, bounds.Height);
+                if (_lift.Target == 0)
+                {
+                    _lift.Retarget(1, GroupMotion.Feedback);
+                    ScheduleAnimation();
+                }
+                if (isFinalSample && (snapped.Left != footprint.Left || snapped.Top != footprint.Top))
+                {
+                    _snapOffset = new(footprint.Left - snapped.Left, footprint.Top - snapped.Top);
+                    _snap = new(0);
+                    _snap.Retarget(1);
+                    ScheduleAnimation();
+                    bounds = new(bounds.Left - _snapOffset.X, bounds.Top - _snapOffset.Y, bounds.Width, bounds.Height);
+                }
             }
         }
         else
@@ -340,7 +390,7 @@ internal sealed partial class GroupWindow : IDisposable
             SetBounds(bounds);
             actualBounds = ExpandedBounds;
         }
-        if (_groupSnap is { GlowEnabled: true } snap)
+        if (!isFinalSample && _groupSnap is { GlowEnabled: true } snap)
         {
             var (horizontal, vertical) = _mergeTarget is null ? snap.GetGlow(LayoutFootprint(actualBounds).ToLayout()) : default;
             _actions.UpdateGroupSnapGlow(this, horizontal, vertical);
@@ -358,6 +408,12 @@ internal sealed partial class GroupWindow : IDisposable
         _pressedTab = null;
         _tabReorderTarget = null;
         _dragItem = null;
+        if (item is not null || _lift.Target != 0)
+        {
+            _press.Retarget(0, GroupMotion.Feedback);
+            _lift.Retarget(0, GroupMotion.Feedback);
+            ScheduleAnimation();
+        }
         _dragIcon = default;
         if (_groupSnap is { GlowEnabled: true }) _actions.UpdateGroupSnapGlow(this, null, null);
         _groupSnap = null;
@@ -367,6 +423,9 @@ internal sealed partial class GroupWindow : IDisposable
         SetHoveredGroup(null);
         SetMergeTarget(null);
         _captured = false;
+        bool wasResizing = _resizeCanvas.HasValue;
+        bool trimCanvas = _resizeCanvas is { } canvas && !canvas.Equals(Bounds);
+        _resizeCanvas = null;
         _resizePending = false;
         _nextResizeFrame = 0;
         Win32.KillTimer(Handle, 1);
@@ -399,13 +458,14 @@ internal sealed partial class GroupWindow : IDisposable
             cancel = true;
         }
         if (cancel) SetBounds(_beforeDrag);
-        else if (!ExpandedBounds.Equals(_beforeDrag))
+        if (trimCanvas) RenderFrame();
+        if (!cancel && !ExpandedBounds.Equals(_beforeDrag))
         {
             if (!IsCollapsed && !_temporaryExpanded && !_openness.IsMoving && _expandOffset != 0)
                 SetBounds(RestingBounds);
             _actions.SaveGroupBounds(this);
         }
-        Invalidate();
+        if (!wasResizing) Invalidate();
         if (_collapseEnabled) _actions.GroupPresentationChanged(this, opened: false);
         if (!cancel) _actions.GroupPointerLeft(this);
     }
@@ -414,7 +474,7 @@ internal sealed partial class GroupWindow : IDisposable
     {
         if (!_itemDragging || _dragItem is null) return;
         var (group, desktop) = _actions.FindItemDropTarget(point);
-        SetHoveredGroup(group, point);
+        SetHoveredGroup(group is not null && AddsItems(group._visibleMembers, [_dragItem]) ? group : null, point);
         Win32.SetCursor(Win32.LoadCursor(0, group is not null || desktop ? 32646 : 32648));
     }
 
@@ -464,21 +524,16 @@ internal sealed partial class GroupWindow : IDisposable
     private bool RenderFrame()
     {
         if (_presentingBounds) return _presented;
-        var bounds = _layoutBounds;
+        var bounds = PresentedBounds();
         if (bounds.Width <= 0 || bounds.Height <= 0) return false;
-        bool active = _captured && _pressedTab is null && _dragItem is null &&
-            (!MovingWindow || _groupSnap?.GlowEnabled == false);
         var contact = _mergeContact ?? _fileDropContact ?? _itemDropContact;
         var cue = _mergeContact.HasValue ? GroupDropCue.Merge : contact.HasValue ? GroupDropCue.Add : GroupDropCue.None;
-        bool hideHeader = _reflectedContact.HasValue;
         var palette = GroupPalette.ForTheme(_light);
-        uint borderColor = active ? 0xA8C7FAu : palette.Border;
         int transparency = GroupAppearanceSettings.ClampBackgroundTransparency(_previewTransparency ?? _appearance.BackgroundTransparency);
         _presentingBounds = true;
         try
         {
-            return _presented = RenderCompositionFrame(bounds, HeaderHeight, transparency, palette, borderColor,
-                active, cue, contact ?? _reflectedContact, hideHeader);
+            return _presented = RenderCompositionFrame(bounds, HeaderHeight, transparency, palette, cue, contact ?? _reflectedContact);
         }
         finally { _presentingBounds = false; }
     }
@@ -503,17 +558,15 @@ internal sealed partial class GroupWindow : IDisposable
             case 0x0084:
             {
                 var screenPoint = MousePoint(lp);
-                float cardScale = _cardScale > 0 ? _cardScale : 1f;
-                float localX = (screenPoint.X - _cardX) / cardScale;
-                float localY = (screenPoint.Y - _cardY) / cardScale;
-                return LayoutGeometry.ContainsRoundedRect(
-                    localX, localY, _cardWidth / cardScale, _cardHeight / cardScale, _cardRadius) ? 1 : -1;
+                return LayoutGeometry.ContainsRoundedRect(screenPoint.X - _cardX, screenPoint.Y - _cardY,
+                    _cardWidth, _cardHeight, _cardRadius) ? 1 : -1;
             }
             case 0x0201: BeginManipulation(MousePoint(lp)); return 0;
             case 0x0200:
                 if (!_captured)
                 {
-                    if (_temporaryExpanded) BeginPointerTracking();
+                    BeginPointerTracking();
+                    SetHover(true);
                     return 0;
                 }
                 if (_dragHit < 10) UpdateManipulation(ToScreen(MousePoint(lp)));
@@ -526,8 +579,11 @@ internal sealed partial class GroupWindow : IDisposable
             case 0x0202:
                 if (_captured)
                 {
-                    var releasePoint = ToScreen(MousePoint(lp));
-                    UpdateManipulation(releasePoint, allowDragStart: false);
+                    // Match the screen coordinates used by ApplyPendingResize even if
+                    // the left edge moved after the button message was queued.
+                    var releasePoint = _resizeCanvas.HasValue && Win32.GetCursorPos(out var resizePointer) != 0
+                        ? resizePointer : ToScreen(MousePoint(lp));
+                    UpdateManipulation(releasePoint, isFinalSample: true);
                     EndManipulation(false, releasePoint);
                 }
                 return 0;
@@ -548,15 +604,23 @@ internal sealed partial class GroupWindow : IDisposable
                 return 0;
             case 0x02A3: // WM_MOUSELEAVE
                 _trackingMouse = false;
+                SetHover(false);
                 _actions.GroupPointerLeft(this);
                 return 0;
             case 0x020A:
-                _wheelDelta += unchecked((short)(wp >> 16));
-                int rows = -(_wheelDelta / 120);
-                if (Tabs.Count > 1 && IsMergeHeader(MousePoint(lp))) ScrollTabs(rows);
-                else if (HitTest(MousePoint(lp)) == 0) _grid.Scroll(rows, Client, _visibleMembers.Count, Scale);
-                _wheelDelta %= 120;
-                Invalidate();
+                int delta = unchecked((short)(wp >> 16));
+                if (Tabs.Count > 1 && IsMergeHeader(MousePoint(lp)))
+                {
+                    _tabWheelDelta += delta;
+                    ScrollTabs(-(_tabWheelDelta / 120));
+                    _tabWheelDelta %= 120;
+                    Invalidate();
+                }
+                else if (HitTest(MousePoint(lp)) == 0)
+                {
+                    _grid.Scroll(delta, Client, _visibleMembers.Count, Scale);
+                    if (_grid.IsScrolling) RequestAnimationFrame();
+                }
                 return 0;
             case 0x0215:
                 // Another window, or a process at a higher integrity level such as Task Manager, can hold
@@ -581,11 +645,17 @@ internal sealed partial class GroupWindow : IDisposable
                     DesktopMouse.RightButton : DesktopMouse.LeftButton;
                 if (Win32.GetAsyncKeyState(0x1B) < 0 || _actions.IsPointerButtonHeld(secondaryButton))
                     EndManipulation(true);
-                else if (Win32.GetCursorPos(out var dragPointer) != 0)
+                else if (Win32.GetCursorPos(out var dragPointer) == 0)
+                {
+                    // No reliable drop target while the input desktop is unavailable.
+                    if (!_actions.IsPointerButtonHeld(_dragButton))
+                        EndManipulation(_dragItem is not null || _pressedTab is not null || _mergeTarget is not null, _lastDragPointer);
+                }
+                else
                 {
                     if (!_actions.IsPointerButtonHeld(_dragButton))
                     {
-                        UpdateManipulation(dragPointer, allowDragStart: false);
+                        UpdateManipulation(dragPointer, isFinalSample: true);
                         EndManipulation(false, dragPointer);
                     }
                     else if (_dragHit < 10)
@@ -617,6 +687,7 @@ internal sealed partial class GroupWindow : IDisposable
             case 0x0005: if (!_presentingBounds) Invalidate(); return 0;
             case 0x031A:
             case 0x0015:
+                _compositionFrame?.RefreshAccent();
                 _grid.UpdateSelectionTheme();
                 Invalidate();
                 return 0;
@@ -704,11 +775,22 @@ internal sealed partial class GroupWindow : IDisposable
         bool wasCollapsed = Anchor.IsCollapsed;
         bool changedTab = Group.Id != layout.Active.Id;
         if (Group.Title != layout.Active.Title) Win32.SetWindowText(Handle, layout.Active.Title);
+        if (changedTab && _compositionFrame is { } frame && !IsCollapsed && _actions.ClientAnimationsEnabled)
+        {
+            int direction = layout.Tabs.TakeWhile(tab => tab.Id != layout.Active.Id).Any(tab => tab.Id == Group.Id) ? 1 : -1;
+            frame.BeginTabTransition(direction * Scale(8));
+            _tab = new(0);
+            _tab.Retarget(1);
+            ScheduleAnimation();
+        }
         _layout = layout;
         if (changedTab)
         {
             _grid.Select(null);
             _grid.Reset();
+            _visibleMembers = [];
+            _previewItem = _insertBefore = null;
+            _itemOffsets.Clear();
         }
         EnsureActiveTabVisible(Client.Width);
         RefreshMembers();

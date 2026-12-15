@@ -35,23 +35,29 @@ internal sealed partial class ApplicationHost
         catch { target.SetBounds(BoundsFor(target.Anchor, target.Tabs)); throw; }
         SetStatus("分组位置和尺寸已保存。");
         return Task.CompletedTask;
-    });
+    }, invalidateGroups: false);
 
     private void SaveBounds(GroupWindow target, Win32.Rect bounds)
     {
         var next = LayoutStore.Copy(_layout);
         var group = next.Groups.Single(group => group.Id == target.Anchor.Id);
-        StoreBounds(bounds);
+        StoreBounds(group, bounds);
         var visibleBounds = BoundsFor(group, target.Tabs);
-        StoreBounds(visibleBounds);
-        Commit(next);
+        StoreBounds(group, visibleBounds);
+        // Only placement changed. Keep the live tab and desktop visual trees intact.
+        QueueLayoutSave(next);
+        // Selecting a tab in another window can replace the model without rebinding this window.
+        var liveGroup = _layout.Groups.Single(item => item.Id == group.Id);
+        StoreBounds(liveGroup, visibleBounds);
+        if (!ReferenceEquals(liveGroup, target.Anchor)) StoreBounds(target.Anchor, visibleBounds);
         if (!target.ExpandedBounds.Equals(visibleBounds)) target.SetBounds(visibleBounds);
+        if (_overlayCandidate is not null || _stackFront is not null) RefreshGroupOverlap();
 
-        void StoreBounds(Win32.Rect rectangle)
+        void StoreBounds(DesktopGroup anchor, Win32.Rect rectangle)
         {
             var area = rectangle.ToLayout();
             var monitorPoint = target.CanCollapse ? new GridPoint(area.Center.X, area.Top) : area.Center;
-            GroupPlacement.StoreBounds(group, area, _monitors, monitorPoint);
+            GroupPlacement.StoreBounds(anchor, area, _monitors, monitorPoint);
         }
     }
 
@@ -134,7 +140,7 @@ internal sealed partial class ApplicationHost
             {
                 Commit(next);
                 var targetWindow = _groups.FirstOrDefault(group => group.Anchor.Id == targetAnchorId);
-                targetWindow?.TriggerMergeAccept(dropPoint, addedMembers);
+                targetWindow?.AnimateDrop(dropPoint, addedMembers, merging: true);
                 SetStatus("分区已合并为标签。");
             }
             return Task.CompletedTask;
