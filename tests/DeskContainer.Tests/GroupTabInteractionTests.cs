@@ -108,6 +108,7 @@ public sealed partial class GroupTabInteractionTests
         // threshold, but the pointer has not entered it yet, so it must keep its size and stay separate.
         var overlapOnly = new Win32.Point(target.Left - Scale(60) - original.Left, target.Top + Scale(100) - original.Top);
         Mouse(first, 0x0201, grab);
+        Assert.Equal((first, false), Assert.Single(actions.Presses));
         Mouse(first, 0x0200, overlapOnly);
         Assert.True(GroupTabs.MergeOverlap(first.RestingBounds.ToLayout(), second.RestingBounds.ToLayout()) >
             GroupTabs.MergeThreshold);
@@ -497,7 +498,9 @@ public sealed partial class GroupTabInteractionTests
         public List<Guid> Renamed { get; } = [];
         public List<Win32.Rect> RenameAnchors { get; } = [];
         public List<bool> CollapseChanges { get; } = [];
+        public List<(GroupWindow Group, bool Captured)> Presses { get; } = [];
         public bool CanEdit => true;
+        public void GroupPressed(GroupWindow group) => Presses.Add((group, group.IsManipulating));
         public bool ClientAnimationsEnabled { get; set; } = true;
         public IReadOnlyList<string> VisibleMembers(DesktopGroup group) => group.Members;
         public GroupWindow? FindMergeTarget(GroupWindow source, Win32.Point point) =>

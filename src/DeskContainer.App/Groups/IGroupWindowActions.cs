@@ -26,6 +26,7 @@ internal interface IGroupWindowActions
     void SaveGroupBounds(GroupWindow group);
     void SaveGroupCollapse(GroupWindow group, bool collapsed) { }
     void GroupPresentationChanged(GroupWindow group, bool opened) { }
+    void GroupPressed(GroupWindow group) { }
     void RequestGroupAnimation(nint window) { }
     void GroupPointerLeft(GroupWindow group) { }
     GroupWindow? FindMergeTarget(GroupWindow source, Win32.Point point);

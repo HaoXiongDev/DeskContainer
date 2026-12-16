@@ -40,6 +40,17 @@ internal sealed partial class ApplicationHost
         RefreshGroupOverlap();
     }
 
+    public void GroupPressed(GroupWindow group)
+    {
+        if (_closing || _menuOpen || group.IsManipulating || !_groups.Contains(group)) return;
+        if (_overlayCandidate is { IsTemporaryExpanded: true } front && front != group) DismissGroupOverlay();
+        var bounds = group.RestingBounds.ToLayout();
+        if (!_groups.Any(other => other != group && Win32.IsWindowVisible(other.Handle) != 0 &&
+            bounds.Overlaps(other.RestingBounds.ToLayout()))) return;
+        _overlayCandidate = group;
+        RefreshGroupOverlap();
+    }
+
     private void RefreshGroupOverlap()
     {
         if (_overlayCandidate is { } candidate && !_groups.Contains(candidate)) _overlayCandidate = null;
@@ -108,11 +119,10 @@ internal sealed partial class ApplicationHost
 
     private void DismissGroupOverlay()
     {
-        if (_overlayCandidate is not { } front || _coveredGroups.Count == 0 || _menuOpen ||
+        if (_overlayCandidate is not { IsTemporaryExpanded: true } front || _coveredGroups.Count == 0 || _menuOpen ||
             front.IsManipulating || _desktopDragging) return;
         _overlayCandidate = null;
-        if (front.IsTemporaryExpanded) front.DismissTemporaryExpansion();
-        else RefreshGroupOverlap();
+        front.DismissTemporaryExpansion();
     }
 
     public void RequestGroupAnimation(nint window)

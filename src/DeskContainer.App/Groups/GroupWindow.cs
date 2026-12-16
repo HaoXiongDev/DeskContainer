@@ -249,6 +249,7 @@ internal sealed partial class GroupWindow : IDisposable
         _pointerOrigin = screen;
         _dragHit = HitTest(_pointerOrigin);
         if (_dragHit == OutsideHit) return;
+        _actions.GroupPressed(this);
         if (HandleTabHeaderPress(CardPoint(_pointerOrigin))) return;
         if (_dragHit == 0)
         {
@@ -726,6 +727,7 @@ internal sealed partial class GroupWindow : IDisposable
                 return 0;
             case 0x0204:
             case 0x0206:
+                _actions.GroupPressed(this);
                 _titleMenuPressed = !_captured && IsTitleBar(MousePoint(lp));
                 _itemMenuPressed = !_captured && !_titleMenuPressed ? MemberAt(ToScreen(MousePoint(lp))) : null;
                 return 0;

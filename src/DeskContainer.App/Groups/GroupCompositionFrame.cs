@@ -68,7 +68,7 @@ internal sealed class GroupCompositionFrame : IDisposable
     private float _radius;
     private bool _ghostDirty = true;
     private (bool Light, uint Dpi, string Title, int Count, string? M0, string? M1, string? M2) _ghostKey;
-    private (GroupDropCue Cue, uint Dpi, bool Light, int Incoming, int Total, int Width) _badgeKey;
+    private (GroupDropCue Cue, uint Dpi, bool Light, int Incoming, int Total, int Width, int Height) _badgeKey;
     private int _badgeWidth, _badgeHeight;
     private GroupDropCue _lastCue;
 
@@ -325,7 +325,8 @@ internal sealed class GroupCompositionFrame : IDisposable
         bool show = progress > 0.02f && _lastCue != GroupDropCue.None;
         _badge.Visual.IsVisible = show;
         if (!show) return;
-        var key = (_lastCue, dpi, light, incomingCount, totalCount, (int)width);
+        int badgeHeight = Math.Clamp((int)height - Scale(12), Scale(20), Scale(40));
+        var key = (_lastCue, dpi, light, incomingCount, totalCount, (int)width, badgeHeight);
         if (_badgeKey != key || _badge.NeedsRedraw)
         {
             _badgeKey = key;
@@ -337,7 +338,7 @@ internal sealed class GroupCompositionFrame : IDisposable
             int available = Math.Max(0, (int)width - Scale(8));
             if (Scale(40) + textWidth + countWidth > available) countWidth = 0;
             _badgeWidth = Math.Min(available, Scale(40) + textWidth + countWidth);
-            _badgeHeight = Scale(40);
+            _badgeHeight = badgeHeight;
             if (_badgeWidth <= 0)
             {
                 _badge.Visual.IsVisible = false;
@@ -351,6 +352,7 @@ internal sealed class GroupCompositionFrame : IDisposable
                 ink => ink.Stroke(glyph, Scale(2), 1.25f, foreground));
             _badgeFrontGlyph.Draw(glyphSize + 2, glyphSize + 2,
                 ink => ink.Fill(glyph, foreground, Scale(2)));
+            int chipHeight = Math.Min(Scale(24), _badgeHeight - Scale(8));
             _badge.Draw(_badgeWidth, _badgeHeight, ink =>
             {
                 ink.Fill(new(0, 0, _badgeWidth, _badgeHeight), light ? 0xFF0B57D0u : 0xFFD3E3FDu, _badgeHeight / 2f);
@@ -358,7 +360,8 @@ internal sealed class GroupCompositionFrame : IDisposable
                     Scale(14), 600, foreground, middle: true);
                 if (countWidth <= 0) return;
                 int chipX = _badgeWidth - countWidth - Scale(7);
-                ink.Fill(new(chipX, Scale(8), countWidth, Scale(24)), light ? 0x38FFFFFFu : 0x1F041E49u, Scale(12));
+                ink.Fill(new(chipX, (_badgeHeight - chipHeight) / 2, countWidth, chipHeight),
+                    light ? 0x38FFFFFFu : 0x1F041E49u, chipHeight / 2f);
                 ink.DrawText(count, new(chipX, 0, countWidth, _badgeHeight),
                     Scale(12), 600, foreground, centered: true, middle: true);
             });
@@ -368,8 +371,9 @@ internal sealed class GroupCompositionFrame : IDisposable
         var badge = _badge.Visual;
         badge.Offset = new((width - _badgeWidth) / 2, (height - _badgeHeight) / 2 + Scale(4) * (1 - progress), 0);
         badge.Opacity = progress;
-        _badgeBackGlyph.Visual.Offset = new(Scale(11), Scale(11), 0);
-        _badgeFrontGlyph.Visual.Offset = new(Scale(16), Scale(16), 0);
+        int glyphTop = (_badgeHeight - Scale(17)) / 2;
+        _badgeBackGlyph.Visual.Offset = new(Scale(11), glyphTop, 0);
+        _badgeFrontGlyph.Visual.Offset = new(Scale(16), glyphTop + Scale(5), 0);
         _badgeFrontGlyph.Visual.Opacity = 0.78f;
     }
 

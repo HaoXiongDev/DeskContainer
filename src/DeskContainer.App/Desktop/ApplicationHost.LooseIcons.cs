@@ -174,7 +174,7 @@ internal sealed partial class ApplicationHost
     private Dictionary<LayoutMonitor, List<DesktopIconCell>> BuildDesktopCells(DesktopLayout layout, TakeoverRead read)
     {
         var lists = _monitors.ToDictionary(m => m, _ => new List<DesktopIconCell>());
-        var occupied = _monitors.ToDictionary(m => m, _ => GroupObstacles());
+        var occupied = _monitors.ToDictionary(m => m, _ => new List<LayoutRect>());
         var footprints = _monitors.ToDictionary(m => m, GetLoosePlacement);
         bool freePlacement = !layout.AutoArrangeLooseIcons && !layout.AlignLooseIcons;
         var grouped = layout.Groups.SelectMany(DesktopTakeoverLayout.ReferenceMembers).ToHashSet(DesktopNames);
@@ -213,8 +213,6 @@ internal sealed partial class ApplicationHost
         var metrics = GetLooseIconMetrics(monitor.Dpi);
         return new(monitor.Dpi, metrics.Geometry.IconSize, metrics.Font.LineHeight);
     }
-
-    private List<LayoutRect> GroupObstacles() => _groups.Select(group => group.Bounds.ToLayout()).ToList();
 
     private bool RenderDesktopLayers(Dictionary<LayoutMonitor, List<DesktopIconCell>>? cells = null)
     {
@@ -275,7 +273,7 @@ internal sealed partial class ApplicationHost
         var monitor = DesktopMonitorAt(end.ToLayout());
         var footprint = GetLoosePlacement(monitor);
         bool freePlacement = !next.AutoArrangeLooseIcons && !next.AlignLooseIcons;
-        var occupied = GroupObstacles();
+        var occupied = new List<LayoutRect>();
         foreach (var cell in prior.Values)
             if (!moving.Contains(cell.Name) && monitor.WorkArea.Contains(cell.Bounds.Center))
                 occupied.Add(freePlacement ? footprint.OccupiedBounds(cell.Bounds) : cell.Bounds);
@@ -349,14 +347,10 @@ internal sealed partial class ApplicationHost
             var sorted = cells.OrderBy(key, comparer).ThenBy(LooseDisplayName, StringComparer.CurrentCultureIgnoreCase).ToArray();
             var area = monitor.WorkArea;
             var dimensions = cells[0].Bounds;
-            var occupied = GroupObstacles();
             var slots = new List<LayoutRect>(sorted.Length);
             for (int x = area.Left; x <= area.Right - dimensions.Width && slots.Count < sorted.Length; x += dimensions.Width)
                 for (int y = area.Top; y <= area.Bottom - dimensions.Height && slots.Count < sorted.Length; y += dimensions.Height)
-                {
-                    var candidate = new LayoutRect(x, y, dimensions.Width, dimensions.Height);
-                    if (!occupied.Any(candidate.Overlaps)) slots.Add(candidate);
-                }
+                    slots.Add(new LayoutRect(x, y, dimensions.Width, dimensions.Height));
             if (slots.Count != sorted.Length) continue;
             for (int i = 0; i < sorted.Length; i++)
                 DesktopTakeoverLayout.Put(next, Placement(read.Items[sorted[i].Name], monitor, slots[i]));
