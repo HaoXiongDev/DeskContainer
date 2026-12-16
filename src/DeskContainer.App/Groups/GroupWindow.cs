@@ -108,6 +108,17 @@ internal sealed partial class GroupWindow : IDisposable
         Invalidate();
     }
 
+    public void RefreshDisplay(Win32.Rect bounds, uint dpi)
+    {
+        _dpi = dpi;
+        _grid.Layout = _actions.GetItemGridMetrics(dpi);
+        _foregroundDirty = true;
+        _presented = false;
+        _compositionFrame?.InvalidateWindowGeometry();
+        EnsureActiveTabVisible(bounds.Width);
+        SetBounds(bounds);
+    }
+
     public void SetBounds(Win32.Rect bounds)
     {
         var current = _layoutBounds;
@@ -685,7 +696,13 @@ internal sealed partial class GroupWindow : IDisposable
                 };
                 Win32.SetCursor(Win32.LoadCursor(0, cursor));
                 return 1;
-            case 0x0005: if (!_presentingBounds) Invalidate(); return 0;
+            case 0x0005: // WM_SIZE from Windows, outside our own SetWindowPos.
+                if (!_presentingBounds && wp != 1)
+                {
+                    _compositionFrame?.InvalidateWindowGeometry();
+                    Invalidate();
+                }
+                return 0;
             case 0x031A:
             case 0x0015:
                 _compositionFrame?.RefreshAccent();
@@ -693,6 +710,7 @@ internal sealed partial class GroupWindow : IDisposable
                 Invalidate();
                 return 0;
             case 0x02E0:
+                _compositionFrame?.InvalidateWindowGeometry();
                 uint previousDpi = _dpi;
                 _dpi = Math.Max(96u, (uint)(wp & 0xFFFF));
                 _grid.Layout = _actions.GetItemGridMetrics(_dpi);

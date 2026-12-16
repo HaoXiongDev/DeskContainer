@@ -70,6 +70,8 @@ public sealed partial class DesktopSurfaceWindow : IDisposable
 
         nint? HostMessage(uint message, nuint wp, nint lp)
         {
+            // Windows can rescale the child site independently of the host on a display change.
+            if (message is 0x007E or 0x02E0) _siteWidth = _siteHeight = 0;
             if (message == 0x0005 && _input is not null) ResizeInput(); // WM_SIZE
             return procedure(message, wp, lp);
         }

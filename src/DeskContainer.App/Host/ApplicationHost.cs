@@ -373,15 +373,19 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
             bool fontsChanged = RefreshItemFontsIfChanged();
             if (!forceLayout && !monitorsChanged && !fontsChanged) return;
 
-            if (monitorsChanged)
+            if (monitorsChanged || forceLayout)
             {
                 uint previousMaxDpi = _monitors.Count == 0 ? 96 : _monitors.Max(monitor => monitor.Dpi);
                 uint currentMaxDpi = monitors.Length == 0 ? 96 : monitors.Max(monitor => monitor.Dpi);
                 _monitors = monitors;
                 foreach (var group in _groups)
                 {
-                    group.RefreshItemGrid();
-                    group.SetBounds(BoundsFor(group.Anchor, group.Tabs));
+                    if (group.IsManipulating)
+                    {
+                        _refreshDisplays = true;
+                        continue;
+                    }
+                    group.RefreshDisplay(BoundsFor(group.Anchor, group.Tabs), MonitorFor(group.Anchor).Dpi);
                 }
                 if (_takeoverActive)
                 {
@@ -400,6 +404,8 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                     }
                     else
                     {
+                        if (fontsChanged)
+                            foreach (var layer in _desktopLayers) layer.InvalidateCells();
                         RenderDesktopLayers();
                         PlaceGroupsAboveDesktop();
                     }
@@ -407,23 +413,16 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                 return;
             }
 
-            if (fontsChanged)
+            foreach (var group in _groups)
             {
-                foreach (var group in _groups)
-                {
-                    group.RefreshItemGrid();
-                    EnsureGroupFitsItems(group);
-                }
-                if (_takeoverActive)
-                {
-                    foreach (var layer in _desktopLayers) layer.InvalidateCells();
-                    RedrawDesktop();
-                }
-                return;
+                group.RefreshItemGrid();
+                EnsureGroupFitsItems(group);
             }
-
-            foreach (var group in _groups) group.SetBounds(BoundsFor(group.Anchor, group.Tabs));
-            PlaceGroupsAboveDesktop();
+            if (_takeoverActive)
+            {
+                foreach (var layer in _desktopLayers) layer.InvalidateCells();
+                RedrawDesktop();
+            }
         }
         catch (Exception exception) { SetStatus(exception.Message, exception: exception); }
     }

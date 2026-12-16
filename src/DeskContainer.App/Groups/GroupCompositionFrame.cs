@@ -204,6 +204,12 @@ internal sealed class GroupCompositionFrame : IDisposable
         shape.StrokeThickness = thickness;
     }
 
+    public void InvalidateWindowGeometry()
+    {
+        _windowBounds = default;
+        _windowRegion = default;
+    }
+
     private void UpdateWindow(Win32.Rect canvas, float left, float top, float width, float height)
     {
         if (!_windowBounds.Equals(canvas))

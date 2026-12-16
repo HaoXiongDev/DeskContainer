@@ -92,6 +92,18 @@ public sealed class GroupCollapseTests
     }
 
     [Fact]
+    public void DisplayChangesRestoreFromLogicalBoundsWithoutAccumulatingRounding()
+    {
+        var group = new DesktopGroup { X = 1050, Y = 214, Width = 432, Height = 233 };
+        var large = new LayoutMonitor("main", new(0, 0, 2560, 1380), 120, true);
+        var small = new LayoutMonitor("main", new(0, 0, 1280, 720), 144, true);
+        var expected = new LayoutRect(1312, 268, 540, 291);
+        Assert.Equal(expected, GroupPlacement.RestoreBounds(group, large, default));
+        Assert.Equal(new LayoutRect(632, 321, 648, 350), GroupPlacement.RestoreBounds(group, small, default));
+        Assert.Equal(expected, GroupPlacement.RestoreBounds(group, large, default));
+    }
+
+    [Fact]
     public void FoldedGroupNearBottomPreservesExpandedSizeWhenSaved()
     {
         using var workspace = new TestWorkspace();

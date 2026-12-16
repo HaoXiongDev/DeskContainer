@@ -99,6 +99,7 @@ public sealed partial class GroupTabInteractionTests
         VerifyIconsAtMultipleOffsets();
         VerifyViewportAlpha();
         VerifyFirstCaptionLineIsVisible();
+        VerifyDisplayRefresh(first);
         actions.Target = second;
         int Scale(int value) => LayoutScale.ToPixels(value, Math.Max(96u, Win32.GetDpiForWindow(first.Handle)));
         var grab = new Win32.Point(Scale(20), Scale(20));
@@ -207,6 +208,22 @@ public sealed partial class GroupTabInteractionTests
         Assert.Equal([true, false], actions.CollapseChanges);
         VerifyInterruptedTabMotion(first, source, destination);
         ExerciseRepeatedMergeHoverCycles(font);
+    }
+
+    private static void VerifyDisplayRefresh(GroupWindow window)
+    {
+        var original = window.ExpandedBounds;
+        uint dpi = Win32.GetDpiForWindow(window.Handle);
+        window.RefreshDisplay(original, dpi);
+        // Simulate the OS resizing the HWND from 150% to 125% after layout was applied.
+        Assert.NotEqual(0, Win32.SetWindowPos(window.Handle, 0, original.Left, original.Top,
+            original.Width * 5 / 6, original.Height * 5 / 6, 0x0014));
+        Assert.NotEqual(0, Win32.GetWindowRect(window.Handle, out var clipped));
+        Assert.True(clipped.Width < original.Width);
+        window.RefreshDisplay(original, dpi);
+        Assert.NotEqual(0, Win32.GetWindowRect(window.Handle, out var restored));
+        Assert.Equal(original, restored);
+        VerifyPresentedRegion(window);
     }
 
     private static void VerifyInterruptedTabMotion(GroupWindow window, DesktopGroup first, DesktopGroup second)
