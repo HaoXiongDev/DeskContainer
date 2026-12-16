@@ -1,6 +1,5 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using DeskContainer.Core.DynamicIsland;
 
 namespace DeskContainer.Core;
 
@@ -12,14 +11,10 @@ public sealed class AppSettings
     public GroupSnapSettings GroupSnap { get; init; } = new();
     public NewGroupSettings NewGroup { get; init; } = new();
     public GroupAppearanceSettings? Appearance { get; init; }
-    public DynamicIslandSettings? DynamicIsland { get; init; }
     public Dictionary<Guid, GroupPreferences> Groups { get; init; } = [];
 
     public GroupAppearanceSettings ResolveAppearance() =>
         Appearance ?? new() { CornerStyle = NewGroup.CornerStyle };
-
-    public DynamicIslandSettings ResolveDynamicIsland() =>
-        DynamicIsland ?? new();
 
     public AppSettings WithGroupTitle(Guid groupId, string title) => new()
     {
@@ -27,22 +22,9 @@ public sealed class AppSettings
         EnableCollapse = EnableCollapse,
         CollapseAnimationSpeed = CollapseAnimationSpeed,
         Appearance = ResolveAppearance(),
-        DynamicIsland = ResolveDynamicIsland(),
         GroupSnap = GroupSnap,
         NewGroup = NewGroup,
         Groups = new Dictionary<Guid, GroupPreferences>(Groups) { [groupId] = new(title) },
-    };
-
-    public AppSettings WithDynamicIsland(DynamicIslandSettings island) => new()
-    {
-        LaunchAtSignIn = LaunchAtSignIn,
-        EnableCollapse = EnableCollapse,
-        CollapseAnimationSpeed = CollapseAnimationSpeed,
-        Appearance = ResolveAppearance(),
-        DynamicIsland = island,
-        GroupSnap = GroupSnap,
-        NewGroup = NewGroup,
-        Groups = new Dictionary<Guid, GroupPreferences>(Groups),
     };
 }
 
@@ -111,7 +93,6 @@ public sealed class NewGroupSettings
     PropertyNameCaseInsensitive = true, RespectNullableAnnotations = true, UseStringEnumConverter = true)]
 [JsonSerializable(typeof(AppSettings))]
 [JsonSerializable(typeof(CollapseAnimationSpeed))]
-[JsonSerializable(typeof(DynamicIslandSettings))]
 [JsonSerializable(typeof(SettingsLayout))]
 internal partial class AppSettingsJsonContext : JsonSerializerContext;
 
@@ -235,11 +216,6 @@ public static class AppSettingsStore
         if (!Enum.IsDefined(appearance.Theme) || !Enum.IsDefined(appearance.CornerStyle) ||
             appearance.BackgroundTransparency is < 0 or > 100)
             throw new InvalidDataException("外观设置无效，背景透明度应为 0 至 100%。");
-        var island = settings.ResolveDynamicIsland();
-        if (!Enum.IsDefined(island.AvoidanceStrategy) || !Enum.IsDefined(island.Material) ||
-            !Enum.IsDefined(island.Accent) || island.DwellThresholdMs is < 50 or > 1000 ||
-            double.IsNaN(island.DockOffsetDip) || double.IsInfinity(island.DockOffsetDip))
-            throw new InvalidDataException("灵动岛设置无效，驻留防误触阈值应为 50 至 1000 毫秒。");
         if (settings.Groups.Any(pair => pair.Key == Guid.Empty || string.IsNullOrWhiteSpace(pair.Value?.Title)))
             throw new InvalidDataException("分组名称不能为空。");
     }

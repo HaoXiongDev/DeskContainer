@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Diagnostics;
-using DeskContainer.App.DynamicIsland;
 using DeskContainer.Core;
 using DeskContainer.Windows;
 
@@ -41,7 +40,6 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
     private readonly List<(string OldName, string NewName)> _renames = [];
     private readonly CancellationTokenSource _sessionEnding = new();
     private readonly List<GroupWindow> _groups = [];
-    private DynamicIslandController? _dynamicIsland;
     private DesktopLayout _layout = new();
     private IReadOnlyList<LayoutMonitor> _monitors = [];
     private readonly uint _taskbarCreated = Win32.RegisterWindowMessage("TaskbarCreated");
@@ -84,7 +82,6 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         RebuildGroups();
         try { _mouseClicks = new MouseClickSubscription(Handle, MouseClickMessage, DesktopForegroundMessage); }
         catch (Win32Exception exception) { AppLog.Write("WARN", "无法注册分组外点击通知。", exception); }
-        StartDynamicIsland();
         SetTray(0);
         Win32.AddClipboardFormatListener(Handle);
         if (settingsNotice is not null) SetStatus(settingsNotice, notify: true);
@@ -238,8 +235,8 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                     ApplyDesktopZoom();
                 }
                 return 0;
-            case 0x007E: _refreshDisplays = true; _dynamicIsland?.RefreshDisplayAndTheme(); return 0;
-            case 0x001A: _checkSettingsChange = true; _dynamicIsland?.RefreshDisplayAndTheme(); return 0;
+            case 0x007E: _refreshDisplays = true; return 0;
+            case 0x001A: _checkSettingsChange = true; return 0;
             case 0x0010:
                 _closeRequested = true;
                 if (_menuOpen) Win32.EndMenu();
@@ -493,17 +490,12 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                 if (collapseChanged) group.SetBounds(BoundsFor(group.Anchor, group.Tabs));
             }
             if (collapseChanged) PlaceGroupsAboveDesktop();
-            if (_dynamicIsland is { } island)
-            {
-                _ = island.ApplySettingsAsync(settings.ResolveDynamicIsland());
-            }
             return;
         }
         bool light = _appearance.IsLight(DesktopAppearance.IsSystemLight);
         if (light == _light) return;
         _light = light;
         foreach (var group in _groups) group.SetAppearance(_appearance, light);
-        _dynamicIsland?.RefreshDisplayAndTheme();
     }
 
     private void SetTransparencyPreview(int? transparency)
@@ -675,11 +667,6 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                 Item("创建分组", CreateGroup, editable && !_nativeDesktopMode);
                 Item(_nativeDesktopMode ? "恢复 DeskContainer 桌面" : "切换到 Windows 原生桌面",
                     ToggleNativeDesktop, !Busy && !_closing && !_closeRequested && (!_nativeDesktopMode || !ReadOnly));
-                if (_dynamicIsland is { IsEnabled: true })
-                {
-                    Item("灵动岛：唤醒 / 专注摘要 (Alt+Space)", () => _dynamicIsland.ToggleWakeOrSummary());
-                    Item("灵动岛：发送测试通知", () => _dynamicIsland.PushTestNotification());
-                }
                 if (!_takeoverActive && !_nativeDesktopMode) Item("重新连接桌面", ReconnectDesktop, !Busy && !ReadOnly);
                 if (_takeoverActive && _takeoverRead is not null)
                     Item("检查未找到的布局图标…", () => RunOperation(async () => await ReviewMissing(await ReadTakeover(), force: true)), editable);
@@ -929,12 +916,6 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
     public void Dispose()
     {
         _closing = true;
-        if (_dynamicIsland is { } island)
-        {
-            _dynamicIsland = null;
-            try { island.DisposeAsync().AsTask().GetAwaiter().GetResult(); }
-            catch (Exception error) { AppLog.Write("WARN", "释放灵动岛宿主失败。", error); }
-        }
         _settingsProcess?.Dispose();
         _mouseClicks?.Dispose();
         _groupFrameTimer?.Dispose();

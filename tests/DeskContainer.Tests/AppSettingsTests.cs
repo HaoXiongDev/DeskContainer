@@ -37,6 +37,31 @@ public sealed class AppSettingsTests
     }
 
     [Fact]
+    public void SavingLegacySettingsDropsRetiredSectionAndPreservesDesktopPreferences()
+    {
+        using var workspace = new TestWorkspace();
+        string path = Path.Combine(workspace.Root, AppSettingsStore.FileName);
+        File.WriteAllText(path, """
+            {
+              "dynamicIsland": { "enabled": true, "material": "DarkAcrylic" },
+              "enableCollapse": false,
+              "groupSnap": { "gapDip": 12 }
+            }
+            """);
+
+        var settings = AppSettingsStore.LoadOrCreate(workspace.Root, out string? notice);
+        Assert.Null(notice);
+        Assert.False(settings.EnableCollapse);
+        Assert.Equal(12, settings.GroupSnap.GapDip);
+
+        AppSettingsStore.Update(path, current => current);
+        using var saved = JsonDocument.Parse(File.ReadAllText(path));
+        Assert.False(saved.RootElement.TryGetProperty("dynamicIsland", out _));
+        Assert.False(saved.RootElement.GetProperty("enableCollapse").GetBoolean());
+        Assert.Equal(12, saved.RootElement.GetProperty("groupSnap").GetProperty("gapDip").GetInt32());
+    }
+
+    [Fact]
     public void LaunchAtSignInDefaultsOffForOldFilesAndRoundTripsWhenEnabled()
     {
         using var workspace = new TestWorkspace();
