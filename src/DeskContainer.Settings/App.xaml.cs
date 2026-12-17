@@ -13,6 +13,8 @@ public sealed partial class App : Application
 
     internal App(string configPath, string layoutPath, nint owner, Process parent)
     {
+        UnhandledException += (_, args) =>
+            Windows.CrashDiagnostics.Record($"WinUI {args.Message}", args.Exception);
         _configPath = Path.GetFullPath(configPath);
         _layoutPath = Path.GetFullPath(layoutPath);
         _owner = owner;

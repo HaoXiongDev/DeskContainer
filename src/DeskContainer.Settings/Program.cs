@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
+using DeskContainer.Windows;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 
@@ -11,6 +12,13 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        if (args is ["--enable-local-dumps"] or ["--disable-local-dumps"])
+        {
+            Environment.ExitCode = LocalDumps.Configure(args[0] == "--enable-local-dumps") ? 0 : 1;
+            return;
+        }
+
+        CrashDiagnostics.Initialize();
         if (args.Length < 4 ||
             !nint.TryParse(args[2], CultureInfo.InvariantCulture, out nint owner) ||
             !int.TryParse(args[3], CultureInfo.InvariantCulture, out int ownerId))

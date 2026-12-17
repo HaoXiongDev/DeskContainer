@@ -25,3 +25,11 @@ DeskContainer 提供 Windows x64 和 ARM64 便携版，应用最低系统版本�
 
 - 主程序和设置程序都使用 `PublishAot=true`。两者通过 `WindowsAppSDKSelfContained=true` 随便携目录分发 Windows App SDK 和 Win2D 运行文件。发布时保留完整的便携目录。 [微软 Native AOT 部署说明](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/) · [Windows App SDK 自包含部署](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/self-contained-deploy/deploy-self-contained-apps)
 - 验收时，从托盘打开设置并修改一项设置，关闭后重新打开检查持久化。退出主程序时，设置窗口应随之关闭。
+
+## 崩溃诊断
+
+在“设置 → 常规 → 崩溃诊断”中按需启用 [WER LocalDumps](https://learn.microsoft.com/windows/win32/wer/collecting-user-mode-dumps)。启用和关闭均需管理员授权。配置写在 HKLM，按 DeskContainer.exe 和 DeskContainer.Settings.exe 两个文件名匹配，会影响本机所有用户及同名的其他副本。移动或删除便携版之前可先关闭开关。关闭不会删除已有转储。检测到其他工具管理的同名配置时，开关不可用。
+
+Windows 在发生符合条件的崩溃时向当前用户的 `%LOCALAPPDATA%\DeskContainer\crashes` 写入小型转储。设置程序退出后由主程序整理，桌面接管守护进程退出时也会整理。若没有存活的进程，下一次启动会补做。文件名示例为 `DeskContainer.exe.1234_2026-12-17_16-12-12.dmp`，时间取自文件创建时的本地时间。两个程序合计保留最近 5 份已整理的转储。文件可能包含敏感数据，请谨慎分享。
+
+全局托管异常日志位于 `%LOCALAPPDATA%\DeskContainer\logs` 下的 `DeskContainer-errors-yyyyMMdd.log` 和 `DeskContainer.Settings-errors-yyyyMMdd.log`。未观察到的任务异常可能延迟到垃圾回收时才记录。已处理的异常通常不会触发 WER。分析转储时请使用同次 Native AOT 发布生成的 EXE 和原生 PDB，设置程序的原生符号位于对应的 `bin\x64\Release\<目标框架>\win-x64\native` 目录。

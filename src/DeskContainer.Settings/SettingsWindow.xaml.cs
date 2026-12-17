@@ -49,6 +49,7 @@ public sealed partial class SettingsWindow : Window
         _currentSettings = AppSettingsStore.LoadOrCreate(IoPath.GetDirectoryName(_configPath)!, out string? notice);
 
         RunSuppressed(InitializeComponent);
+        RefreshDiagnostics();
         BackgroundTransparency.Maximum = GroupAppearanceSettings.MaximumBackgroundTransparency;
         ConfigPathText.Text = _configPath;
         ToolTipService.SetToolTip(ConfigPathText, _configPath);
@@ -65,6 +66,7 @@ public sealed partial class SettingsWindow : Window
             new("新建分组默认尺寸", "尺寸 宽度 高度 默认大小", 1, RowSize, GroupWidth),
             new("桌面分组重命名", "分组 名称 标题 重命名 管理", 2, GroupsCard),
             new("登录 Windows 时自动启动", "开机 启动 自启 登录 windows", 3, RowAutoStart, LaunchAtSignIn),
+            new("崩溃诊断", "异常 日志 转储 dump WER", 3, RowDiagnostics, CrashEnabled),
             new("配置文件目录", "配置 json 目录 路径 维护", 3, RowConfig),
             new("恢复默认设置", "重置 默认 恢复 还原", 3, RowReset),
         ];
@@ -610,6 +612,51 @@ public sealed partial class SettingsWindow : Window
             if (ReferenceEquals(box, GroupWidth)) box.Value = _currentSettings.NewGroup.WidthDip;
             else if (ReferenceEquals(box, GroupHeight)) box.Value = _currentSettings.NewGroup.HeightDip;
         });
+    }
+
+    private void RefreshDiagnostics()
+    {
+        bool? enabled = LocalDumps.Enabled;
+        RunSuppressed(() => CrashEnabled.IsOn = enabled == true);
+        CrashEnabled.IsEnabled = enabled.HasValue;
+        DiagnosticsDescription.Text = enabled.HasValue
+            ? "为所有用户在本机保存最近 5 份小型转储，可能包含隐私数据。更改需要管理员权限。"
+            : "Windows 已有其他转储配置或无法读取配置。";
+        ToolTipService.SetToolTip(CrashEnabled, CrashDiagnostics.Folder);
+    }
+
+    private async void OnCrashToggled(object? sender, RoutedEventArgs args)
+    {
+        if (IsSuppressed) return;
+        bool enabled = CrashEnabled.IsOn;
+        CrashEnabled.IsEnabled = false;
+        try
+        {
+            if (enabled) Directory.CreateDirectory(CrashDiagnostics.Folder);
+            using var helper = Process.Start(new ProcessStartInfo(Environment.ProcessPath!)
+            {
+                UseShellExecute = true,
+                Verb = "runas",
+                Arguments = enabled ? "--enable-local-dumps" : "--disable-local-dumps",
+            }) ?? throw new InvalidOperationException("无法启动诊断配置程序。");
+            await helper.WaitForExitAsync();
+            if (helper.ExitCode != 0 || LocalDumps.Enabled != enabled)
+                throw new InvalidOperationException("无法更新 Windows 错误报告配置。");
+            if (enabled) ShowStatus("已启用崩溃诊断", CrashDiagnostics.Folder, StatusSeverity.Success);
+            else ShowHud("已关闭崩溃诊断");
+        }
+        catch (Win32Exception error) when (error.NativeErrorCode == 1223)
+        {
+            ShowHud("已取消更改");
+        }
+        catch (Exception error) when (error is Win32Exception or InvalidOperationException or IOException or UnauthorizedAccessException)
+        {
+            ShowStatus("无法更改崩溃诊断", error.Message, StatusSeverity.Error, autoHide: false);
+        }
+        finally
+        {
+            RefreshDiagnostics();
+        }
     }
 
     private void OnLaunchAtSignInToggled(object? sender, RoutedEventArgs args)

@@ -316,6 +316,15 @@
                   <Button x:Name="StartupAction" Click="OnRepairStartupRegistration" />
                 </InfoBar.ActionButton>
               </InfoBar>
+              <Border x:Name="RowDiagnostics" Style="{StaticResource SettingCard}">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+                  <StackPanel VerticalAlignment="Center" Spacing="3">
+                    <TextBlock Text="崩溃诊断" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                    <TextBlock x:Name="DiagnosticsDescription" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                  </StackPanel>
+                  <ToggleSwitch Grid.Column="1" x:Name="CrashEnabled" VerticalAlignment="Center" AutomationProperties.Name="崩溃诊断" Toggled="OnCrashToggled" />
+                </Grid>
+              </Border>
               <Border x:Name="RowConfig" Style="{StaticResource SettingCard}">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
                   <StackPanel VerticalAlignment="Center" Spacing="3">

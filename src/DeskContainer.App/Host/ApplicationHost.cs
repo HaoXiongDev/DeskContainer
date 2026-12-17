@@ -446,6 +446,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         if (_settingsProcess is { HasExited: true })
         {
             _settingsProcess.Dispose();
+            CrashDiagnostics.StampDumps();
             _settingsProcess = null;
             SetTransparencyPreview(null);
         }
