@@ -98,18 +98,26 @@ internal sealed class DesktopSelection
         Anchor = anchor;
     }
 
-    public void Marquee(LayoutRect bounds, IReadOnlySet<string> baseline, bool toggle)
+    public bool Marquee(LayoutRect bounds, IReadOnlySet<string> baseline, bool toggle)
     {
-        string? focused = null;
-        Restore(baseline, Focus, Anchor);
+        bool changed = false;
+        string? first = null, focused = null;
         foreach (var cell in _order)
-            if (bounds.Overlaps(cell.Bounds) && (!toggle || !_selected.Remove(cell.Name)))
+        {
+            bool hit = bounds.Overlaps(cell.Bounds);
+            bool original = baseline.Count != 0 && baseline.Contains(cell.Name);
+            if (hit ? !toggle || !original : original)
             {
-                _selected.Add(cell.Name);
-                focused = cell.Name;
+                changed |= _selected.Add(cell.Name);
+                first ??= cell.Name;
+                if (hit) focused = cell.Name;
             }
-        Focus = focused ?? _order.FirstOrDefault(cell => Contains(cell.Name)).Name;
-        Anchor = Focus;
+            else changed |= _selected.Remove(cell.Name);
+        }
+        focused ??= first;
+        changed |= !Names.Equals(Focus, focused);
+        Anchor = Focus = focused;
+        return changed;
     }
 
     public void Navigate(int x, int y, bool control, bool shift)

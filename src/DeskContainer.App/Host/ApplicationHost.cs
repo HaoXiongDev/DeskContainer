@@ -185,9 +185,6 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                     Win32.SetTimer(Handle, DesktopChangeTimer, 150, 0);
                 }
                 return 0;
-            case 0x0113 when wp == MarqueeTimer:
-                RenderMarquee();
-                return 0;
             case 0x0113 when wp == DesktopCaptureTimer:
                 TickDesktopCapture();
                 return 0;
@@ -613,7 +610,8 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
 
     private async void TryClose()
     {
-        if (_closing || _operationRunning || _desktopDragging || _menuOpen) return;
+        if (_closing || _operationRunning || _desktopDragging || _menuOpen ||
+            _activePastes.Count != 0 || _activeDesktopDrops != 0) return;
         _closing = true;
         try { await StopTakeover(); }
         catch (Exception error) { AppLog.Write("WARN", "退出前尚未确认桌面恢复，恢复进程将继续交还。", error); }

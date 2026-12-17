@@ -12,7 +12,6 @@ internal sealed partial class ApplicationHost
 
     private DesktopPressState? _desktopPress;
     private LayoutRect? _desktopMarquee;
-    private LayoutRect? _paintedMarquee;
     private bool _desktopDragging;
     private nint _desktopDragData;
     private DesktopMove? _desktopMove;
@@ -111,16 +110,24 @@ internal sealed partial class ApplicationHost
             return;
         }
 
-        _desktopMarquee = new(Math.Min(press.Origin.X, pointer.X), Math.Min(press.Origin.Y, pointer.Y),
+        var box = new LayoutRect(Math.Min(press.Origin.X, pointer.X), Math.Min(press.Origin.Y, pointer.Y),
             Math.Abs(dx) + 1, Math.Abs(dy) + 1);
-        if (!_marqueeFramePending)
-            _marqueeFramePending = Win32.SetTimer(Handle, MarqueeTimer, 16, 0) != 0;
-        if (!_marqueeFramePending) RenderMarquee();
+        if (_desktopMarquee == box) return;
+
+        var previous = _desktopMarquee;
+        _desktopMarquee = box;
+        bool changed = _desktopSelection.Marquee(box, press.Toggle || press.Extend ? press.Baseline : EmptyDesktopSelection, press.Toggle);
+        foreach (var layer in _desktopLayers)
+        {
+            bool inside = box.Overlaps(layer.Monitor.WorkArea);
+            if (changed) layer.UpdateSelection(_desktopSelection, box);
+            else if (inside || previous?.Overlaps(layer.Monitor.WorkArea) == true)
+                layer.UpdateMarquee(inside ? box : null);
+        }
     }
 
-    private const uint MarqueeTimer = 3;
     private const uint DesktopCaptureTimer = 4;
-    private bool _marqueeFramePending, _desktopCaptureTimer;
+    private bool _desktopCaptureTimer;
 
     private void TickDesktopCapture()
     {
@@ -135,22 +142,9 @@ internal sealed partial class ApplicationHost
         else if (Win32.GetCursorPos(out var point) != 0) DesktopMotion(point);
     }
 
-    private void RenderMarquee()
-    {
-        Win32.KillTimer(Handle, MarqueeTimer);
-        _marqueeFramePending = false;
-        if (_desktopMarquee is not { } box || _desktopPress is not { } press) return;
-        _desktopSelection.Marquee(box, press.Toggle || press.Extend ? press.Baseline : EmptyDesktopSelection, press.Toggle);
-        foreach (var layer in _desktopLayers)
-            if (box.Overlaps(layer.Monitor.WorkArea) || _paintedMarquee?.Overlaps(layer.Monitor.WorkArea) == true)
-                RedrawDesktopLayer(layer);
-        _paintedMarquee = box;
-    }
-
     public void DesktopRelease(Win32.Point? point = null)
     {
         if (_desktopMarquee.HasValue && point is { } end) DesktopMotion(end);
-        if (_marqueeFramePending) RenderMarquee();
         if (_desktopPress is { DeferredSelect: true, Item.Name: { } name } press &&
             (point is null || DesktopNames.Equals(name, DesktopHit(press.Layer, point.Value.ToLayout()).Name)))
             _desktopSelection.Point(name, press.Toggle, false);
@@ -165,16 +159,10 @@ internal sealed partial class ApplicationHost
             _desktopSelection.Restore(previous.Baseline, previous.Focus, previous.Anchor);
         _desktopPress = null;
         _desktopMarquee = null;
-        _paintedMarquee = null;
         if (previous is not null)
         {
             Win32.KillTimer(Handle, DesktopCaptureTimer);
             _desktopCaptureTimer = false;
-        }
-        if (_marqueeFramePending)
-        {
-            Win32.KillTimer(Handle, MarqueeTimer);
-            _marqueeFramePending = false;
         }
         if (previous is not null && Win32.GetCapture() == previous.Layer.Handle) Win32.ReleaseCapture();
         if (redraw || previous?.DeferredSelect == true) RedrawDesktop();
@@ -240,7 +228,7 @@ internal sealed partial class ApplicationHost
             case 0x43 when control: RunDesktopVerb(_desktopSelection.Selected, "copy"); return true;
             case 0x4E when control && shift: CreateDesktopFolder(layer); return true;
             case 0x58 when control: RunDesktopVerb(_desktopSelection.Selected, "cut"); return true;
-            case 0x56 when control && !shift: PasteDesktopFiles(layer.Handle); return true;
+            case 0x56 when control && !shift: PasteDesktopFiles(); return true;
             case 0x2E: RunDesktopVerb(_desktopSelection.Selected, "delete", permanent: shift); return true;
             case 0x71 when CanRenameDesktopBatch(_desktopSelection.Selected):
                 Win32.GetCursorPos(out var renamePoint);
@@ -494,11 +482,28 @@ internal sealed partial class ApplicationHost
         return name is not null && _desktopMove?.Names.Contains(name, DesktopNames) != true ? name : null;
     }
 
+    private int _activeDesktopDrops;
+
+    public Action<bool> BeginDesktopTransfer(Win32.Point point, string[] names)
+    {
+        RememberDesktopPlacement(point, names, renameNewItem: false);
+        var placement = _pendingDesktopPlacement;
+        _activeDesktopDrops++;
+        return accepted =>
+        {
+            _activeDesktopDrops--;
+            if (placement is not null && ReferenceEquals(placement, _pendingDesktopPlacement))
+                _pendingDesktopPlacement = accepted ? placement with { Expires = Environment.TickCount64 + 60_000 } : null;
+            if (_closeRequested) TryClose();
+            else ScheduleTransferRefresh();
+        };
+    }
+
     public void DesktopExternalDrop(Win32.Point point, string[] names)
     {
         // Virtual drags, including web links, can provide content without a source file path.
         RememberDesktopPlacement(point, names.Length == 0 ? null : names, renameNewItem: false);
-        if (!_closeRequested) Win32.SetTimer(Handle, DesktopChangeTimer, 150, 0);
+        ScheduleTransferRefresh();
     }
 
     public bool CanAcceptGroupFiles(string[] names) =>

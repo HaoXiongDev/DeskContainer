@@ -10,6 +10,28 @@ public sealed unsafe partial class DesktopShellDropTests
     [Fact]
     public void BlankDesktopAndShellItemNegotiateTheirOwnEffects() => RunOnSta(VerifyShellDrop);
 
+    [Fact]
+    public void SynchronousDropPumpsMessagesWhileShellRunsOnAnotherSta() => RunOnSta(() =>
+    {
+        using var ole = new OleApartment();
+        using var processed = new ManualResetEventSlim();
+        using var window = new NativeWindow("", 0x80000000, 0, new(0, 0, 80, 60), 0,
+            (message, _, _) =>
+            {
+                if (message == 0x8001) processed.Set();
+                return null;
+            }, _ => { });
+        int caller = Environment.CurrentManagedThreadId;
+        var transfer = ShellTransfer.Run(() =>
+        {
+            Assert.NotEqual(caller, Environment.CurrentManagedThreadId);
+            Assert.Equal(ApartmentState.STA, Thread.CurrentThread.GetApartmentState());
+            Assert.NotEqual(0, Win32.PostMessage(window.Handle, 0x8001, 0, 0));
+            return processed.Wait(TimeSpan.FromSeconds(5));
+        });
+        Assert.True(ShellTransfer.Wait(transfer));
+    });
+
     [Theory]
     [InlineData(1u, 0u, false)]
     [InlineData(1u, 8u, true)]
@@ -245,8 +267,10 @@ public sealed unsafe partial class DesktopShellDropTests
         Assert.Null(DesktopShellSession.TryCreateCachedSelectionMenu([], window.Handle));
     });
 
-    [Fact]
-    public void ClipboardPasteCopiesMovesAndCreatesShortcutsThroughTheShell() => RunOnSta(() =>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ClipboardPasteCopiesMovesAndCreatesShortcutsThroughTheShell(bool background) => RunOnSta(() =>
     {
         using var ole = new OleApartment();
         using var workspace = new TestWorkspace();
@@ -259,18 +283,22 @@ public sealed unsafe partial class DesktopShellDropTests
         nint data = CreateDataObject(workspace.Root, source);
         try
         {
+            bool Paste(bool shortcut = false) => background
+                ? clipboard.PasteFilesAsync(destination, shortcut).GetAwaiter().GetResult()
+                : clipboard.PasteFiles(destination, owner.Handle, shortcut);
+
             clipboard.Set(data, cut: false);
-            Assert.True(clipboard.PasteFiles(destination, owner.Handle));
+            Assert.True(Paste());
             string copy = Path.Combine(destination, Path.GetFileName(source));
             Assert.True(SpinWait.SpinUntil(() => File.Exists(copy), TimeSpan.FromSeconds(5)));
             Assert.True(File.Exists(source));
 
-            Assert.True(clipboard.PasteFiles(destination, owner.Handle, asShortcut: true));
+            Assert.True(Paste(shortcut: true));
             Assert.True(SpinWait.SpinUntil(() => Directory.GetFiles(destination, "*.lnk").Length == 1, TimeSpan.FromSeconds(5)));
             File.Delete(copy);
 
             clipboard.Set(data, cut: true);
-            Assert.True(clipboard.PasteFiles(destination, owner.Handle));
+            Assert.True(Paste());
             Assert.True(SpinWait.SpinUntil(() => File.Exists(copy) && !File.Exists(source), TimeSpan.FromSeconds(5)));
         }
         finally

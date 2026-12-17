@@ -61,15 +61,35 @@ internal sealed partial class ApplicationHost
         });
     }
 
-    private void PasteDesktopFiles(nint owner, bool asShortcut = false)
+    private readonly HashSet<uint> _activePastes = [];
+
+    private async void PasteDesktopFiles(bool asShortcut = false)
     {
-        RunOperation(async () =>
+        if (!CanEdit) return;
+        uint sequence = DesktopShellClipboard.GetClipboardSequenceNumber();
+        if (!_activePastes.Add(sequence)) return;
+        try
         {
             string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-            if (!_desktopClipboard.PasteFiles(desktop, owner, asShortcut)) return;
-            ClearDesktopCut();
-            await RefreshTakeover(reload: true, refreshView: true);
-        });
+            if (await _desktopClipboard.PasteFilesAsync(desktop, asShortcut) &&
+                sequence == DesktopShellClipboard.GetClipboardSequenceNumber() && !_closeRequested)
+                ClearDesktopCut();
+        }
+        catch (Exception error) { SetStatus(error.Message, notify: true, exception: error); }
+        finally
+        {
+            _activePastes.Remove(sequence);
+            // A cancelled batch may already have committed some files.
+            if (_closeRequested) TryClose();
+            else ScheduleTransferRefresh();
+        }
+    }
+
+    private void ScheduleTransferRefresh()
+    {
+        if (!_takeoverRequested || _closeRequested) return;
+        _desktopNeedsFullRead = true;
+        Win32.SetTimer(Handle, DesktopChangeTimer, 150, 0);
     }
 
     private void CreateDesktopFolder(DesktopIconLayer layer)

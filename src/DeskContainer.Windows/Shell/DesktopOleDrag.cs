@@ -73,6 +73,7 @@ public sealed partial class DesktopDropTarget : IFileDropTarget, IDisposable
     private bool _rejected;
     private bool _disposed;
     private uint _allowed, _lastEffect;
+    public Func<Win32.Point, string[], Action<bool>>? BeginFileTransfer { get; init; }
 
     public unsafe DesktopDropTarget(nint window, Func<nint, uint, uint?> localEffect,
         Func<nint, Win32.Point, bool> localDrop, Action<Exception> reportFailure)
@@ -154,6 +155,7 @@ public sealed partial class DesktopDropTarget : IFileDropTarget, IDisposable
 
     public int Drop(nint data, uint keys, Win32.Point point, ref uint effect)
     {
+        bool detached = false;
         try
         {
             effect = 0;
@@ -174,7 +176,32 @@ public sealed partial class DesktopDropTarget : IFileDropTarget, IDisposable
             }
             if (_target is not null)
             {
-                string[] names = _targetName is null && _externalDrop is not null ? FileDropTarget.ReadPaths(data) : [];
+                string[] names = _targetName is null && (_externalDrop is not null || BeginFileTransfer is not null)
+                    ? FileDropTarget.ReadPaths(data) : [];
+                if (BeginFileTransfer is { } begin && _dragButton == 1 && effect is 1 or 2 && names.Length != 0 &&
+                    _localEffect(data, _allowed) is null && ShellTransfer.TryMarshal(data, out nint reference))
+                {
+                    try
+                    {
+                        uint allowed = effect;
+                        _target.DragLeave();
+                        _dragImage.Drop(data, point, effect);
+                        Reset();
+                        detached = true;
+                        // The desktop can receive Shell notifications or another drag while waiting.
+                        effect = 0;
+                        var finish = begin(point, names);
+                        try
+                        {
+                            var outcome = ShellTransfer.Wait(ShellTransfer.Run(() =>
+                                ShellTransfer.Drop(reference, shellKeys, point, allowed)));
+                            effect = outcome.Result < 0 ? 0 : ChooseEffect(outcome.Effect & allowed, keys);
+                            return outcome.Result;
+                        }
+                        finally { finish(effect != 0); }
+                    }
+                    finally { ComVtbl.Release(reference); }
+                }
                 effect = _allowed;
                 int result = _target.Drop(data, shellKeys, point, ref effect);
                 effect = result < 0 ? 0 : ChooseEffect(effect & _allowed, keys);
@@ -187,8 +214,14 @@ public sealed partial class DesktopDropTarget : IFileDropTarget, IDisposable
             _dragImage.Drop(data, point, effect);
             return 0;
         }
+        catch (Exception ex) when (detached)
+        {
+            effect = 0;
+            _reportFailure(ex);
+            return NativeMethods.E_FAIL;
+        }
         catch (Exception ex) { return Fail(ex, ref effect); }
-        finally { Reset(); }
+        finally { if (!detached) Reset(); }
     }
 
     private int UpdateTarget(uint keys, Win32.Point point, ref uint effect, bool immediate = false)
@@ -249,7 +282,9 @@ public sealed partial class DesktopDropTarget : IFileDropTarget, IDisposable
 
     internal static unsafe IFileDropTarget ResolveShellTarget(nint window, string? name)
     {
-        nint pointer = name is null ? DesktopShellSession.GetDesktopFolderDropTarget(window) :
+        // The desktop surface lives behind normal windows. Let Explorer own its transfer
+        // UI independently, retaining native async extraction and source move semantics.
+        nint pointer = name is null ? DesktopShellSession.GetDesktopFolderDropTarget(0) :
             DesktopShellSession.GetItemDropTarget(name, window);
         try { return UniqueComInterfaceMarshaller<IFileDropTarget>.ConvertToManaged((void*)pointer)!; }
         finally { ComVtbl.Release(pointer); }

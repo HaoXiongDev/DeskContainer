@@ -205,6 +205,22 @@ public sealed class DesktopIconInteractionTests
     }
 
     [Fact]
+    public void MarqueeOnlyInvalidatesIconsWhenSelectionOrFocusChanges()
+    {
+        var selection = new DesktopSelection();
+        selection.SetCells([new("left", new(-40, 0, 30, 30)), new("right", new(5, 0, 30, 30))]);
+        var baseline = new HashSet<string> { "left" };
+        Assert.True(selection.Marquee(new(-50, 0, 52, 40), baseline, toggle: false));
+        Assert.False(selection.Marquee(new(-50, 0, 54, 55), baseline, toggle: false));
+        Assert.True(selection.Marquee(new(-50, 0, 60, 55), baseline, toggle: true));
+        Assert.Equal(["right"], selection.Selected);
+        Assert.False(selection.Marquee(new(-50, 0, 70, 55), baseline, toggle: true));
+        Assert.True(selection.Marquee(new(-5, 0, 8, 55), baseline, toggle: true));
+        Assert.Equal(["left"], selection.Selected);
+        Assert.Equal("left", selection.Focus);
+    }
+
+    [Fact]
     public void ContextTargetKeepsMultiselectionAndMarqueeUsesTheSameCellBounds()
     {
         var selection = new DesktopSelection();

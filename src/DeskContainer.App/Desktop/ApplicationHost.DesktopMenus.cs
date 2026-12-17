@@ -127,9 +127,9 @@ internal sealed partial class ApplicationHost
         Win32.InsertMenu(menu, position++, 0x400, id++, "刷新桌面图标");
         if (DesktopShellClipboard.HasFilePaths)
         {
-            actions.Add(id, () => PasteDesktopFiles(MenuWindow.Handle));
+            actions.Add(id, () => PasteDesktopFiles());
             Win32.InsertMenu(menu, position++, 0x400, id++, "粘贴");
-            actions.Add(id, () => PasteDesktopFiles(MenuWindow.Handle, asShortcut: true));
+            actions.Add(id, () => PasteDesktopFiles(asShortcut: true));
             Win32.InsertMenu(menu, position++, 0x400, id, "粘贴快捷方式");
         }
         Win32.InsertMenu(menu, position, 0xC00, 0, null);
