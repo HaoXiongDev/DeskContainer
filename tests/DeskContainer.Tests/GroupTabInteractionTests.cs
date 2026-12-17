@@ -36,6 +36,17 @@ public sealed partial class GroupTabInteractionTests
         await result.Task.WaitAsync(TimeSpan.FromSeconds(45));
     }
 
+    [Fact]
+    public void ApplicationHotspotExcludesIconEdgesAndCaption()
+    {
+        Win32.Rect icon = new(100, 200, 60, 60);
+        Assert.True(GroupWindow.InApplicationCenter(icon, new(109, 209)));
+        Assert.True(GroupWindow.InApplicationCenter(icon, new(150, 250)));
+        Assert.False(GroupWindow.InApplicationCenter(icon, new(108, 230)));
+        Assert.False(GroupWindow.InApplicationCenter(icon, new(151, 230)));
+        Assert.False(GroupWindow.InApplicationCenter(icon, new(130, 265)));
+    }
+
     private static void VerifyViewportAlpha()
     {
         using var canvas = new CompositionCanvas();
@@ -168,6 +179,18 @@ public sealed partial class GroupTabInteractionTests
         Mouse(first, 0x0200, outside);
         Mouse(first, 0x0202, outside);
         Assert.Equal(destination.Id, actions.Detached);
+
+        var body = new Win32.Point(target.Left + target.Width / 2 - original.Left,
+            target.Top + target.Height / 2 - original.Top);
+        Mouse(first, 0x0201, tab);
+        Mouse(first, 0x0200, body);
+        Assert.Same(second, first.CurrentMergeTarget);
+        Mouse(first, 0x0200, outside);
+        Assert.Null(first.CurrentMergeTarget);
+        Mouse(first, 0x0200, body);
+        Mouse(first, 0x0202, body);
+        Assert.Same(second, actions.MergedInto);
+        Assert.Null(first.CurrentMergeTarget);
 
         Mouse(first, 0x0203, tab);
         Mouse(second, 0x0203, grab);
@@ -521,7 +544,7 @@ public sealed partial class GroupTabInteractionTests
         public bool ClientAnimationsEnabled { get; set; } = true;
         public IReadOnlyList<string> VisibleMembers(DesktopGroup group) => group.Members;
         public GroupWindow? FindMergeTarget(GroupWindow source, Win32.Point point) =>
-            Target?.IsMergeHeader(point) == true ? Target : null;
+            Target?.ContainsTabDropPoint(point) == true ? Target : null;
         public GroupWindow? FindWindowMergeTarget(GroupWindow source, Win32.Rect proposedBounds, Win32.Point pointer = default)
         {
             if (Target is not { } target) return null;
@@ -539,7 +562,11 @@ public sealed partial class GroupTabInteractionTests
             return AcceptMerge;
         }
         public void SelectTab(GroupWindow window, Guid tabId) => Selected = tabId;
-        public void DropTab(GroupWindow source, Guid tabId, Win32.Point point, Win32.Rect detachedBounds) => Detached = tabId;
+        public void DropTab(GroupWindow source, Guid tabId, Win32.Point point, Win32.Rect detachedBounds)
+        {
+            MergedInto = FindMergeTarget(source, point);
+            if (MergedInto is null) Detached = tabId;
+        }
         public DesktopItemVisual? FindVisual(string name) => null;
         public GroupItemGrid.Metrics GetItemGridMetrics(uint dpi) => GroupItemGrid.Metrics.Create(48, dpi, font);
         public GroupSnap CreateGroupSnap(GroupWindow group) => new([], [], new() { Enabled = false });

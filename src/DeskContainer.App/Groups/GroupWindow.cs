@@ -89,6 +89,7 @@ internal sealed partial class GroupWindow : IDisposable
                 files => _actions.AddDroppedFiles(Group.Id, files), HighlightDrop,
                 DropEffectPolicy.Effect, AppLog.DropFailed, _actions.DesktopDropEffect,
                 (data, point) => _actions.AcceptGroupDrop(data, this, point), CanAcceptFiles, PreviewInsertion);
+            _dropTarget.ConfigureApplicationDrop(ApplicationAt, ShowApplicationDrop);
         }
         catch { _window.Dispose(); throw; }
     }
@@ -621,7 +622,7 @@ internal sealed partial class GroupWindow : IDisposable
                 return 0;
             case 0x020A:
                 int delta = unchecked((short)(wp >> 16));
-                if (Tabs.Count > 1 && IsMergeHeader(MousePoint(lp)))
+                if (Tabs.Count > 1 && IsTabHeader(MousePoint(lp)))
                 {
                     _tabWheelDelta += delta;
                     ScrollTabs(-(_tabWheelDelta / 120));

@@ -13,7 +13,9 @@ internal sealed partial class GroupWindow
 
     private GroupTabStrip MeasureTabs(int width) => GroupTabStrip.Measure(width - CollapseControlsWidth, Tabs.Count, _tabOffset, _dpi);
 
-    public bool IsMergeHeader(Win32.Point point)
+    internal bool ContainsTabDropPoint(Win32.Point point) => Bounds.ToLayout().Contains(point.ToLayout());
+
+    private bool IsTabHeader(Win32.Point point)
     {
         var client = CardPoint(point);
         int edge = Scale(8);
@@ -23,7 +25,7 @@ internal sealed partial class GroupWindow
 
     public Guid? TabAtScreen(Win32.Point point)
     {
-        if (Tabs.Count <= 1 || !IsMergeHeader(point)) return null;
+        if (Tabs.Count <= 1 || !IsTabHeader(point)) return null;
         int index = MeasureTabs(Client.Width).IndexAt(CardPoint(point).X);
         return index < 0 ? null : Tabs[index].Id;
     }
@@ -88,7 +90,7 @@ internal sealed partial class GroupWindow
         _dragPreview.Move(point);
         var reorderTarget = TabAtScreen(point);
         _tabReorderTarget = reorderTarget == _pressedTab ? null : reorderTarget;
-        SetMergeTarget(Bounds.ToLayout().Contains(point.ToLayout()) ? null : _actions.FindMergeTarget(this, point), point);
+        SetMergeTarget(ContainsTabDropPoint(point) ? null : _actions.FindMergeTarget(this, point), point);
         Invalidate();
     }
 

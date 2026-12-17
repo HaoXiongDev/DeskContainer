@@ -294,10 +294,6 @@ internal sealed partial class GroupWindow
             Scale(GroupAppearanceSettings.GetCornerRadiusDip(_appearance.CornerStyle)));
         float radius = inputRadius + (Scale(24) - inputRadius) * ghost;
         long tickMs = Environment.TickCount64;
-        float haloOpacity = 0.10f * pocket + 0.14f * lift;
-        float haloThickness = Scale(4);
-        uint haloColor = _compositionFrame.Accent(_light);
-
         uint bodyColor = GroupCompositionFrame.Argb(body, (int)Math.Round(bodyAlpha + (204 - bodyAlpha) * raised));
         // Include the transformed card in the HWND region. The window procedure
         // still hit-tests against the rounded interaction geometry.
@@ -310,12 +306,15 @@ internal sealed partial class GroupWindow
             header, progress, radius, _opacity.Value, bodyColor,
             GroupCompositionFrame.Argb(title, (int)Math.Round(titleAlpha + (204 - titleAlpha) * raised)),
             GroupCompositionFrame.Argb(outline, outlineAlpha),
-            ghost, _tab.Value, 1f + pocket, haloColor, haloThickness, haloOpacity,
+            ghost, _tab.Value, 1f + pocket,
             regionLeft, regionTop, regionWidth, regionHeight);
         _compositionFrame.SetGhostState(ghost, Group.Title, _visibleMembers, _actions.FindVisual, _light, _dpi, cardW, cardH);
-        _compositionFrame.SetSnapGlow(_horizontalGlow.Sample(tickMs),
-            _verticalGlow.Sample(tickMs), left, y, cardW, cardH, Scale(18));
-        _compositionFrame.SetDropFeedback(cue, contact, left, y, cardW, cardH, _dpi, pocket,
+        var horizontal = _horizontalGlow.Sample(tickMs);
+        var vertical = _verticalGlow.Sample(tickMs);
+        bool glowing = horizontal.HasValue || vertical.HasValue || pocket > 0;
+        _compositionFrame.SetBreathing(glowing && _actions.ClientAnimationsEnabled);
+        _compositionFrame.SetSnapGlow(horizontal, vertical, left, y, cardW, cardH, _dpi, _light);
+        _compositionFrame.SetDropFeedback(cue, contact, left, y, cardW, cardH, _dpi, pocket, lift,
             _mergeIncomingCount, _visibleMembers.Count + _mergeIncomingCount, _light);
         UpdateCardGeometry(bounds.Left, top, bounds.Width, height, progress, inputRadius);
         return true;

@@ -44,6 +44,9 @@ internal static unsafe partial class ShellDropDescription
         Set(data, format, (nuint)sizeof(Description), rejected ? NoDropImage : DefaultImage);
     }
 
+    internal static void OpenWith(nint data, string application, uint effect) =>
+        Set(data, NewFormat(DescriptionFormat), (nuint)sizeof(Description), (int)effect, application);
+
     internal static void EnableDragText(nint data) =>
         Set(data, NewFormat(ShowTextFormat), sizeof(int), 1);
 
@@ -84,7 +87,7 @@ internal static unsafe partial class ShellDropDescription
         finally { ReleaseStgMedium(ref medium); }
     }
 
-    private static void Set(nint data, Format format, nuint bytes, int value)
+    private static void Set(nint data, Format format, nuint bytes, int value, string? application = null)
     {
         const uint movableZeroInitialized = 0x42;
         nint memory = GlobalAlloc(movableZeroInitialized, bytes);
@@ -94,6 +97,13 @@ internal static unsafe partial class ShellDropDescription
             var address = (int*)GlobalLock(memory);
             if (address == null) return;
             *address = value;
+            if (application is not null)
+            {
+                var description = (Description*)address;
+                "使用 %1 打开".AsSpan().CopyTo(new Span<char>(description->Message, BufferLength));
+                application.AsSpan(0, Math.Min(application.Length, BufferLength - 1))
+                    .CopyTo(new Span<char>(description->Insert, BufferLength));
+            }
             GlobalUnlock(memory);
 
             var medium = new Medium { Type = GlobalMemory, Handle = memory };

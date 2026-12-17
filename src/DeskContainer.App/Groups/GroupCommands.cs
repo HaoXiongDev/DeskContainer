@@ -12,7 +12,7 @@ internal sealed partial class ApplicationHost
         var members = _layout.Groups.SelectMany(group => VisibleMembers(group));
         uint maxDpi = _monitors.Count == 0 ? 96 : _monitors.Max(monitor => monitor.Dpi);
         int iconPixels = GetItemGridMetrics(maxDpi).Geometry.IconSize;
-        await _catalog.RefreshAtPixelSize(members, reload, iconPixels, showShortcutArrow: false);
+        await _catalog.RefreshAtPixelSize(members, reload, iconPixels, showShortcutArrow: false, style: _appearance.IconStyle);
         if (_takeoverRead is { } read && !_looseIconsSuppressed)
         {
             var cells = BuildDesktopCells(_layout, read);
@@ -98,13 +98,13 @@ internal sealed partial class ApplicationHost
     {
         nint root = Win32.GetAncestor(Win32.WindowFromPoint(point), 2);
         if (root != source.Handle)
-            return _groups.FirstOrDefault(window => window.Handle == root && window.IsMergeHeader(point));
+            return _groups.FirstOrDefault(window => window.Handle == root && window.ContainsTabDropPoint(point));
 
         // The dragged window covers the pointer. Search its neighbors in native Z order.
         nint next = Win32.GetWindow(source.Handle, 2);
         for (int visited = 0; next != 0 && visited < 512; visited++, next = Win32.GetWindow(next, 2))
-            if (_groups.FirstOrDefault(window => window.Handle == next && window.Bounds.ToLayout().Contains(point.ToLayout())) is { } target)
-                return target.IsMergeHeader(point) ? target : null;
+            if (_groups.FirstOrDefault(window => window.Handle == next && window.ContainsTabDropPoint(point)) is { } target)
+                return target;
         return null;
     }
 
@@ -175,7 +175,7 @@ internal sealed partial class ApplicationHost
         RunOperation(() =>
         {
             var next = LayoutStore.Copy(_layout);
-            if (source.Bounds.ToLayout().Contains(point.ToLayout()))
+            if (source.ContainsTabDropPoint(point))
             {
                 if (source.TabAtScreen(point) is { } targetId && GroupTabs.Reorder(next, tabId, targetId))
                     Commit(next);

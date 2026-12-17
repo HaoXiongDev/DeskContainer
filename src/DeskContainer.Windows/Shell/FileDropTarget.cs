@@ -94,6 +94,8 @@ public sealed partial class FileDropTarget : IFileDropTarget, IDisposable
     {
         try
         {
+            if (_currentData != 0) DragLeave();
+            _allowed = effect;
             _currentData = data;
             _paths = null;
             ShellDropDescription.Reset(data);
@@ -129,8 +131,25 @@ public sealed partial class FileDropTarget : IFileDropTarget, IDisposable
     {
         try
         {
-            uint? local = _localEffect?.Invoke(_currentData, effect);
-            effect = local ?? (_supported && _canDrop() ? _chooseEffect(effect) : 0);
+            // A child application can return copy while the group requires move for sorting.
+            // Negotiate each hover from the source's original offer, not the previous child's result.
+            uint allowed = _applicationAt is null ? effect : _allowed;
+            uint? local = _localEffect?.Invoke(_currentData, allowed);
+            // Internal drags own the host's busy state. Their local effect is the edit gate.
+            bool external = local is null && _canDrop();
+            if (_applicationAt is not null)
+            {
+                if (local is > 0 || (external && (_hasDrop || _hasShellIdList)))
+                {
+                    if (UpdateApplication(keys, point, ref effect))
+                    {
+                        _dragImage.Over(point, effect);
+                        return 0;
+                    }
+                }
+                else ClearApplication();
+            }
+            effect = local ?? (_supported && external ? _chooseEffect(allowed) : 0);
             _highlight(effect != 0 ? point : null);
             _previewAt?.Invoke(local is > 0 ? point : null);
             _dragImage.Over(point, effect);
@@ -141,6 +160,8 @@ public sealed partial class FileDropTarget : IFileDropTarget, IDisposable
 
     public int DragLeave()
     {
+        try { ClearApplication(); }
+        catch (Exception error) { _reportFailure(error); }
         _currentData = 0;
         _supported = false;
         _hasDrop = false;
@@ -155,6 +176,8 @@ public sealed partial class FileDropTarget : IFileDropTarget, IDisposable
     {
         try
         {
+            if (_confirmed) return DropApplication(data, keys, point, ref effect);
+            if (_applicationAt is not null) effect = _allowed;
             _previewAt?.Invoke(null);
             if (_localEffect?.Invoke(data, effect) is uint local)
             {
@@ -181,6 +204,7 @@ public sealed partial class FileDropTarget : IFileDropTarget, IDisposable
         finally
         {
             _dragImage.Drop(data, point, effect);
+            ClearApplication();
             _currentData = 0;
             _supported = false;
             _hasDrop = false;
@@ -243,7 +267,7 @@ public sealed partial class FileDropTarget : IFileDropTarget, IDisposable
     private int Fail(Exception exception, ref uint effect)
     {
         effect = 0;
-        try { _highlight(null); _previewAt?.Invoke(null); }
+        try { ClearApplication(); _highlight(null); _previewAt?.Invoke(null); }
         catch (Exception cleanupError) { _reportFailure(cleanupError); }
         _reportFailure(exception);
         return unchecked((int)0x80004005);
@@ -251,6 +275,7 @@ public sealed partial class FileDropTarget : IFileDropTarget, IDisposable
 
     public void Dispose()
     {
+        ClearApplication();
         RevokeDragDrop(_window);
         _dragImage.Dispose();
     }

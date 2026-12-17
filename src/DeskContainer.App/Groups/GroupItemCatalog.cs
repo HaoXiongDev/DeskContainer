@@ -1,3 +1,4 @@
+using DeskContainer.Core;
 using DeskContainer.Windows;
 
 namespace DeskContainer.App;
@@ -9,11 +10,12 @@ internal sealed class GroupItemCatalog(ShellDispatcher shell) : IDisposable
     private bool _disposed;
     private bool _showShortcutArrow = true;
     private int _iconPixels;
+    private IconStyle _style;
 
     public DesktopItemVisual? Find(string name) => _items.GetValueOrDefault(name);
 
     public async Task RefreshAtPixelSize(IEnumerable<string> members, bool reload, int iconPixels,
-        bool showShortcutArrow = true)
+        bool showShortcutArrow = true, IconStyle style = IconStyle.Native)
     {
         var names = members.ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var name in _items.Keys.Where(name => !names.Contains(name)).ToArray())
@@ -22,11 +24,13 @@ internal sealed class GroupItemCatalog(ShellDispatcher shell) : IDisposable
             _items.Remove(name);
         }
 
-        var pending = names.Where(name => reload || _iconPixels != iconPixels || _showShortcutArrow != showShortcutArrow || !_items.ContainsKey(name)).ToArray();
+        bool refreshAll = reload || _style != style || _iconPixels != iconPixels || _showShortcutArrow != showShortcutArrow;
+        var pending = names.Where(name => refreshAll || !_items.ContainsKey(name)).ToArray();
         if (pending.Length == 0) return;
         var loaded = await shell.Invoke(() =>
         {
-            using var loader = new DesktopShellItem.DesktopIconLoader(iconPixels, showShortcutArrow);
+            var relief = style == IconStyle.Native ? null : new IconRelief(iconPixels, style == IconStyle.Material ? 1 : 0.53);
+            using var loader = new DesktopShellItem.DesktopIconLoader(relief?.SourceSize ?? iconPixels, showShortcutArrow);
             var result = new Dictionary<string, DesktopItemVisual?>(StringComparer.OrdinalIgnoreCase);
             foreach (string name in pending)
             {
@@ -36,10 +40,16 @@ internal sealed class GroupItemCatalog(ShellDispatcher shell) : IDisposable
                     result.Add(name, null);
                     AppLog.Write("WARN", $"无法加载分组图标：{name}", exception);
                 }
+                if (relief is not null && result[name] is { } visual)
+                {
+                    try { relief.Prepare(visual); }
+                    catch (Exception error) { AppLog.Write("WARN", $"无法重绘图标，使用原图：{name}", error); }
+                }
             }
             return result;
         });
 
+        _style = style;
         _iconPixels = iconPixels;
         _showShortcutArrow = showShortcutArrow;
         foreach (var (name, visual) in loaded)

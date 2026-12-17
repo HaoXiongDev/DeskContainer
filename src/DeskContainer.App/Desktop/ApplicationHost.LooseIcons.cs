@@ -55,7 +55,7 @@ internal sealed partial class ApplicationHost
             if (!_looseCatalogs.TryGetValue(group.Key, out var catalog))
                 _looseCatalogs.Add(group.Key, catalog = new GroupItemCatalog(_shell));
             await catalog.RefreshAtPixelSize(group.SelectMany(entry => entry.Value.Select(cell => cell.Name)), reload, group.Key,
-                showShortcutArrow: false);
+                showShortcutArrow: false, style: _appearance.IconStyle);
         }
     }
 

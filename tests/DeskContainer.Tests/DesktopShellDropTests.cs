@@ -68,6 +68,75 @@ public sealed unsafe partial class DesktopShellDropTests
         finally { Win32.SetThreadDpiAwarenessContext(previous); }
     });
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void GroupApplicationCenterActivatesImmediately(bool local) => RunOnSta(() =>
+    {
+        SynchronizationContext.SetSynchronizationContext(new SynchronizationContext());
+        using var ole = new OleApartment();
+        using var workspace = new TestWorkspace();
+        string folder = Directory.CreateDirectory(Path.Combine(workspace.Root, "project")).FullName;
+        DesktopShellSession.CreateShortcut(workspace.Root, Path.Combine(Environment.SystemDirectory, "notepad.exe"));
+        string shortcut = Directory.GetFiles(workspace.Root, "*.lnk").Single();
+        DesktopShellSession.CreateShortcut(workspace.DataDirectory, folder);
+        nint data = CreateDataObject(workspace.Root, folder);
+        try
+        {
+            using var window = new NativeWindow("", 0x80000000, 0, new(0, 0, 120, 80), 0, (_, _, _) => null, _ => { });
+            Assert.False(DesktopShellSession.IsApplication(Directory.GetFiles(workspace.DataDirectory, "*.lnk").Single(), window.Handle));
+            Assert.True(DesktopShellSession.IsApplication(shortcut, window.Handle));
+            string? active = null;
+            int added = 0;
+            using var drop = new FileDropTarget(window.Handle, () => !local, _ => { }, (Win32.Point? _) => { },
+                allowed => allowed & 2, error => throw error, (_, allowed) => local ? allowed & 2 : null,
+                (_, _) => { added++; return true; }, _ => false, null);
+            Win32.Point center = new(50, 30), edge = new(80, 30);
+            drop.ConfigureApplicationDrop(point => point.Equals(center) ? shortcut : null, name => active = name);
+            ShellDropDescription.EnableDragText(data);
+            uint effect = 7;
+            Assert.Equal(0, drop.DragEnter(data, 1, center, ref effect));
+            Assert.Equal(shortcut, active);
+            Assert.Equal(0, drop.DragOver(1, edge, ref effect));
+            Assert.Null(active);
+            Assert.Equal(local ? 2u : 0u, effect);
+            Assert.Equal(0, drop.DragOver(1, center, ref effect));
+            Assert.Equal(shortcut, active);
+            Assert.Equal("使用 %1 打开", ReadDescription(data));
+            Assert.Equal(0, drop.DragOver(1, edge, ref effect));
+            Assert.Null(active);
+            Assert.Equal(local ? 2u : 0u, effect);
+            effect = 7;
+            Assert.Equal(0, drop.Drop(data, 0, edge, ref effect));
+            Assert.Equal(local ? 1 : 0, added);
+
+            var target = new RecordingDropTarget();
+            drop.ResolveApplication = _ => target;
+            effect = 7;
+            Assert.Equal(0, drop.DragEnter(data, 1, center, ref effect));
+            Assert.Equal(0, drop.Drop(data, 0, edge, ref effect));
+            Assert.Equal(0u, effect);
+            Assert.Equal(0u, target.DropKeys);
+            Assert.Null(active);
+
+            effect = 7;
+            Assert.Equal(0, drop.DragEnter(data, 1, center, ref effect));
+            Assert.Equal(0, drop.DragLeave());
+            Assert.Null(active);
+            Assert.Equal(0u, target.DropKeys);
+
+            effect = 7;
+            Assert.Equal(0, drop.DragEnter(data, 1, center, ref effect));
+            Assert.Equal(shortcut, active);
+            Assert.Equal(0, drop.Drop(data, 0, center, ref effect));
+            Assert.Equal(1u, target.DropKeys);
+            Assert.Null(active);
+            Assert.Equal(local ? 1 : 0, added);
+            Assert.True(Directory.Exists(folder));
+        }
+        finally { ComVtbl.Release(data); }
+    });
+
     private sealed class RecordingDropTarget : IFileDropTarget
     {
         public uint EnterKeys { get; private set; }
@@ -261,6 +330,7 @@ public sealed unsafe partial class DesktopShellDropTests
 
     private static void VerifyShellDrop()
     {
+        using var activation = new TestActivationContext();
         using var ole = new OleApartment();
         using var workspace = new TestWorkspace();
         string source = Path.Combine(workspace.Root, "drop-test.txt");
@@ -281,7 +351,8 @@ public sealed unsafe partial class DesktopShellDropTests
                 error => throw new InvalidOperationException("Failed to negotiate with the Shell drop target.", error),
                 point => point.Equals(applicationPoint) ? application : point.Equals(shortcutPoint) ? shortcut :
                     point.Equals(folderPoint) ? destination : null, null);
-            ShellDropDescription.EnableDragText(data);
+            ShellDragImage.InitializeSource(data, new(0, 0, 48, 48), new(20, 20),
+                (ink, _) => ink.Fill(new(0, 0, 48, 48), 0xFF2D67CD, 6));
 
             uint effect = 7;
             Assert.Equal(0, drop.DragEnter(data, 1, blankPoint, ref effect));
@@ -292,6 +363,15 @@ public sealed unsafe partial class DesktopShellDropTests
             Assert.Equal(0, drop.DragOver(1, shortcutPoint, ref effect));
             Assert.Equal(1u, effect);
             Assert.False(string.IsNullOrWhiteSpace(ReadDescription(data)));
+
+            bool layered = ShellDropDescription.IsShowingLayered(data);
+            for (int i = 0; i < 8; i++)
+            {
+                Assert.Equal(0, drop.DragOver(1, i % 2 == 0 ? applicationPoint : shortcutPoint, ref effect));
+                Assert.Equal(1u, effect);
+                Assert.Equal(layered, ShellDropDescription.IsShowingLayered(data));
+                Assert.False(string.IsNullOrWhiteSpace(ReadDescription(data)));
+            }
 
             // The pointer can leave an icon between the final hover notification and release.
             Assert.Equal(0, drop.Drop(data, 0, blankPoint, ref effect));

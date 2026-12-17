@@ -5,16 +5,15 @@ namespace DeskContainer.App;
 internal struct EdgeGlowFade
 {
     private const int DurationMs = 140;
-    private const int PulseMs = 300;
-    private const int PeakMs = 95;
-    private const int RestIntensity = 62;
+    private const int RiseMs = 95;
+    private const int StartIntensity = 78;
     private EdgeGlow? _edge;
     private long? _fadeStarted;
-    private long _pulseStarted;
-    private int _pulseFrom;
+    private long _riseStarted;
+    private int _riseFrom;
 
     public bool IsFading => _fadeStarted.HasValue;
-    public bool NeedsFrames(long now) => IsFading || (_edge is { Snapped: true } && now - _pulseStarted < PulseMs);
+    public bool NeedsFrames(long now) => IsFading || (_edge is { Snapped: true } && now - _riseStarted < RiseMs);
 
     public bool Set(EdgeGlow? edge, long now)
     {
@@ -24,8 +23,8 @@ internal struct EdgeGlowFade
             bool sameEdge = _edge is { } old && old.Partner == next.Partner && old.Side == next.Side;
             if (next.Snapped && (!sameEdge || _edge is not { Snapped: true } || IsFading))
             {
-                _pulseStarted = now;
-                _pulseFrom = sameEdge ? Math.Min(Sample(now)?.Intensity ?? RestIntensity, 85) : RestIntensity;
+                _riseStarted = now;
+                _riseFrom = sameEdge ? (Sample(now)?.Intensity ?? StartIntensity) : StartIntensity;
             }
             _edge = edge;
             _fadeStarted = null;
@@ -44,10 +43,8 @@ internal struct EdgeGlowFade
         if (_fadeStarted is not { } start)
         {
             if (!edge.Snapped) return edge;
-            long elapsed = Math.Max(0, now - _pulseStarted);
-            int intensity = elapsed < PeakMs
-                ? Ease(_pulseFrom, edge.Intensity, (double)elapsed / PeakMs)
-                : Ease(edge.Intensity, RestIntensity, (double)(elapsed - PeakMs) / (PulseMs - PeakMs));
+            long elapsed = Math.Max(0, now - _riseStarted);
+            int intensity = Ease(_riseFrom, edge.Intensity, (double)elapsed / RiseMs);
             return edge with { Intensity = intensity };
         }
         long remaining = DurationMs - (now - start);

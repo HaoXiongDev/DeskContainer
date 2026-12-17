@@ -10,11 +10,14 @@ namespace DeskContainer.App;
 internal sealed class GroupCompositionFrame : IDisposable
 {
     private readonly DesktopSurfaceWindow _surface;
-    private readonly ContainerVisual _card;
+    private readonly ContainerVisual _card, _snapLight, _dropLight;
+    private bool _breathing;
     private readonly CompositionRoundedRectangleGeometry _cardGeometry;
     private readonly CompositionGeometricClip _clip;
     private readonly SpriteVisual _body, _header, _horizontal, _vertical, _contact, _scrim;
     private readonly CompositionRadialGradientBrush _horizontalBrush, _verticalBrush, _contactBrush;
+    private readonly SpriteVisual _horizontalLine, _verticalLine;
+    private readonly CompositionRadialGradientBrush _horizontalLineBrush, _verticalLineBrush;
     private readonly CompositionColorBrush _scrimBrush;
     private readonly ShapeVisual _halo, _outline;
     private readonly CompositionSpriteShape _haloShape, _outlineShape;
@@ -86,8 +89,9 @@ internal sealed class GroupCompositionFrame : IDisposable
         _outlineBrush = compositor.CreateColorBrush();
         _body = Sprite(_bodyBrush);
         _header = Sprite(_headerBrush);
-        (_horizontal, _horizontalBrush) = Gradient();
-        (_vertical, _verticalBrush) = Gradient();
+        _snapLight = compositor.CreateContainerVisual();
+        (_horizontal, _horizontalBrush) = Gradient(_snapLight);
+        (_vertical, _verticalBrush) = Gradient(_snapLight);
         RefreshAccent();
         _pages = compositor.CreateContainerVisual();
         _card.Children.InsertAtTop(_pages);
@@ -96,39 +100,44 @@ internal sealed class GroupCompositionFrame : IDisposable
         _scrimBrush = compositor.CreateColorBrush();
         _scrim = Sprite(_scrimBrush);
         _ghost.Attach(_card);
-        (_contact, _contactBrush) = Gradient();
-        (_halo, _haloGeometry, _haloShape) = Outline(_haloBrush);
-        (_outline, _outlineGeometry, _outlineShape) = Outline(_outlineBrush);
+        _dropLight = compositor.CreateContainerVisual();
+        _card.Children.InsertAtTop(_dropLight);
+        (_contact, _contactBrush) = Gradient(_dropLight);
+        (_halo, _haloGeometry, _haloShape) = Outline(_haloBrush, _dropLight);
+        (_outline, _outlineGeometry, _outlineShape) = Outline(_outlineBrush, _card);
+        _card.Children.InsertAtTop(_snapLight);
+        (_horizontalLine, _horizontalLineBrush) = Gradient(_snapLight);
+        (_verticalLine, _verticalLineBrush) = Gradient(_snapLight);
         _badge.Attach(_card);
         _badgeBackGlyph.Attach(_badge.Visual);
         _badgeFrontGlyph.Attach(_badge.Visual);
         surface.Surface.Children.InsertAtTop(_card);
 
-        SpriteVisual Sprite(CompositionBrush brush)
+        SpriteVisual Sprite(CompositionBrush brush, ContainerVisual? parent = null)
         {
             var sprite = compositor.CreateSpriteVisual();
             sprite.Brush = brush;
-            _card.Children.InsertAtTop(sprite);
+            (parent ?? _card).Children.InsertAtTop(sprite);
             return sprite;
         }
 
-        (SpriteVisual, CompositionRadialGradientBrush) Gradient()
+        (SpriteVisual, CompositionRadialGradientBrush) Gradient(ContainerVisual parent)
         {
             var brush = compositor.CreateRadialGradientBrush();
             for (int i = 0; i < 4; i++) brush.ColorStops.Add(compositor.CreateColorGradientStop());
-            var sprite = Sprite(brush);
+            var sprite = Sprite(brush, parent);
             sprite.IsVisible = false;
             return (sprite, brush);
         }
 
-        (ShapeVisual, CompositionRoundedRectangleGeometry, CompositionSpriteShape) Outline(CompositionColorBrush brush)
+        (ShapeVisual, CompositionRoundedRectangleGeometry, CompositionSpriteShape) Outline(CompositionColorBrush brush, ContainerVisual parent)
         {
             var geometry = compositor.CreateRoundedRectangleGeometry();
             var shape = compositor.CreateSpriteShape(geometry);
             shape.StrokeBrush = brush;
             var visual = compositor.CreateShapeVisual();
             visual.Shapes.Add(shape);
-            _card.Children.InsertAtTop(visual);
+            parent.Children.InsertAtTop(visual);
             return (visual, geometry, shape);
         }
     }
@@ -139,7 +148,7 @@ internal sealed class GroupCompositionFrame : IDisposable
     public void Present(Win32.Rect canvas, float left, float top, float width, float height,
         int headerHeight, float progress, float radius, float opacity, uint body, uint header, uint border,
         float ghostProgress, float tabProgress,
-        float outlineThickness, uint haloColor, float haloThickness, float haloOpacity,
+        float outlineThickness,
         float regionLeft, float regionTop, float regionWidth, float regionHeight)
     {
         if (ghostProgress <= 0.001f)
@@ -181,13 +190,6 @@ internal sealed class GroupCompositionFrame : IDisposable
         if (tabProgress >= 1) _outgoing.Clear();
 
         _border = border;
-        _halo.IsVisible = haloColor != 0 && haloOpacity > 0.01f;
-        if (_halo.IsVisible)
-        {
-            _halo.Opacity = haloOpacity;
-            _haloBrush.Color = CompositionInk.ColorOf(haloColor);
-            UpdateOutline(_halo, _haloGeometry, _haloShape, width, height, haloThickness);
-        }
         UpdateOutline(_outline, _outlineGeometry, _outlineShape, width, height, outlineThickness);
 
         UpdateWindow(canvas, regionLeft, regionTop, regionWidth, regionHeight);
@@ -285,46 +287,101 @@ internal sealed class GroupCompositionFrame : IDisposable
 
     public void InvalidateGhost() => _ghostDirty = true;
 
-    public void SetSnapGlow(EdgeGlow? horizontal, EdgeGlow? vertical, float x, float y, float width, float height,
-        int depth)
+    // Pulse the light layers independently of drag geometry, so moving the pointer
+    // never restarts the cycle or forces the icon surfaces to redraw at rest.
+    public void SetBreathing(bool enabled)
     {
-        Draw(_horizontal, _horizontalBrush, horizontal);
-        Draw(_vertical, _verticalBrush, vertical);
-
-        void Draw(SpriteVisual target, CompositionRadialGradientBrush brush, EdgeGlow? glow)
+        if (_breathing == enabled) return;
+        _breathing = enabled;
+        if (!enabled)
         {
-            target.IsVisible = glow.HasValue;
+            _snapLight.StopAnimation(nameof(Visual.Opacity));
+            _dropLight.StopAnimation(nameof(Visual.Opacity));
+            _snapLight.Opacity = _dropLight.Opacity = 1;
+            return;
+        }
+
+        var compositor = _card.Compositor;
+        using var ease = compositor.CreateCubicBezierEasingFunction(new(0.42f, 0), new(0.58f, 1));
+        using var pulse = compositor.CreateScalarKeyFrameAnimation();
+        pulse.Duration = TimeSpan.FromMilliseconds(1600);
+        pulse.IterationBehavior = AnimationIterationBehavior.Forever;
+        pulse.InsertKeyFrame(0, 1);
+        pulse.InsertKeyFrame(0.5f, 0.48f, ease);
+        pulse.InsertKeyFrame(1, 1, ease);
+        _snapLight.StartAnimation(nameof(Visual.Opacity), pulse);
+        _dropLight.StartAnimation(nameof(Visual.Opacity), pulse);
+    }
+
+    public void SetSnapGlow(EdgeGlow? horizontal, EdgeGlow? vertical, float x, float y, float width, float height,
+        uint dpi, bool light)
+    {
+        _snapLight.Size = _dropLight.Size = new(width, height);
+        float thickness = LayoutScale.ToPixels(3, dpi);
+        float depth = LayoutScale.ToPixels(30, dpi);
+        Draw(_horizontal, _horizontalBrush, _horizontalLine, _horizontalLineBrush, horizontal);
+        Draw(_vertical, _verticalBrush, _verticalLine, _verticalLineBrush, vertical);
+
+        void Draw(SpriteVisual bloom, CompositionRadialGradientBrush bloomBrush,
+            SpriteVisual line, CompositionRadialGradientBrush lineBrush, EdgeGlow? glow)
+        {
+            bloom.IsVisible = line.IsVisible = glow.HasValue;
             if (glow is not { } edge) return;
-            float origin = IsVertical(edge.Side) ? y : x;
-            float along = (edge.Start + (edge.End - edge.Start) / 2f - origin);
-            Glow(target, brush, width, height, edge.Side, along, depth,
-                Math.Max(depth, (edge.End - edge.Start) * 0.65f), edge.Intensity * 0.0055f);
+            bool upright = IsVertical(edge.Side);
+            float start = edge.Start - (upright ? y : x);
+            float length = edge.End - edge.Start;
+            float half = length * 0.5f;
+            float strength = edge.Intensity / 100f;
+            Glow(bloom, bloomBrush, width, height, edge.Side, start + half, depth,
+                half, strength * 0.32f);
+
+            // Keep the luminous core on the shared edge, above the ordinary one-pixel outline.
+            float left = upright ? (edge.Side == GlowSide.Left ? 0 : width - thickness) : start;
+            float top = upright ? start : (edge.Side == GlowSide.Top ? 0 : height - thickness);
+            Place(line, left, top, upright ? thickness : length, upright ? length : thickness);
+            line.Opacity = strength;
+            Vector2 radius = upright ? new(thickness * 4, half) : new(half, thickness * 4);
+            if (light)
+                Gradient(lineBrush, line.Size / 2, radius, 0xFF0078D4, 0xDB0086D9, 0x74008BD9, 0x00008BD9);
+            else
+                Gradient(lineBrush, line.Size / 2, radius, 0xFF75D9FF, 0xE65CCBFF, 0x7752C3FA, 0x0052C3FA);
         }
     }
 
     public void SetDropFeedback(GroupDropCue cue, GroupContact? contact, float x, float y,
-        float width, float height, uint dpi, float progress,
+        float width, float height, uint dpi, float progress, float lift,
         int incomingCount, int totalCount, bool light)
     {
         if (cue != GroupDropCue.None) _lastCue = cue;
-        _contact.IsVisible = contact.HasValue;
+        // Keep the quieter add style through fade-out, even after the pointer leaves.
+        bool adding = _lastCue == GroupDropCue.Add;
+        _contact.IsVisible = !adding && contact.HasValue;
         uint accent = Accent(light);
-        var border = Vector4.Lerp(ToVector(_border), ToVector(accent), progress);
+        var border = Vector4.Lerp(ToVector(_border), ToVector(accent), adding ? 0.65f * progress : progress);
         _outlineBrush.Color = global::Windows.UI.Color.FromArgb((byte)border.W, (byte)border.X, (byte)border.Y, (byte)border.Z);
         static Vector4 ToVector(uint color) => new(color >> 16 & 255, color >> 8 & 255, color & 255, color >> 24);
         int Scale(int size) => LayoutScale.ToPixels(size, dpi);
-        if (contact is { } edge)
+        float haloOpacity = (adding ? 0.08f : 0.34f) * progress + 0.14f * lift;
+        _halo.IsVisible = haloOpacity > 0.01f;
+        if (_halo.IsVisible)
+        {
+            _halo.Opacity = haloOpacity;
+            _haloBrush.Color = CompositionInk.ColorOf(accent);
+            float thickness = Scale(4) + (adding ? 0 : Scale(3) * progress);
+            UpdateOutline(_halo, _haloGeometry, _haloShape, width, height, thickness);
+        }
+        if (!adding && contact is { } edge)
         {
             float origin = IsVertical(edge.Side) ? y : x;
             Glow(_contact, _contactBrush, width, height, edge.Side, (edge.Position - origin),
-                Scale(16), Scale(72), 0.14f * progress);
+                Scale(28), Scale(112), 0.76f * progress);
         }
 
         _scrim.IsVisible = progress > 0.01f;
         if (_scrim.IsVisible)
         {
             Place(_scrim, 0, 0, width, height);
-            _scrim.Opacity = 0.06f * progress;
+            _scrim.Opacity = (adding ? 0.025f : 0.06f) * progress;
             _scrimBrush.Color = CompositionInk.ColorOf(accent);
         }
 
@@ -425,11 +482,12 @@ internal sealed class GroupCompositionFrame : IDisposable
         Place(target, 0, 0, width, height);
         target.Opacity = Math.Clamp(opacity, 0, 1);
         Gradient(brush, center, vertical ? new(depth, spread) : new(spread, depth),
-            0xC8A8C7FAu, 0x668AB4F8u, 0x228AB4F8u, 0x008AB4F8u);
+            0xFFE1F5FFu, 0xB06FC9FFu, 0x443C9CFFu, 0x003C9CFFu);
     }
 
     public void Dispose()
     {
+        SetBreathing(false);
         _surface.Surface.Children.Remove(_card);
         Header.Dispose();
         Content.Dispose();
@@ -441,12 +499,18 @@ internal sealed class GroupCompositionFrame : IDisposable
         _badge.Dispose();
         _body.Dispose();
         _header.Dispose();
+        _horizontalLine.Dispose();
+        _verticalLine.Dispose();
+        _horizontalLineBrush.Dispose();
+        _verticalLineBrush.Dispose();
         _horizontal.Dispose();
         _vertical.Dispose();
         _contact.Dispose();
         _scrim.Dispose();
         _halo.Dispose();
         _outline.Dispose();
+        _snapLight.Dispose();
+        _dropLight.Dispose();
         _card.Dispose();
         _clip.Dispose();
         _cardGeometry.Dispose();

@@ -220,8 +220,21 @@ public sealed class CompositionInk
     public void DrawIcon(DesktopItemVisual icon, Win32.Rect bounds, float opacity = 1)
     {
         if (bounds.Width <= 0 || bounds.Height <= 0 || icon.IsInvalid || icon.IsClosed) return;
-        var size = (bounds.Width, bounds.Height);
         var variants = Icons.GetOrCreateValue(icon);
+        if (icon.ReliefPixels is { } pixels)
+        {
+            int side = (int)Math.Sqrt(pixels.Length / 4);
+            if (!variants.TryGetValue((side, side), out var rendered))
+            {
+                rendered = CreateBitmap(pixels, side, side, CanvasAlphaMode.Premultiplied);
+                variants.Add((side, side), rendered);
+            }
+            int pad = (int)Math.Round(bounds.Width * IconRelief.PaddingRatio);
+            DrawBitmap(rendered, new(bounds.Left - pad, bounds.Top - pad,
+                bounds.Width + 2 * pad, bounds.Height + 2 * pad), opacity);
+            return;
+        }
+        var size = (bounds.Width, bounds.Height);
         if (!variants.TryGetValue(size, out var bitmap))
         {
             bitmap = CreateBitmap(icon, size.Width, size.Height);

@@ -8,6 +8,7 @@ public sealed class DesktopItemVisual : SafeHandle
 {
     public string DisplayName { get; }
     public string TypeName { get; }
+    internal byte[]? ReliefPixels { get; set; }
     public nint Icon => DangerousGetHandle();
     public override bool IsInvalid => handle == 0;
 

@@ -32,6 +32,8 @@ public enum CollapseAnimationSpeed { Fast, Moderate }
 
 public enum GroupTheme { System, Light, Dark }
 
+public enum IconStyle { Native, Relief, Material }
+
 public sealed class GroupAppearanceSettings
 {
     public const int MaximumBackgroundTransparency = 100;
@@ -39,6 +41,7 @@ public sealed class GroupAppearanceSettings
     public const float TextShadowRadiusDip = 2;
 
     public GroupTheme Theme { get; init; }
+    public IconStyle IconStyle { get; init; }
     public GroupCornerStyle CornerStyle { get; init; }
     public int BackgroundTransparency { get; init; }
 
@@ -213,7 +216,7 @@ public static class AppSettingsStore
         if (!Enum.IsDefined(group.CornerStyle))
             throw new InvalidDataException("边框样式应为 Square、Small 或 Rounded。");
         var appearance = settings.ResolveAppearance();
-        if (!Enum.IsDefined(appearance.Theme) || !Enum.IsDefined(appearance.CornerStyle) ||
+        if (!Enum.IsDefined(appearance.IconStyle) || !Enum.IsDefined(appearance.Theme) || !Enum.IsDefined(appearance.CornerStyle) ||
             appearance.BackgroundTransparency is < 0 or > 100)
             throw new InvalidDataException("外观设置无效，背景透明度应为 0 至 100%。");
         if (settings.Groups.Any(pair => pair.Key == Guid.Empty || string.IsNullOrWhiteSpace(pair.Value?.Title)))

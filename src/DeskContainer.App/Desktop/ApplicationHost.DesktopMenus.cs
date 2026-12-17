@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using DeskContainer.Core;
 using DeskContainer.Windows;
 
@@ -126,10 +125,6 @@ internal sealed partial class ApplicationHost
         });
         actions.Add(id, () => RunOperation(() => RefreshTakeover(reload: true, refreshView: true)));
         Win32.InsertMenu(menu, position++, 0x400, id++, "刷新桌面图标");
-        actions.Add(id, ToggleNativeDesktop);
-        Win32.InsertMenu(menu, position++, 0x400, id++, "切换到 Windows 原生桌面");
-        actions.Add(id, () => Process.Start(new ProcessStartInfo("ms-settings:themes") { UseShellExecute = true })?.Dispose());
-        Win32.InsertMenu(menu, position++, 0x400, id++, "主题和桌面图标设置…");
         if (DesktopShellClipboard.HasFilePaths)
         {
             actions.Add(id, () => PasteDesktopFiles(MenuWindow.Handle));

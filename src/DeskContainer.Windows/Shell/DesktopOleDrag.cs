@@ -72,7 +72,7 @@ public sealed partial class DesktopDropTarget : IFileDropTarget, IDisposable
     private uint _dragButton;
     private bool _rejected;
     private bool _disposed;
-    private uint _allowed;
+    private uint _allowed, _lastEffect;
 
     public unsafe DesktopDropTarget(nint window, Func<nint, uint, uint?> localEffect,
         Func<nint, Win32.Point, bool> localDrop, Action<Exception> reportFailure)
@@ -120,6 +120,7 @@ public sealed partial class DesktopDropTarget : IFileDropTarget, IDisposable
             _allowed = effect;
             _dragButton = keys & MouseButtons;
             int result = UpdateTarget(keys, point, ref effect);
+            _lastEffect = effect;
             _dragImage.Enter(_window, data, point, effect);
             return result;
         }
@@ -131,8 +132,14 @@ public sealed partial class DesktopDropTarget : IFileDropTarget, IDisposable
         try
         {
             if (_dragButton == 0) _dragButton = keys & MouseButtons;
+            string? previous = _targetName;
+            bool rejected = _rejected, local = _useLocalLayout;
             int result = UpdateTarget(keys, point, ref effect);
-            _dragImage.Update(_window, _currentData, point, effect);
+            if (previous != _targetName || rejected != _rejected || local != _useLocalLayout || effect != _lastEffect)
+                _dragImage.Update(_window, _currentData, point, effect);
+            else
+                _dragImage.Over(point, effect);
+            _lastEffect = effect;
             return result;
         }
         catch (Exception ex) { return Fail(ex, ref effect); }
@@ -191,11 +198,8 @@ public sealed partial class DesktopDropTarget : IFileDropTarget, IDisposable
         uint? local = _localEffect(_currentData, effect);
         if (local == 0)
         {
-            if (_targetInitialized)
-            {
-                _dragImage.Leave();
-                LeaveTarget();
-            }
+            if (_targetInitialized) LeaveTarget();
+            _pendingItemName = null;
             Reject(ref effect);
             return 0;
         }
@@ -221,9 +225,7 @@ public sealed partial class DesktopDropTarget : IFileDropTarget, IDisposable
             return CompleteFeedback(0, keys, ref effect);
         }
 
-        // Re-enter the drag-image helper after the new Shell target supplies its description.
-        // Adjacent targets can have different text even when their selected effect is the same.
-        _dragImage.Leave();
+        // The helper belongs to the window. Only the child Shell target changes between icons.
         LeaveTarget();
         ShellDropDescription.Reset(_currentData);
         _rejected = false;
@@ -245,7 +247,7 @@ public sealed partial class DesktopDropTarget : IFileDropTarget, IDisposable
         return CompleteFeedback(_target.DragEnter(_currentData, keys, point, ref effect), keys, ref effect);
     }
 
-    private static unsafe IFileDropTarget ResolveShellTarget(nint window, string? name)
+    internal static unsafe IFileDropTarget ResolveShellTarget(nint window, string? name)
     {
         nint pointer = name is null ? DesktopShellSession.GetDesktopFolderDropTarget(window) :
             DesktopShellSession.GetItemDropTarget(name, window);
@@ -261,7 +263,7 @@ public sealed partial class DesktopDropTarget : IFileDropTarget, IDisposable
         return result;
     }
 
-    private static uint ChooseEffect(uint effects, uint keys)
+    internal static uint ChooseEffect(uint effects, uint keys)
     {
         const uint copy = 1, move = 2, link = 4;
         const uint shift = 4, control = 8, alt = 32;
@@ -312,7 +314,6 @@ public sealed partial class DesktopDropTarget : IFileDropTarget, IDisposable
     private void LeaveTarget()
     {
         _targetInitialized = false;
-        _pendingItemName = null;
         var previous = _target;
         _target = null;
         try { previous?.DragLeave(); }

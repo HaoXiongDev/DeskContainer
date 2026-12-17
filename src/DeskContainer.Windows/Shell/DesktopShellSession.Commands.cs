@@ -216,7 +216,28 @@ public sealed unsafe partial class DesktopShellSession
     public static nint GetDesktopFolderDropTarget(nint owner)
         => GetItemDropTarget(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), owner);
 
-    internal static nint GetItemDropTarget(string path, nint owner)
+    internal static nint GetItemDropTarget(string path, nint owner) =>
+        GetItemObject(path, owner, typeof(IFileDropTarget).GUID);
+
+    internal static bool IsApplication(string path, nint owner)
+    {
+        if (path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
+        {
+            // IShellLinkW::GetPath reads the stored target without resolving missing shortcuts.
+            nint link = GetItemObject(path, owner, new Guid("000214F9-0000-0000-C000-000000000046"));
+            try
+            {
+                var getPath = (delegate* unmanaged[Stdcall]<nint, char*, int, nint, uint, int>)(*(nint**)link)[3];
+                char* buffer = stackalloc char[260];
+                if (getPath(link, buffer, 260, 0, 0) != 0) return false;
+                path = new string(buffer);
+            }
+            finally { ComVtbl.Release(link); }
+        }
+        return path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && File.Exists(path);
+    }
+
+    private static nint GetItemObject(string path, nint owner, Guid iid)
     {
         int hr = DesktopShellItem.ParseDisplayName(path, 0, out nint pidl, 0, out _);
         if (hr < 0) throw new DesktopShellException("SHParseDisplayName", hr);
@@ -224,7 +245,7 @@ public sealed unsafe partial class DesktopShellSession
         {
             hr = SHBindToParent(pidl, in NativeMethods.IID_IShellFolder, out nint folder, out nint child);
             if (hr < 0) throw new DesktopShellException("SHBindToParent", hr);
-            try { return GetUiObject(folder, owner, 1, &child, typeof(IFileDropTarget).GUID); }
+            try { return GetUiObject(folder, owner, 1, &child, iid); }
             finally { ComVtbl.Release(folder); }
         }
         finally { ShellPidl.Free(pidl); }

@@ -17,7 +17,9 @@ public sealed class GroupSnap(IReadOnlyList<LayoutRect> neighbors, IReadOnlyList
         if (!GlowEnabled || _monitor is not { } monitor) return default;
 
         int gap = Scale(settings.GapDip, monitor.Dpi);
-        int range = Scale(Math.Max(6, settings.ReleaseDistanceDip), monitor.Dpi);
+        int distance = Scale(settings.SnapDistanceDip, monitor.Dpi);
+        int release = Scale(settings.ReleaseDistanceDip, monitor.Dpi);
+        int bestHorizontal = int.MaxValue, bestVertical = int.MaxValue;
         SnapGlow? horizontal = null, vertical = null;
         for (int index = 0; index < neighbors.Count; index++)
         {
@@ -37,17 +39,28 @@ public sealed class GroupSnap(IReadOnlyList<LayoutRect> neighbors, IReadOnlyList
         void Consider(ref SnapGlow? best, int index, GlowSide side, int separation, int start, int end)
         {
             int deviation = Math.Abs(separation - gap);
-            if (start >= end || separation < 0 || deviation >= range) return;
+            if (start >= end) return;
             bool acrossHorizontalGap = side is GlowSide.Left or GlowSide.Right;
             bool resizeAligned = (acrossHorizontalGap ? _resizeY : _resizeX)?.NeighborIndex == index;
             if (_resizing && !resizeAligned) return;
-            int intensity = resizeAligned ? 100 : 100 * (range - deviation) / range;
-            if (best is null || intensity > best.Value.Edge.Intensity)
+
+            // Dragging follows the pointer until release, so compare the proposed snap position
+            // with the lock even when the visible edge still overlaps its neighbor slightly.
+            bool locked = !_resizing && side switch
             {
-                bool snapped = resizeAligned || (deviation == 0 && (acrossHorizontalGap
-                    ? _snappedX == bounds.Left : _snappedY == bounds.Top));
-                best = new SnapGlow(index, new EdgeGlow(side, start, end, intensity, snapped));
-            }
+                GlowSide.Left => _snappedX == neighbors[index].Right + gap,
+                GlowSide.Right => _snappedX == neighbors[index].Left - gap - bounds.Width,
+                GlowSide.Top => _snappedY == neighbors[index].Bottom + gap,
+                _ => _snappedY == neighbors[index].Top - gap - bounds.Height,
+            };
+            int range = locked || resizeAligned ? release : distance;
+            if (deviation > range) return;
+            ref int nearest = ref (acrossHorizontalGap ? ref bestHorizontal : ref bestVertical);
+            int priority = locked || resizeAligned ? -1 : deviation;
+            if (priority >= nearest) return;
+            nearest = priority;
+            int intensity = resizeAligned ? 100 : 100 - 16 * deviation / Math.Max(1, range);
+            best = new SnapGlow(index, new EdgeGlow(side, start, end, intensity, resizeAligned || (locked && deviation == 0)));
         }
     }
 

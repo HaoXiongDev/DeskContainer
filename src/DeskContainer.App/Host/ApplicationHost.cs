@@ -322,11 +322,6 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
 
     private bool PlaceGroupsAboveDesktop()
     {
-        if (_nativeDesktopMode)
-        {
-            foreach (var group in _groups) Win32.ShowWindow(group.Handle, 0);
-            return true;
-        }
         nint below = _desktopRoot;
         bool placed = true;
         foreach (var layer in _desktopLayers)
@@ -471,6 +466,8 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                 SetStatus(error.Message, notify: true, exception: error);
                 return;
             }
+            bool styleChanged = settings.ResolveAppearance().IconStyle != _appearance.IconStyle;
+            if (styleChanged && Busy) return;
             bool collapseChanged = settings.EnableCollapse != _settings.EnableCollapse;
             _settings = settings;
             _appearance = settings.ResolveAppearance();
@@ -490,6 +487,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                 if (collapseChanged) group.SetBounds(BoundsFor(group.Anchor, group.Tabs));
             }
             if (collapseChanged) PlaceGroupsAboveDesktop();
+            if (styleChanged) RunOperation(() => RefreshItems(), allowReadOnly: true);
             return;
         }
         bool light = _appearance.IsLight(DesktopAppearance.IsSystemLight);
@@ -664,10 +662,8 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
             {
                 Win32.AppendMenu(menu, 1, 0, Busy ? "正在处理桌面操作…" : _status);
                 Win32.AppendMenu(menu, 0x800, 0, null);
-                Item("创建分组", CreateGroup, editable && !_nativeDesktopMode);
-                Item(_nativeDesktopMode ? "恢复 DeskContainer 桌面" : "切换到 Windows 原生桌面",
-                    ToggleNativeDesktop, !Busy && !_closing && !_closeRequested && (!_nativeDesktopMode || !ReadOnly));
-                if (!_takeoverActive && !_nativeDesktopMode) Item("重新连接桌面", ReconnectDesktop, !Busy && !ReadOnly);
+                Item("创建分组", CreateGroup, editable);
+                if (!_takeoverActive) Item("重新连接桌面", ReconnectDesktop, !Busy && !ReadOnly);
                 if (_takeoverActive && _takeoverRead is not null)
                     Item("检查未找到的布局图标…", () => RunOperation(async () => await ReviewMissing(await ReadTakeover(), force: true)), editable);
                 Item("设置…", OpenSettings);

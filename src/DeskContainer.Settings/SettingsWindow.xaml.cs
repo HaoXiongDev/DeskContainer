@@ -56,6 +56,7 @@ public sealed partial class SettingsWindow : Window
         [
             new("背景透明度", "透明度 预览 背景 半透明", 0, RowOpacity, BackgroundTransparency),
             new("主题", "主题 外观 浅色 深色 自动 跟随系统", 0, RowTheme, ThemeSelector),
+            new("图标样式", "桌面 分组 原生 重绘 质感 立体 外观", 0, RowIconStyle, IconStyleSelector),
             new("圆角样式", "圆角 直角 边框", 0, RowCorner, CornerStyleSegmented),
             new("启用边缘吸附", "吸附 对齐 边缘 布局", 1, RowSnap, SnapEnabled),
             new("显示吸附光效", "光效 高亮 吸附", 1, GlowRow, GlowEnabled),
@@ -221,6 +222,7 @@ public sealed partial class SettingsWindow : Window
 
             var appearance = settings.ResolveAppearance();
             _theme = appearance.Theme;
+            IconStyleSelector.SelectedIndex = (int)appearance.IconStyle;
             CornerStyleSegmented.SelectedIndex = GroupAppearanceSettings.GetCornerRadiusDip(appearance.CornerStyle) > 0 ? 0 : 1;
             BackgroundTransparency.Value = GroupAppearanceSettings.ClampBackgroundTransparency(appearance.BackgroundTransparency);
         });
@@ -269,6 +271,17 @@ public sealed partial class SettingsWindow : Window
         }
 
         return true;
+    }
+
+    private void OnIconStyleChanged(object sender, SelectionChangedEventArgs args)
+    {
+        int index = ((ComboBox)sender).SelectedIndex;
+        if (IsSuppressed || index < 0) return;
+        var previous = _currentSettings.ResolveAppearance().IconStyle;
+        if (index == (int)previous) return;
+        int transparency = FlushPendingTransparencyValue();
+        if (!TryPersist(current => WithAppearance(current, iconStyle: (IconStyle)index, transparency: transparency)))
+            RunSuppressed(() => IconStyleSelector.SelectedIndex = (int)previous);
     }
 
     private void OnCornerStyleChanged(object sender, SelectionChangedEventArgs args)
@@ -996,6 +1009,7 @@ public sealed partial class SettingsWindow : Window
     private static AppSettings WithAppearance(
         AppSettings current,
         GroupTheme? theme = null,
+        IconStyle? iconStyle = null,
         GroupCornerStyle? cornerStyle = null,
         int? transparency = null)
     {
@@ -1008,6 +1022,7 @@ public sealed partial class SettingsWindow : Window
             Appearance = new GroupAppearanceSettings
             {
                 Theme = theme ?? previous.Theme,
+                IconStyle = iconStyle ?? previous.IconStyle,
                 CornerStyle = cornerStyle ?? previous.CornerStyle,
                 BackgroundTransparency = transparency ?? previous.BackgroundTransparency,
             },

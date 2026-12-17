@@ -92,7 +92,9 @@ public sealed class GroupSnapTests
     public void GlowRetainsOverlapAndIdentifiesSnappedEdges()
     {
         var snap = new GroupSnap([new(100, 115, 200, 180), new(90, 15, 400, 79)], [Primary], new());
-        var approaching = snap.GetGlow(snap.Apply(new(319, 113, 160, 140)));
+        var raw = new LayoutRect(316, 140, 160, 140);
+        snap.Apply(raw);
+        var approaching = snap.GetGlow(raw);
         var snapped = snap.GetGlow(snap.Apply(new(311, 105, 160, 140)));
 
         Assert.InRange(approaching.Horizontal!.Value.Edge.Intensity, 1, 99);
@@ -100,6 +102,33 @@ public sealed class GroupSnapTests
         Assert.Equal(new SnapGlow(0, new EdgeGlow(GlowSide.Left, 115, 240, 100, Snapped: true)), snapped.Horizontal);
         Assert.Equal(new SnapGlow(1, new EdgeGlow(GlowSide.Top, 306, 466, 100, Snapped: true)), snapped.Vertical);
         Assert.Equal(GlowSide.Right, snapped.Horizontal!.Value.Edge.Opposite.Side);
+    }
+
+    [Theory]
+    [InlineData(317, false)]
+    [InlineData(316, true)]
+    [InlineData(296, true)]
+    [InlineData(295, false)]
+    public void GlowStartsAtSnapDistanceBeforeRelease(int left, bool visible)
+    {
+        var snap = new GroupSnap([new(100, 100, 200, 180)], [Primary], new());
+        var raw = new LayoutRect(left, 140, 160, 140);
+        snap.Apply(raw);
+        var glow = snap.GetGlow(raw).Horizontal;
+        Assert.Equal(visible, glow.HasValue);
+        if (visible) Assert.InRange(glow!.Value.Edge.Intensity, 80, 100);
+    }
+
+    [Fact]
+    public void GlowFollowsTheLockedEdgeUntilRelease()
+    {
+        var snap = new GroupSnap([new(100, 100, 200, 180)], [Primary], new());
+        foreach (int left in new[] { 316, 322, 323 })
+        {
+            var raw = new LayoutRect(left, 140, 160, 140);
+            snap.Apply(raw);
+            Assert.Equal(left <= 322, snap.GetGlow(raw).Horizontal.HasValue);
+        }
     }
 
     [Fact]
@@ -194,18 +223,33 @@ public sealed class GroupSnapTests
     }
 
     [Fact]
-    public void SnappedEdgePulsesOnceAndReleaseFadesFromItsCurrentBrightness()
+    public void ReenteringDuringFadeResumesAtVisibleStrength()
+    {
+        var fade = new EdgeGlowFade();
+        var edge = new EdgeGlow(GlowSide.Right, 30, 230, 100, Snapped: true);
+        fade.Set(edge, 0);
+        fade.Set(null, 200);
+        int? halfway = fade.Sample(270)?.Intensity;
+        Assert.Equal(50, halfway);
+        fade.Set(edge, 270);
+        Assert.Equal(halfway, fade.Sample(270)?.Intensity);
+        Assert.Equal(100, fade.Sample(365)?.Intensity);
+        Assert.False(fade.NeedsFrames(365));
+    }
+
+    [Fact]
+    public void SnappedEdgeHoldsFullStrengthForCompositorAndFadesOnRelease()
     {
         var fade = new EdgeGlowFade();
         var edge = new EdgeGlow(GlowSide.Left, 100, 240, 100, Snapped: true);
         fade.Set(edge, 100);
         Assert.Equal(100, fade.Sample(195)?.Intensity);
         fade.Set(edge with { End = 230 }, 200);
-        Assert.Equal(62, fade.Sample(400)?.Intensity);
+        Assert.Equal(100, fade.Sample(400)?.Intensity);
         Assert.False(fade.NeedsFrames(400));
 
         fade.Set(null, 410);
-        Assert.Equal(31, fade.Sample(480)?.Intensity);
+        Assert.Equal(50, fade.Sample(480)?.Intensity);
         Assert.Null(fade.Sample(550));
     }
 }

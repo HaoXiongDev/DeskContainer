@@ -142,6 +142,19 @@
                   </StackPanel>
                 </Grid>
               </Border>
+              <Border x:Name="RowIconStyle" Style="{StaticResource SettingCard}">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+                  <StackPanel VerticalAlignment="Center" Spacing="3">
+                    <TextBlock Text="图标样式" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                    <TextBlock Text="桌面和分组共用。重绘添加轻微浮雕，质感加强高光和阴影。" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                  </StackPanel>
+                  <ComboBox Grid.Column="1" x:Name="IconStyleSelector" AutomationProperties.Name="图标样式" MinWidth="128" VerticalAlignment="Center" SelectionChanged="OnIconStyleChanged">
+                    <ComboBoxItem Content="原生" />
+                    <ComboBoxItem Content="重绘" />
+                    <ComboBoxItem Content="质感" />
+                  </ComboBox>
+                </Grid>
+              </Border>
               <Border x:Name="RowCorner" Style="{StaticResource SettingCard}">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
                   <StackPanel VerticalAlignment="Center" Spacing="3">
