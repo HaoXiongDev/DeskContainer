@@ -11,22 +11,16 @@ internal sealed partial class GroupWindow
     private GroupMotion _reflow = new(1), _press, _open;
     private string? _openItem;
 
+    private (string? Application, string? Before) DropAt(Win32.Point screen) => HitTest(screen) == 0
+        ? _grid.DropAt(ContentPoint(CardPoint(screen)), Client, _visibleMembers, Scale) : default;
+
+    internal string? InsertBeforeAt(Win32.Point screen) => DropAt(screen).Before;
+
     private string? ApplicationAt(Win32.Point screen)
     {
-        if (ItemAt(screen) is not { } name ||
-            !(name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)) ||
-            _actions.DraggedDesktopNames?.Contains(name, StringComparer.OrdinalIgnoreCase) == true) return null;
-        var point = ContentPoint(CardPoint(screen));
-        var cell = _grid.CellAt(point, Client, _visibleMembers.Count, Scale);
-        var icon = GroupItemGrid.IconBounds(cell, _grid.Layout.Geometry.IconSize, Scale);
-        return InApplicationCenter(icon, point) ? name : null;
-    }
-
-    internal static bool InApplicationCenter(Win32.Rect icon, Win32.Point point)
-    {
-        int inset = (int)MathF.Round(icon.Width * 0.15f);
-        return point.X >= icon.Left + inset && point.X < icon.Right - inset &&
-            point.Y >= icon.Top + inset && point.Y < icon.Bottom - inset;
+        string? name = DropAt(screen).Application;
+        return name is not null && _actions.DraggedDesktopNames?.Contains(name, StringComparer.OrdinalIgnoreCase) != true
+            ? name : null;
     }
 
     private string? ShowApplicationDrop(string? name)

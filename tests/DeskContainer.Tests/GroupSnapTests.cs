@@ -9,15 +9,27 @@ public sealed class GroupSnapTests
 {
     private static readonly LayoutMonitor Primary = new("primary", new(0, 0, 1000, 800), 96, true);
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void HorizontalResizeHasNoCanvasOffsetOrExtraWidthAtRelease(bool fromLeft)
+    [Fact]
+    public void LeftResizeKeepsCanvasStationaryAtSnappedRightEdge()
+    {
+        var reserve = new Win32.Rect(-4, 214, 1480, 232);
+        var canvas = reserve;
+        foreach (int width in new[] { 504, 328, 482, 350, 397 })
+        {
+            var card = new Win32.Rect(1476 - width, 214, width, 232);
+            canvas = GroupWindow.ReserveResizeCanvas(canvas, card);
+            Assert.Equal(reserve, canvas);
+            Assert.Equal(canvas.Width, card.Left - canvas.Left + card.Width);
+        }
+    }
+
+    [Fact]
+    public void RightResizeTracksCardWidthWithoutExtraCanvas()
     {
         var canvas = new Win32.Rect(1079, 214, 397, 232);
         foreach (int width in new[] { 504, 328, 482, 350, 397 })
         {
-            var card = new Win32.Rect(fromLeft ? 1476 - width : 1079, 214, width, 232);
+            var card = new Win32.Rect(1079, 214, width, 232);
             canvas = GroupWindow.ReserveResizeCanvas(canvas, card);
             Assert.Equal(card, canvas);
         }

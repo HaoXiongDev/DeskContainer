@@ -388,7 +388,7 @@ internal sealed partial class ApplicationHost
 
     private Task MoveTakeoverIcon(string name, GroupWindow? target, Win32.Point point)
     {
-        string? before = target?.MemberAt(point);
+        string? before = target?.InsertBeforeAt(point);
         var next = LayoutStore.Copy(_layout);
         if (DesktopTakeoverLayout.MoveReference(next, target?.Group.Id, name, before))
         {

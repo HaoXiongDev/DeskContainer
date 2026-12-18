@@ -226,10 +226,11 @@ internal sealed partial class GroupWindow
             ? open ? GroupMotion.Fast : GroupMotion.Feedback
             : open ? GroupMotion.Normal : GroupMotion.Fast;
 
-    // Keep the vertical reserve for adjacent rows. Horizontal layout reflows with
-    // the width, so the HWND must share its origin and width even before release.
+    // Moving the HWND and resizing the composition visual can land on different
+    // frames. Keep the reserved origin and reflow content at the card width.
     internal static Win32.Rect ReserveResizeCanvas(Win32.Rect canvas, Win32.Rect card)
     {
+        card.Left = Math.Min(canvas.Left, card.Left);
         card.Top = Math.Min(canvas.Top, card.Top);
         card.Bottom = Math.Max(canvas.Bottom, card.Bottom);
         return card;
@@ -298,9 +299,9 @@ internal sealed partial class GroupWindow
         // Include the transformed card in the HWND region. The window procedure
         // still hit-tests against the rounded interaction geometry.
         bool resizing = _resizeCanvas.HasValue;
-        float regionLeft = resizing ? 0 : left - canvas.Left;
+        float regionLeft = left - canvas.Left;
         float regionTop = resizing ? 0 : y - canvas.Top;
-        float regionWidth = resizing ? canvas.Width : cardW;
+        float regionWidth = cardW;
         float regionHeight = resizing ? canvas.Height : cardH;
         _compositionFrame.Present(canvas, left - canvas.Left, y - canvas.Top, cardW, cardH,
             header, progress, radius, _opacity.Value, bodyColor,

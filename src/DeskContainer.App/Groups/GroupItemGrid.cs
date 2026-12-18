@@ -13,6 +13,7 @@ internal sealed class GroupItemGrid(Func<string, DesktopItemVisual?> findVisual,
     public bool IsAnimating => IsScrolling || _fade != _fadeTarget;
     public bool IsScrolling => _offset != _target;
     internal int Offset => (int)MathF.Round(_offset);
+    private readonly Dictionary<string, int> _applicationHeights = new(StringComparer.OrdinalIgnoreCase);
     private readonly DesktopSelectionTheme _selectionTheme = new();
     public string? Selected { get; private set; }
     public Metrics Layout { get; set; } = metrics;
@@ -31,6 +32,7 @@ internal sealed class GroupItemGrid(Func<string, DesktopItemVisual?> findVisual,
         _offset = _target = 0;
         _fade = _fadeTarget = default;
         _hasViewport = false;
+        _applicationHeights.Clear();
     }
 
     public Win32.Point Fit(int count, Win32.Rect client, Win32.Rect workArea, Func<int, int> scale) =>
@@ -125,10 +127,30 @@ internal sealed class GroupItemGrid(Func<string, DesktopItemVisual?> findVisual,
             ink.Fill(new(thumb.Left, thumb.Top - header, thumb.Width, thumb.Height), 0xFF909192, scale(1));
     }
 
+    internal (string? Application, string? Before) DropAt(Win32.Point point, Win32.Rect client,
+        IReadOnlyList<string> members, Func<int, int> scale)
+    {
+        var viewport = Viewport(client, members.Count, scale);
+        int index = viewport.Hit(point.ToLayout());
+        if (index < 0) return default;
+        string name = members[index];
+        var cell = viewport.CellBounds(index);
+        if (!_applicationHeights.TryGetValue(name, out int height) || point.Y >= cell.Top + height)
+            return (null, name);
+
+        // Reserve both sides for insertion, keeping the full selection height.
+        int inset = (int)MathF.Round(cell.Width * 0.15f);
+        if (point.X < cell.Left + inset) return (null, name);
+        if (point.X >= cell.Right - inset)
+            return (null, index + 1 < members.Count ? members[index + 1] : null);
+        return (name, name);
+    }
+
     private void PaintRows(CompositionInk ink, GroupGridViewport viewport, IReadOnlyList<string> members,
         Func<int, int> scale, int header, string? insertBefore, uint dpi,
         Func<string, ItemPose>? itemAnimator)
     {
+        _applicationHeights.Clear();
         for (int index = viewport.FirstIndex; index < viewport.EndIndex; index++)
         {
             string name = members[index];
@@ -145,11 +167,16 @@ internal sealed class GroupItemGrid(Func<string, DesktopItemVisual?> findVisual,
                 continue;
             }
             bool selected = string.Equals(name, Selected, StringComparison.OrdinalIgnoreCase);
-            PaintIcon(ink, cell, Layout, scale, name, findVisual(name),
+            bool candidate = name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
+                name.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase);
+            var area = PaintIcon(ink, cell, Layout, scale, name, findVisual(name),
+                measureHitArea: candidate,
                 opacity: anim?.Opacity ?? 1f,
                 highlight: anim?.Highlight ?? 0u,
                 selection: selected ? (_selectionTheme, dpi) : null,
                 iconScale: anim?.Scale ?? 1f);
+            // Keep the target stable while the icon scales or the reorder preview moves.
+            if (candidate) _applicationHeights[name] = area.SelectionHeight;
             if (string.Equals(name, insertBefore, StringComparison.OrdinalIgnoreCase))
                 ink.Fill(new(cell.Left, cell.Top + scale(3), scale(2), cell.Height - scale(6)), 0xFF2978DC);
         }
@@ -159,6 +186,7 @@ internal sealed class GroupItemGrid(Func<string, DesktopItemVisual?> findVisual,
 
     internal readonly record struct IconHitArea(LayoutRect Icon, LayoutRect Caption)
     {
+        public int SelectionHeight { get; init; }
         public bool Contains(GridPoint point) => Icon.Contains(point) || Caption.Contains(point);
     }
 
@@ -170,19 +198,12 @@ internal sealed class GroupItemGrid(Func<string, DesktopItemVisual?> findVisual,
         string label = visual?.DisplayName ?? Path.GetFileName(name);
         var text = new Win32.Rect(cell.Left + scale(CaptionSidePaddingDip), cell.Top + size + scale(4), cell.Width - scale(2 * CaptionSidePaddingDip),
             labelLines * metrics.Font.LineHeight);
-        var caption = measureHitArea || selection is not null ? ink.MeasureIconCaption(label, text, metrics.Font) : default;
-        uint foreground = 0xFFFFFFFF;
-        if (selection is { } native)
-        {
-            int bottom = Math.Min(cell.Bottom, text.Top + caption.Height + scale(3));
-            foreground = native.Theme.Draw(ink, new(cell.Left, cell.Top, cell.Width, bottom - cell.Top), native.Dpi);
-        }
-        if (highlight != 0)
-        {
-            int labelHeight = ink.MeasureWrappedTextHeight(label, text, metrics.Font);
-            int bottom = Math.Min(cell.Bottom, text.Top + labelHeight + scale(3));
-            ink.Fill(new(cell.Left, cell.Top, cell.Width, bottom - cell.Top), highlight, scale(3));
-        }
+        var caption = measureHitArea || selection is not null || highlight != 0
+            ? ink.MeasureIconCaption(label, text, metrics.Font) : default;
+        int bottom = Math.Min(cell.Bottom, text.Top + caption.Height + scale(3));
+        var bounds = new Win32.Rect(cell.Left, cell.Top, cell.Width, bottom - cell.Top);
+        uint foreground = selection is { } native ? native.Theme.Draw(ink, bounds, native.Dpi) : 0xFFFFFFFF;
+        if (highlight != 0) ink.Fill(bounds, highlight, scale(3));
         var icon = IconBounds(cell, size, scale);
         if (MathF.Abs(iconScale - 1f) > 0.01f)
         {
@@ -198,7 +219,7 @@ internal sealed class GroupItemGrid(Func<string, DesktopItemVisual?> findVisual,
             : foreground;
         ink.DrawText(label, text, metrics.Font.PixelSize, metrics.Font.Weight, textColor,
             centered: true, wrap: true, shadow: scale(1), family: metrics.Font.Family, lineHeight: metrics.Font.LineHeight);
-        return measureHitArea ? new(icon.ToLayout(), caption.ToLayout()) : default;
+        return measureHitArea ? new(icon.ToLayout(), caption.ToLayout()) { SelectionHeight = bounds.Height } : default;
     }
 
     public static Win32.Rect IconBounds(Win32.Rect cell, int size, Func<int, int> scale) =>

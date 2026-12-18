@@ -206,7 +206,7 @@ internal sealed partial class GroupWindow : IDisposable
 
     private void PreviewInsertion(Win32.Point? point)
     {
-        string? before = point is { } screen ? MemberAt(screen) : null;
+        string? before = point is { } screen ? InsertBeforeAt(screen) : null;
         string? moving = point.HasValue && _actions.DraggedDesktopNames is [var name] &&
             _visibleMembers.Contains(name, StringComparer.OrdinalIgnoreCase) ? name : null;
         if (string.Equals(_insertBefore, before, StringComparison.OrdinalIgnoreCase) &&
@@ -293,7 +293,14 @@ internal sealed partial class GroupWindow : IDisposable
             _snap.Settle();
         }
         _beforeDrag = ExpandedBounds;
-        if (_dragHit >= 10) _resizeCanvas = Bounds;
+        if (_dragHit >= 10)
+        {
+            var canvas = Bounds;
+            if (_dragHit is 10 or 13 or 16 &&
+                DesktopCoordinates.GetWorkArea(Handle, _pointerOrigin) is { } work)
+                canvas.Left = Math.Min(canvas.Left, work.Left - (_pointerOrigin.X - canvas.Left));
+            _resizeCanvas = canvas;
+        }
         CaptureDrag();
         if (MovingWindow) Invalidate();
     }

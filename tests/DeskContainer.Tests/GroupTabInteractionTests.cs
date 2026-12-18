@@ -36,15 +36,32 @@ public sealed partial class GroupTabInteractionTests
         await result.Task.WaitAsync(TimeSpan.FromSeconds(45));
     }
 
-    [Fact]
-    public void ApplicationHotspotExcludesIconEdgesAndCaption()
+    private static void VerifyApplicationHotspot(DesktopIconFont font)
     {
-        Win32.Rect icon = new(100, 200, 60, 60);
-        Assert.True(GroupWindow.InApplicationCenter(icon, new(109, 209)));
-        Assert.True(GroupWindow.InApplicationCenter(icon, new(150, 250)));
-        Assert.False(GroupWindow.InApplicationCenter(icon, new(108, 230)));
-        Assert.False(GroupWindow.InApplicationCenter(icon, new(151, 230)));
-        Assert.False(GroupWindow.InApplicationCenter(icon, new(130, 265)));
+        var grid = new GroupItemGrid(_ => null, GroupItemGrid.Metrics.Create(48, 96, font));
+        Win32.Rect client = new(0, 0, 400, 240);
+        string[] names = ["A.lnk", "long application name.EXE", "C.txt"];
+        var viewport = grid.Viewport(client, names.Length, x => x);
+        using var canvas = new CompositionCanvas();
+        canvas.Draw(client.Width, client.Height, ink => grid.Paint(ink, client, names, x => x, 40, null, 96));
+        (string? Application, string? Before) Drop(int index, int x, int y)
+        {
+            var cell = viewport.CellBounds(index);
+            return grid.DropAt(new(cell.Left + x, cell.Top + y), client, names, value => value);
+        }
+
+        const int inset = 11; // 15% of the 76-pixel cell at 96 DPI.
+        int width = viewport.CellWidth;
+        Assert.Null(Drop(0, inset - 1, 24).Application);
+        Assert.Equal(names[0], Drop(0, inset - 1, 24).Before);
+        Assert.Equal(names[0], Drop(0, inset, 0).Application);
+        Assert.Equal(names[0], Drop(0, width - inset - 1, 54 + font.LineHeight).Application);
+        Assert.Null(Drop(0, width - inset, 52).Application);
+        Assert.Equal(names[1], Drop(0, width - inset, 52).Before);
+        Assert.Null(Drop(0, inset, -1).Application);
+        Assert.Null(Drop(0, inset, 55 + font.LineHeight).Application);
+        Assert.Equal(names[1], Drop(1, inset, 55 + font.LineHeight).Application);
+        Assert.Null(Drop(2, width / 2, 24).Application);
     }
 
     private static void VerifyViewportAlpha()
@@ -108,6 +125,7 @@ public sealed partial class GroupTabInteractionTests
             new(180, 190, 530, 260), new(), true);
         Assert.NotEqual((nuint)0, GetClassLongPtr(first.Handle, -26) & 0x0008); // GCL_STYLE / CS_DBLCLKS
         VerifyIconsAtMultipleOffsets();
+        VerifyApplicationHotspot(font);
         VerifyViewportAlpha();
         VerifyFirstCaptionLineIsVisible();
         VerifyDisplayRefresh(first);

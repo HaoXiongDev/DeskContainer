@@ -517,7 +517,7 @@ internal sealed partial class ApplicationHost
             _takeoverRead is not { } read || move.Names.Any(name => !read.Items.ContainsKey(name))) return false;
         if (group is null && _layout.AutoArrangeLooseIcons && move.Names.All(name =>
             _desktopSelection.Cells.Any(cell => DesktopNames.Equals(cell.Name, name)))) return false;
-        _desktopDrop = new(group?.Group.Id, group?.MemberAt(point), point);
+        _desktopDrop = new(group?.Group.Id, group?.InsertBeforeAt(point), point);
         return true;
     }
 
