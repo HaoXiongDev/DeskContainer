@@ -51,6 +51,7 @@ internal sealed partial class ApplicationHost
         StoreBounds(liveGroup, visibleBounds);
         if (!ReferenceEquals(liveGroup, target.Anchor)) StoreBounds(target.Anchor, visibleBounds);
         if (!target.ExpandedBounds.Equals(visibleBounds)) target.SetBounds(visibleBounds);
+        if (_weather is not null) PlaceGroupsAboveDesktop();
         if (_overlayCandidate is not null || _stackFront is not null) RefreshGroupOverlap();
 
         void StoreBounds(DesktopGroup anchor, Win32.Rect rectangle)

@@ -62,6 +62,23 @@ public sealed class AppSettingsTests
     }
 
     [Fact]
+    public void WeatherDefaultsOffAndSurvivesGroupTitleChanges()
+    {
+        using var workspace = new TestWorkspace();
+        string path = Path.Combine(workspace.Root, AppSettingsStore.FileName);
+        File.WriteAllText(path, "{}");
+        var legacy = AppSettingsStore.LoadOrCreate(workspace.Root, out _);
+        Assert.False(legacy.WeatherEnabled);
+        Assert.Equal("上海", legacy.WeatherCity);
+
+        AppSettingsStore.Update(path, _ => new AppSettings { WeatherEnabled = true, WeatherCity = "杭州" });
+        AppSettingsStore.Update(path, current => current.WithGroupTitle(Guid.NewGuid(), "Work"));
+        var saved = AppSettingsStore.LoadOrCreate(workspace.Root, out _);
+        Assert.True(saved.WeatherEnabled);
+        Assert.Equal("杭州", saved.WeatherCity);
+    }
+
+    [Fact]
     public void LaunchAtSignInDefaultsOffForOldFilesAndRoundTripsWhenEnabled()
     {
         using var workspace = new TestWorkspace();

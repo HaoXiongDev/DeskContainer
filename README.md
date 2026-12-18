@@ -14,6 +14,14 @@ DeskContainer 是一个 Windows 桌面图标整理工具。它把桌面上的文
 - 在深色、浅色和跟随系统主题之间切换，并预览分组背景透明度。
 - 退出后恢复 Explorer 对桌面图标的绘制，恢复进程也会处理主程序异常退出。
 
+## 天气组件
+
+在「设置 → 常规」开启天气组件。组件启动时和之后每 10 分钟获取一次 Windows 系统位置，将经纬度四舍五入至小数点后两位后发送给 [Open-Meteo](https://open-meteo.com/) 查询天气。同时使用相同精度的坐标向 [BigDataCloud](https://www.bigdatacloud.com/docs/article/why-is-reverse-geocoding-api-free) 反查城市名。坐标不变时复用已查到的城市名，查询失败时显示“本地天气”。可从托盘菜单选择「重新定位天气」立即重试。
+
+系统定位关闭、未获授权或超时时，组件按备用城市查询并标注“备用城市”。默认备用城市为上海，可在设置中修改。备用城市名称发送至 Open-Meteo 查询坐标，同名城市使用第一项结果。查询失败后自动重试，标注“缓存”的数据来自本次运行中最近一次成功的查询。
+
+城市数据来自 [GeoNames](https://www.geonames.org/)，天气数据由 Open-Meteo 提供，按 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 使用。默认免费接口仅适用于[非商业用途](https://open-meteo.com/en/terms)。
+
 ## 开始使用
 
 项目的兼容性基线是 Windows 10 21H2（Build 19044），验证目标包括 Windows 10 LTSC 2021 和 Windows 11。便携版随包提供运行所需的组件。 [发布与兼容性说明](docs/publishing.md)

@@ -54,7 +54,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
     private bool _closeRequested;
     private string _status = "就绪";
     public nint Handle => _window.Handle;
-    public bool Busy => _operationRunning || _desktopDragging || _desktopPress is not null || _groups.Any(group => group.IsManipulating);
+    public bool Busy => _weather?.Dragging == true || _operationRunning || _desktopDragging || _desktopPress is not null || _groups.Any(group => group.IsManipulating);
     public bool ReadOnly => _store.ReadOnly;
     public bool CanEdit => !Busy && !ReadOnly && !_closing && !_closeRequested && !_resetShell &&
         ((!_takeoverRequested && _takeoverRead is null) || TakeoverCanInteract);
@@ -86,6 +86,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         Win32.AddClipboardFormatListener(Handle);
         if (settingsNotice is not null) SetStatus(settingsNotice, notify: true);
         Win32.SetTimer(Handle, 1, 1000, 0);
+        UpdateWeather();
         ReconnectDesktop();
         int result;
         while ((result = Win32.GetMessage(out var message, 0, 0, 0)) > 0)
@@ -317,6 +318,33 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         return font;
     }
 
+    private WeatherWindow? _weather;
+
+    private void UpdateWeather()
+    {
+        if (!_settings.WeatherEnabled)
+        {
+            _weather?.Dispose();
+            _weather = null;
+            return;
+        }
+        try
+        {
+            _weather ??= new WeatherWindow(() => !ReadOnly && !Busy && !_closing,
+                () => _groups.Select(group => group.RestingBounds.ToLayout()).ToArray(),
+                () => _settings.GroupSnap, placement =>
+                {
+                    _layout.Weather = placement;
+                    QueueLayoutSave(_layout);
+                });
+            _weather.Query(_settings.WeatherCity);
+        }
+        catch (Exception error)
+        {
+            SetStatus("无法打开天气组件。", notify: true, exception: error);
+        }
+    }
+
     private bool PlaceGroupsAboveDesktop()
     {
         nint below = _desktopRoot;
@@ -326,6 +354,9 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
             if (layer.PlaceAbove(below)) below = layer.Handle;
             else placed = false;
         }
+        if (_weather is not null && _monitors.Count > 0 &&
+            _weather.PlaceAbove(below, _monitors, _layout.Weather))
+            below = _weather.Handle;
         if (_layout.HideLooseIcons && _takeoverRequested)
         {
             foreach (var group in _groups) Win32.ShowWindow(group.Handle, 0);
@@ -467,7 +498,10 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
             bool styleChanged = settings.ResolveAppearance().IconStyle != _appearance.IconStyle;
             if (styleChanged && Busy) return;
             bool collapseChanged = settings.EnableCollapse != _settings.EnableCollapse;
+            bool weatherChanged = settings.WeatherEnabled != _settings.WeatherEnabled ||
+                settings.WeatherCity != _settings.WeatherCity;
             _settings = settings;
+            if (weatherChanged) UpdateWeather();
             _appearance = settings.ResolveAppearance();
             _settingsWriteTime = writeTime;
             _light = _appearance.IsLight(DesktopAppearance.IsSystemLight);
@@ -484,7 +518,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                 group.SetAppearance(_appearance, _light);
                 if (collapseChanged) group.SetBounds(BoundsFor(group.Anchor, group.Tabs));
             }
-            if (collapseChanged) PlaceGroupsAboveDesktop();
+            if (collapseChanged || weatherChanged) PlaceGroupsAboveDesktop();
             if (styleChanged) RunOperation(() => RefreshItems(), allowReadOnly: true);
             return;
         }
@@ -528,9 +562,13 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
 
     private LayoutMonitor MonitorFor(DesktopGroup group) => GroupPlacement.MonitorFor(group, _monitors);
 
-    public GroupSnap CreateGroupSnap(GroupWindow source) =>
-        new(_groups.Where(group => group != source).Select(group => group.RestingBounds.ToLayout()).ToArray(),
-            _monitors, _settings.GroupSnap);
+    public GroupSnap CreateGroupSnap(GroupWindow source)
+    {
+        var neighbors = _groups.Where(group => group != source).Select(group => group.RestingBounds.ToLayout()).ToList();
+        // Keep group indices stable for the glow renderer. Components are never merge targets.
+        if (_weather?.VisibleBounds is { } weather) neighbors.Add(weather);
+        return new(neighbors, _monitors, _settings.GroupSnap);
+    }
 
     public void UpdateGroupSnapGlow(GroupWindow source, SnapGlow? horizontal, SnapGlow? vertical)
     {
@@ -665,6 +703,10 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                 if (!_takeoverActive) Item("重新连接桌面", ReconnectDesktop, !Busy && !ReadOnly);
                 if (_takeoverActive && _takeoverRead is not null)
                     Item("检查未找到的布局图标…", () => RunOperation(async () => await ReviewMissing(await ReadTakeover(), force: true)), editable);
+                if (_weather is not null)
+                {
+                    Item("\u91cd\u65b0\u5b9a\u4f4d\u5929\u6c14", () => _weather?.Query(_settings.WeatherCity));
+                }
                 Item("设置…", OpenSettings);
                 Item("恢复布局", () => RunOperation(RestoreLayout, allowReadOnly: true), !Busy && _groups.Count > 0);
                 Win32.AppendMenu(menu, 0x800, 0, null);
@@ -870,7 +912,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
             _groups.Add(window);
         }
         if (refreshDesktop && _takeoverActive) RenderDesktopLayers();
-        if (_groups.Count != existingCount) PlaceGroupsAboveDesktop();
+        if (_groups.Count != existingCount || _weather is not null) PlaceGroupsAboveDesktop();
         if (_overlayCandidate is not null || _stackFront is not null) RefreshGroupOverlap();
     }
 
@@ -912,6 +954,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
     {
         _closing = true;
         _settingsProcess?.Dispose();
+        _weather?.Dispose();
         _mouseClicks?.Dispose();
         _groupFrameTimer?.Dispose();
         Win32.KillTimer(Handle, GroupFallbackTimer);

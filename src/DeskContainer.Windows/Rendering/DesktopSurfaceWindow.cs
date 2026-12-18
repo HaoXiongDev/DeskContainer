@@ -1,5 +1,3 @@
-using System.ComponentModel;
-using System.Runtime.InteropServices;
 using Microsoft.UI;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Content;
@@ -11,7 +9,7 @@ public sealed partial class DesktopSurfaceWindow : IDisposable
     private readonly NativeWindow _window;
     private readonly ContentIsland _island;
     private readonly DesktopChildSiteBridge _bridge;
-    private readonly NativeWindow? _input;
+    private readonly SurfaceInputWindow? _input;
     private int _siteWidth, _siteHeight;
     public ContainerVisual Surface { get; }
     public System.Numerics.Vector2 ContentSize => _island.ActualSize;
@@ -42,16 +40,7 @@ public sealed partial class DesktopSurfaceWindow : IDisposable
                 _bridge.Disable();
                 if ((extendedStyle & 0x20) == 0)
                 {
-                    // The site reserves an input surface even when disabled. Place a
-                    // virtually transparent Win32 child above it to own native hit testing.
-                    _input = new NativeWindow("", 0x40000000, 0x00080000,
-                        new(0, 0, bounds.Width, bounds.Height), Handle, InputMessage, reportFailure);
-                    if (SetLayeredWindowAttributes(_input.Handle, 0, 1, 2) == 0)
-                    {
-                        _input.Dispose();
-                        throw new Win32Exception(Marshal.GetLastPInvokeError());
-                    }
-                    ResizeInput();
+                    _input = new SurfaceInputWindow(Handle, reportFailure);
                 }
             }
             catch
@@ -72,7 +61,7 @@ public sealed partial class DesktopSurfaceWindow : IDisposable
         {
             // Windows can rescale the child site independently of the host on a display change.
             if (message is 0x007E or 0x02E0) _siteWidth = _siteHeight = 0;
-            if (message == 0x0005 && _input is not null) ResizeInput(); // WM_SIZE
+            if (message == 0x0005 && _input is not null) _input.Resize(); // WM_SIZE
             return procedure(message, wp, lp);
         }
     }
@@ -89,39 +78,6 @@ public sealed partial class DesktopSurfaceWindow : IDisposable
         _bridge.MoveAndResize(new(0, 0, nextWidth, nextHeight));
         _siteWidth = nextWidth;
         _siteHeight = nextHeight;
-    }
-
-    private void ResizeInput()
-    {
-        if (_input is not null && Win32.GetClientRect(Handle, out var bounds) != 0)
-            Win32.SetWindowPos(_input.Handle, 0, 0, 0, bounds.Width, bounds.Height, 0x50);
-    }
-
-    private nint? InputMessage(uint message, nuint wp, nint lp)
-    {
-        switch (message)
-        {
-            case 0x000F: // WM_PAINT
-                if (_input is null) return null;
-                nint dc = Win32.BeginPaint(_input.Handle, out var paint);
-                Win32.FillRect(dc, in paint.Rectangle, GetStockObject(4));
-                Win32.EndPaint(_input.Handle, in paint);
-                return 0;
-            case 0x0007: // WM_SETFOCUS
-                SetFocus(Handle);
-                return 0;
-            case 0x0200:
-                if (_input is not null) Win32.TrackMouseLeave(_input.Handle);
-                goto case 0x02A3;
-            case 0x02A3:
-            case 0x0084:
-            case 0x0021:
-            case >= 0x0201 and <= 0x020E:
-            case 0x0245 or 0x0246 or 0x0247 or 0x024C:
-                return Win32.SendMessage(Handle, message, wp, lp);
-            default:
-                return null;
-        }
     }
 
     public async Task WhenRendered()
@@ -146,9 +102,4 @@ public sealed partial class DesktopSurfaceWindow : IDisposable
         Surface.Dispose();
         _window.Dispose();
     }
-
-    [LibraryImport("user32.dll", SetLastError = true)]
-    private static partial int SetLayeredWindowAttributes(nint window, uint key, byte alpha, uint flags);
-    [LibraryImport("user32.dll")] private static partial nint SetFocus(nint window);
-    [LibraryImport("gdi32.dll")] private static partial nint GetStockObject(int objectId);
 }

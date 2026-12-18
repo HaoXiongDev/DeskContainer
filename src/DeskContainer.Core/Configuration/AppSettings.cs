@@ -5,6 +5,8 @@ namespace DeskContainer.Core;
 
 public sealed class AppSettings
 {
+    public string WeatherCity { get; init; } = "上海";
+    public bool WeatherEnabled { get; init; }
     public bool LaunchAtSignIn { get; init; }
     public bool EnableCollapse { get; init; } = true;
     public CollapseAnimationSpeed CollapseAnimationSpeed { get; init; } = CollapseAnimationSpeed.Moderate;
@@ -18,6 +20,8 @@ public sealed class AppSettings
 
     public AppSettings WithGroupTitle(Guid groupId, string title) => new()
     {
+        WeatherCity = WeatherCity,
+        WeatherEnabled = WeatherEnabled,
         LaunchAtSignIn = LaunchAtSignIn,
         EnableCollapse = EnableCollapse,
         CollapseAnimationSpeed = CollapseAnimationSpeed,
@@ -203,6 +207,8 @@ public static class AppSettingsStore
 
     private static void Validate(AppSettings settings)
     {
+        if (string.IsNullOrWhiteSpace(settings.WeatherCity) || settings.WeatherCity.Length > 80)
+            throw new InvalidDataException("请输入有效的天气城市名称。");
         if (!Enum.IsDefined(settings.CollapseAnimationSpeed))
             throw new InvalidDataException("折叠动画速度应为 Fast 或 Moderate。");
         var snap = settings.GroupSnap;
