@@ -75,7 +75,37 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         SynchronizationContext.SetSynchronizationContext(_context);
     }
 
-    public void Run(string? settingsNotice = null)
+    private TaskbarHost? _taskbar;
+    private const uint TaskbarTimer = 19;
+    private bool _startTaskbar;
+
+    private void ToggleTaskbar()
+    {
+        _startTaskbar = false;
+        if (_taskbar is not null)
+        {
+            _taskbar.Stop();
+            return;
+        }
+        try
+        {
+            _taskbar = new(() => ShowMenu(null), MenuWindow.Handle, Handle, () => _menuOpen);
+            _taskbar.Start();
+            if (Win32.SetTimer(Handle, TaskbarTimer, 250, 0) == 0) throw new InvalidOperationException("任务栏计时器创建失败。");
+        }
+        catch (Exception error) { EndTaskbar(error); }
+    }
+
+    private void EndTaskbar(Exception? error = null)
+    {
+        Win32.KillTimer(Handle, TaskbarTimer);
+        _taskbar?.Dispose();
+        _taskbar = null;
+        _refreshDisplays = true;
+        if (error is not null) SetStatus(error.Message, notify: true, exception: error);
+    }
+
+    public void Run(string? settingsNotice = null, bool taskbar = false)
     {
         _layout = _store.Load();
         if (!ReadOnly) ApplyGroupPreferences(_settings);
@@ -89,6 +119,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         Win32.SetTimer(Handle, 1, 1000, 0);
         UpdateWeather();
         ReconnectDesktop();
+        _startTaskbar = taskbar;
         int result;
         while ((result = Win32.GetMessage(out var message, 0, 0, 0)) > 0)
         {
@@ -187,6 +218,17 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                     Win32.SetTimer(Handle, DesktopChangeTimer, 150, 0);
                 }
                 return 0;
+            case TaskbarHost.WinKeyMessage:
+                _taskbar?.OnWinKey();
+                return 0;
+            case 0x0113 when wp == TaskbarTimer:
+                try { if (_taskbar?.Tick() != true) EndTaskbar(); }
+                catch (Exception error) { EndTaskbar(error); }
+                return 0;
+            case 0x0113 when wp == TaskbarHost.DodgeTimerId:
+                try { _taskbar?.TickDodge(); }
+                catch (Exception error) { EndTaskbar(error); }
+                return 0;
             case 0x0113 when wp == DesktopCaptureTimer:
                 TickDesktopCapture();
                 return 0;
@@ -224,6 +266,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                 if (_closeRequested) { TryClose(); return 0; }
                 if (!_trayInstalled) SetTray(0);
                 TickTakeover();
+                if (_startTaskbar && !Busy && !_menuOpen && !_resetShell) ToggleTaskbar();
                 if (!Busy && !_menuOpen) RefreshSettings();
                 if (_syncMenuTheme && !_menuOpen) SyncMenuTheme();
                 if (_renames.Count > 0 && !Busy && !ReadOnly && !_takeoverRequested && !_resetShell) ApplyRenames();
@@ -659,6 +702,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         if (_closing || _operationRunning || _desktopDragging || _menuOpen ||
             _activePastes.Count != 0 || _activeDesktopDrops != 0) return;
         _closing = true;
+        _taskbar?.Stop();
         try { await StopTakeover(); }
         catch (Exception error) { AppLog.Write("WARN", "退出前尚未确认桌面恢复，恢复进程将继续交还。", error); }
         finally
@@ -708,6 +752,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                 Win32.AppendMenu(menu, 1, 0, Busy ? "正在处理桌面操作…" : _status);
                 Win32.AppendMenu(menu, 0x800, 0, null);
                 Item("创建分组", CreateGroup, editable);
+                Item(_taskbar is null ? "启用自绘任务栏" : "恢复 Windows 任务栏", ToggleTaskbar);
                 if (!_takeoverActive) Item("重新连接桌面", ReconnectDesktop, !Busy && !ReadOnly);
                 if (_takeoverActive && _takeoverRead is not null)
                     Item("检查未找到的布局图标…", () => RunOperation(async () => await ReviewMissing(await ReadTakeover(), force: true)), editable);
@@ -962,6 +1007,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
     public void Dispose()
     {
         _closing = true;
+        EndTaskbar();
         _settingsProcess?.Dispose();
         _weather?.Dispose();
         _mouseClicks?.Dispose();

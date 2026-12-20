@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.Brushes;
+using Microsoft.Graphics.Canvas.Effects;
 using Microsoft.Graphics.Canvas.Geometry;
 using Microsoft.Graphics.Canvas.Text;
 using Microsoft.Graphics.Canvas.UI.Composition;
@@ -181,8 +182,156 @@ public sealed class CompositionInk
     public void Fill(Win32.Rect bounds, uint argb, float radius = 0) =>
         _drawing.FillRoundedRectangle(RectOf(bounds), radius, radius, ColorOf(argb));
 
-    public void Line(Vector2 from, Vector2 to, float thickness, uint argb) =>
-        _drawing.DrawLine(from, to, ColorOf(argb), thickness);
+    public void FillRoundedF(float x, float y, float width, float height, float radius, uint argb) =>
+        _drawing.FillRoundedRectangle(new Rect(x, y, width, height), radius, radius, ColorOf(argb));
+
+    public void DrawCircle(float cx, float cy, float radius, uint argb) =>
+        _drawing.FillCircle(cx, cy, radius, ColorOf(argb));
+
+    public static Vector2[] CreateSquirclePoints(float x, float y, float width, float height,
+        float radius, float exponent = 4f, int segmentsPerCorner = 20)
+    {
+        float span = MathF.Min(radius * 1.15f, MathF.Min(width, height) * 0.5f);
+        float p = 2f / MathF.Max(2f, exponent);
+        int perCorner = Math.Max(4, segmentsPerCorner);
+        var points = new Vector2[perCorner * 4];
+        int index = 0;
+
+        // Top-right, bottom-right, bottom-left, top-left in clockwise order.
+        void AddCorner(float cx, float cy, float sx, float sy, bool reverse)
+        {
+            for (int i = 0; i < perCorner; i++)
+            {
+                double t = (reverse ? (perCorner - 1 - i) : i) * (Math.PI * 0.5) / (perCorner - 1);
+                float cos = (float)Math.Cos(t);
+                float sin = (float)Math.Sin(t);
+                float dx = MathF.Pow(MathF.Max(0f, cos), p) * span;
+                float dy = MathF.Pow(MathF.Max(0f, sin), p) * span;
+                points[index++] = new(cx + sx * dx, cy + sy * dy);
+            }
+        }
+
+        AddCorner(x + width - span, y + span, 1, -1, reverse: true);       // Top-right: top -> right
+        AddCorner(x + width - span, y + height - span, 1, 1, reverse: false); // Bottom-right: right -> bottom
+        AddCorner(x + span, y + height - span, -1, 1, reverse: true);       // Bottom-left: bottom -> left
+        AddCorner(x + span, y + span, -1, -1, reverse: false);              // Top-left: left -> top
+        return points;
+    }
+
+    public static CanvasGeometry CreateSquircleGeometry(ICanvasResourceCreator creator, float x, float y,
+        float width, float height, float radius, float exponent = 4f, int segmentsPerCorner = 20)
+    {
+        var points = CreateSquirclePoints(x, y, width, height, radius, exponent, segmentsPerCorner);
+        using var builder = new CanvasPathBuilder(creator);
+        builder.BeginFigure(points[0]);
+        for (int i = 1; i < points.Length; i++) builder.AddLine(points[i]);
+        builder.EndFigure(CanvasFigureLoop.Closed);
+        return CanvasGeometry.CreatePath(builder);
+    }
+
+    public static byte[] CreateSquircleShadowPixels(int totalWidth, int totalHeight,
+        float pillLeft, float pillTop, float pillWidth, float pillHeight, float radius, float scale)
+    {
+        var device = DesktopRendering.Context.Device;
+        using var target = new CanvasRenderTarget(device, totalWidth, totalHeight, 96);
+        using var mask = new CanvasCommandList(device);
+        using (var maskDrawing = mask.CreateDrawingSession())
+        {
+            using var cutout = CreateSquircleGeometry(device, pillLeft, pillTop, pillWidth, pillHeight, radius);
+            maskDrawing.FillGeometry(cutout, Color.FromArgb(255, 255, 255, 255));
+        }
+
+        void RenderShadowLayer(CanvasDrawingSession session, float offsetY, float spread, float blurSigma, float alpha)
+        {
+            using var source = new CanvasCommandList(device);
+            using (var sourceDrawing = source.CreateDrawingSession())
+            {
+                float sx = pillLeft - spread;
+                float sy = pillTop - spread + offsetY;
+                float sw = MathF.Max(1f, pillWidth + spread * 2f);
+                float sh = MathF.Max(1f, pillHeight + spread * 2f);
+                float sr = MathF.Max(0f, radius + spread);
+                using var shape = CreateSquircleGeometry(device, sx, sy, sw, sh, sr);
+                sourceDrawing.FillGeometry(shape, Color.FromArgb((byte)MathF.Round(255f * alpha), 0, 0, 0));
+            }
+            using var blur = new GaussianBlurEffect
+            {
+                Source = source,
+                BlurAmount = MathF.Max(0.5f, blurSigma),
+                BorderMode = EffectBorderMode.Soft,
+                Optimization = EffectOptimization.Balanced,
+            };
+            session.DrawImage(blur);
+        }
+
+        using (var drawing = target.CreateDrawingSession())
+        {
+            drawing.Clear(default(Color));
+            // 0 12px 36px -4px rgba(0,0,0,0.25)
+            RenderShadowLayer(drawing, 12f * scale, -4f * scale, 18f * scale, 0.25f);
+            // 0 4px 20px -2px rgba(0,0,0,0.30)
+            RenderShadowLayer(drawing, 4f * scale, -2f * scale, 10f * scale, 0.30f);
+            // Keep the interior clear so HostBackdropBrush samples un-darkened wallpaper/apps.
+            drawing.DrawImage(mask, 0, 0, new Rect(0, 0, totalWidth, totalHeight), 1f,
+                CanvasImageInterpolation.Linear, CanvasComposite.DestinationOut);
+        }
+        return target.GetPixelBytes();
+    }
+
+    public void FillSquircle(float x, float y, float width, float height, float radius, uint argb)
+    {
+        using var geometry = CreateSquircleGeometry(DesktopRendering.Context.Device, x, y, width, height, radius);
+        _drawing.FillGeometry(geometry, ColorOf(argb));
+    }
+
+    public void StrokeSquircleGradient(float x, float y, float width, float height, float radius,
+        float thickness, uint topLeftArgb, uint midArgb, uint bottomRightArgb)
+    {
+        var device = DesktopRendering.Context.Device;
+        using var geometry = CreateSquircleGeometry(device, x, y, width, height, radius);
+        CanvasGradientStop[] stops =
+        [
+            new() { Position = 0f, Color = ColorOf(topLeftArgb) },
+            new() { Position = 0.48f, Color = ColorOf(midArgb) },
+            new() { Position = 1f, Color = ColorOf(bottomRightArgb) },
+        ];
+        using var brush = new CanvasLinearGradientBrush(device, stops)
+        {
+            StartPoint = new(x, y),
+            EndPoint = new(x + width, y + height),
+        };
+        _drawing.DrawGeometry(geometry, brush, thickness);
+    }
+
+    public void StrokeSquircleTopHighlight(float x, float y, float width, float height, float radius,
+        float thickness, uint topArgb)
+    {
+        var device = DesktopRendering.Context.Device;
+        using var geometry = CreateSquircleGeometry(device, x, y, width, height, radius);
+        CanvasGradientStop[] stops =
+        [
+            new() { Position = 0f, Color = ColorOf(topArgb) },
+            new() { Position = 0.28f, Color = ColorOf(topArgb & 0x00FFFFFFu) },
+            new() { Position = 1f, Color = ColorOf(topArgb & 0x00FFFFFFu) },
+        ];
+        using var brush = new CanvasLinearGradientBrush(device, stops)
+        {
+            StartPoint = new(x, y),
+            EndPoint = new(x, y + height),
+        };
+        _drawing.DrawGeometry(geometry, brush, thickness);
+    }
+
+    public void Line(Vector2 from, Vector2 to, float thickness, uint argb, bool roundCap = false)
+    {
+        if (!roundCap)
+        {
+            _drawing.DrawLine(from, to, ColorOf(argb), thickness);
+            return;
+        }
+        using var style = new CanvasStrokeStyle { StartCap = CanvasCapStyle.Round, EndCap = CanvasCapStyle.Round };
+        _drawing.DrawLine(from, to, ColorOf(argb), thickness, style);
+    }
 
     public void Stroke(Win32.Rect bounds, float radius, float thickness, uint argb) =>
         _drawing.DrawRoundedRectangle(RectOf(bounds), radius, radius, ColorOf(argb), thickness);
@@ -206,10 +355,11 @@ public sealed class CompositionInk
 
     public void DrawText(string text, Win32.Rect bounds, float size, int weight, uint argb,
         bool centered = false, bool middle = false, bool wrap = false, int shadow = 0,
-        uint shadowColor = 0xB0000000, string family = "Segoe UI", double lineHeight = double.NaN)
+        uint shadowColor = 0xB0000000, string family = "Segoe UI", double lineHeight = double.NaN,
+        bool rightAligned = false)
     {
         if (bounds.Width <= 0 || bounds.Height <= 0 || text.Length == 0) return;
-        using var layout = Layout(text, bounds, size, weight, centered, wrap, family, lineHeight);
+        using var layout = Layout(text, bounds, size, weight, centered, wrap, family, lineHeight, rightAligned);
         float y = bounds.Top + (middle ? (float)Math.Max(0, (bounds.Height - layout.LayoutBounds.Height) / 2) : 0);
         using var clip = _drawing.CreateLayer(1, RectOf(bounds));
         if (shadow > 0) _drawing.DrawTextLayout(layout, bounds.Left + shadow, y + shadow, ColorOf(shadowColor));
@@ -238,12 +388,13 @@ public sealed class CompositionInk
     }
 
     private static CanvasTextLayout Layout(string text, Win32.Rect bounds, double size, int weight,
-        bool centered, bool wrap, string family, double lineHeight = double.NaN)
+        bool centered, bool wrap, string family, double lineHeight = double.NaN, bool rightAligned = false)
     {
         using var format = new CanvasTextFormat
         {
             FontFamily = family, FontSize = (float)size, FontWeight = new() { Weight = (ushort)weight },
-            HorizontalAlignment = centered ? CanvasHorizontalAlignment.Center : CanvasHorizontalAlignment.Left,
+            HorizontalAlignment = centered ? CanvasHorizontalAlignment.Center :
+                rightAligned ? CanvasHorizontalAlignment.Right : CanvasHorizontalAlignment.Left,
             WordWrapping = wrap ? CanvasWordWrapping.Wrap : CanvasWordWrapping.NoWrap,
             TrimmingGranularity = CanvasTextTrimmingGranularity.Character,
             TrimmingSign = CanvasTrimmingSign.Ellipsis,

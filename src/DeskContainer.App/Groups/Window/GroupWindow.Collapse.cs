@@ -103,7 +103,7 @@ internal sealed partial class GroupWindow
 
     public void BeginPointerTracking()
     {
-        if (!_trackingMouse) _trackingMouse = Win32.TrackMouseLeave(Handle);
+        if (!_trackingMouse) _trackingMouse = _window.TrackMouseLeave();
     }
 
     private void ToggleCollapse()
@@ -283,13 +283,16 @@ internal sealed partial class GroupWindow
             if (_grid.IsAnimating && _animationTimestamp == 0) RequestAnimationFrame();
         }
         _foregroundDirty = false;
+        float hover = Math.Clamp(_hover.Value, 0, 1);
         float lift = Math.Clamp(_lift.Value, 0, 1);
-        float raised = Math.Max(Math.Max(0, depth), 0.12f * Math.Clamp(_hover.Value, 0, 1) + 0.38f * lift);
+        // Keep background/title opacity strictly driven by settings during hover;
+        // only elevate them while actively dragging or covering another group.
+        float raised = Math.Max(Math.Max(0, depth), 0.38f * lift);
         int bodyAlpha = Math.Max(1, GroupAppearanceSettings.GetBackgroundAlpha(transparency));
         int titleAlpha = Math.Max(1, GroupAppearanceSettings.GetTitleBarAlpha(transparency));
         uint body = MixColor(palette.Body, _light ? 0xD0C8BEu : 0x32302Du, raised);
         uint title = MixColor(palette.Header, _light ? 0xC5BDB3u : 0x2B2926u, raised);
-        uint outline = MixColor(palette.Border, 0xA8C7FAu, raised * 0.55f);
+        uint outline = MixColor(palette.Border, 0xA8C7FAu, Math.Max(raised, 0.12f * hover) * 0.55f);
         int outlineAlpha = (int)(210 + 45 * lift);
         float inputRadius = Math.Max(_collapseEnabled ? Scale(4) : 0,
             Scale(GroupAppearanceSettings.GetCornerRadiusDip(_appearance.CornerStyle)));

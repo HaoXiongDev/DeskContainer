@@ -266,7 +266,7 @@ internal sealed class DesktopIconLayer : IDisposable
                     if ((wp & 2) != 0) _host.DesktopRightDrag(this, rightStart);
                     return 0;
                 }
-                if (!_trackingMouse) _trackingMouse = Win32.TrackMouseLeave(Handle);
+                if (!_trackingMouse) _trackingMouse = _window.TrackMouseLeave();
                 _host.DesktopHover(this, hover);
                 return 0;
             case 0x02A3:

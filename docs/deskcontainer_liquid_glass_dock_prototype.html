@@ -1,0 +1,1383 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DeskContainer — Liquid Glass Dock</title>
+
+  <style>
+    /* ============================================================
+       Design Tokens & Adaptive Themes (Light Default / Dark via D)
+       ============================================================ */
+    :root {
+      --font-sans: "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+
+      --glass-bg: linear-gradient(155deg, #f5faffb8, #e5efff91 53%, #f7f9ffad);
+      --glass-backdrop: blur(30px) saturate(145%);
+      --glass-border-top: #ffffffce;
+      --glass-border-side: #ffffff70;
+      --glass-border-bottom: #ffffff4d;
+      --glass-inner-glow: inset 0 1px 3px #ffffff45, inset 0 -1px 2px #ffffff30;
+      --glass-shadow: 0 10px 28px -8px #05173750, 0 2px 5px #06173825;
+      --glass-divider: rgba(255, 255, 255, 0.38);
+      --glass-divider-shadow: rgba(15, 23, 42, 0.12);
+
+      --text-primary: rgba(16, 22, 34, 0.92);
+      --text-secondary: rgba(16, 22, 34, 0.68);
+      --icon-stroke: rgba(18, 24, 38, 0.86);
+      --hover-sheen: rgba(255, 255, 255, 0.32);
+
+      --dot-running: rgba(22, 30, 46, 0.62);
+      --dot-active: #0067ce;
+      --dot-active-glow: #58caff70;
+
+      --tooltip-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.78) 0%, rgba(244, 248, 255, 0.66) 100%);
+      --tooltip-border: rgba(255, 255, 255, 0.82);
+      --tooltip-text: rgba(15, 23, 42, 0.94);
+      --tooltip-shadow: 0 10px 26px -6px rgba(10, 18, 34, 0.24), 0 2px 6px rgba(10, 18, 34, 0.10);
+
+      /* Layout geometry */
+      --dock-height: 72px;
+      --dock-radius: 23px;
+      --spring-ease: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    body.dark-mode {
+      --glass-bg: linear-gradient(145deg, #273348bb, #111a2ba8);
+      --glass-backdrop: blur(32px) saturate(175%) brightness(0.9);
+      --glass-border-top: rgba(255, 255, 255, 0.32);
+      --glass-border-side: rgba(255, 255, 255, 0.14);
+      --glass-border-bottom: rgba(255, 255, 255, 0.08);
+      --glass-inner-glow:
+        inset 0 1px 0.5px rgba(255, 255, 255, 0.30),
+        inset 0 0 0 0.5px rgba(255, 255, 255, 0.10),
+        inset 0 -1px 1.5px rgba(180, 210, 255, 0.12),
+        inset 0 12px 24px -10px rgba(255, 255, 255, 0.06);
+      --glass-shadow:
+        0 24px 52px -8px rgba(0, 0, 0, 0.52),
+        0 10px 22px -4px rgba(0, 0, 0, 0.34),
+        0 1px 3px rgba(0, 0, 0, 0.28);
+      --glass-divider: rgba(255, 255, 255, 0.16);
+      --glass-divider-shadow: rgba(0, 0, 0, 0.28);
+
+      --text-primary: rgba(246, 249, 255, 0.94);
+      --text-secondary: rgba(226, 232, 246, 0.66);
+      --icon-stroke: rgba(242, 246, 255, 0.88);
+      --hover-sheen: rgba(255, 255, 255, 0.12);
+
+      --dot-running: rgba(240, 245, 255, 0.62);
+      --dot-active: #72d4ff;
+      --dot-active-glow: #359cff80;
+
+      --tooltip-bg: linear-gradient(180deg, rgba(36, 42, 56, 0.78) 0%, rgba(22, 26, 36, 0.74) 100%);
+      --tooltip-border: rgba(255, 255, 255, 0.22);
+      --tooltip-text: rgba(248, 250, 255, 0.95);
+      --tooltip-shadow: 0 12px 28px -6px rgba(0, 0, 0, 0.48), 0 2px 6px rgba(0, 0, 0, 0.24);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    html, body {
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      font-family: var(--font-sans);
+      background: #0d1320;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    /* ============================================================
+       Full-Bleed Wallpaper Stage (3 High-Contrast Scenes)
+       ============================================================ */
+    #wallpaper-stage {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      z-index: 0;
+      overflow: hidden;
+    }
+
+    .wallpaper-layer {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      opacity: 0;
+      transition: opacity 900ms cubic-bezier(0.32, 0.04, 0.22, 1);
+      pointer-events: none;
+    }
+
+    .wallpaper-layer.active {
+      opacity: 1;
+    }
+
+    .wallpaper-layer canvas,
+    .wallpaper-layer svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+      object-fit: cover;
+    }
+
+    /* Subtle photographic film grain overlay */
+    #grain-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+      pointer-events: none;
+      opacity: 0.045;
+      mix-blend-mode: overlay;
+      background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    }
+
+    /* ============================================================
+       Liquid Glass Surface Base
+       ============================================================ */
+    .liquid-glass {
+      position: relative;
+      background: var(--glass-bg);
+      backdrop-filter: var(--glass-backdrop);
+      -webkit-backdrop-filter: var(--glass-backdrop);
+      border-radius: var(--dock-radius);
+      border-top: 1px solid var(--glass-border-top);
+      border-left: 1px solid var(--glass-border-side);
+      border-right: 1px solid var(--glass-border-side);
+      border-bottom: 1px solid var(--glass-border-bottom);
+      box-shadow: var(--glass-inner-glow), var(--glass-shadow);
+      transition:
+        background 420ms var(--spring-ease),
+        border-color 420ms var(--spring-ease),
+        box-shadow 420ms var(--spring-ease),
+        border-radius 480ms var(--spring-ease),
+        padding 480ms var(--spring-ease),
+        height 480ms var(--spring-ease),
+        transform 520ms var(--spring-ease),
+        width 520ms var(--spring-ease);
+      isolation: isolate;
+    }
+
+    /* Optical specular sheen & subtle refraction rim */
+    .liquid-glass::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      pointer-events: none;
+      background: linear-gradient(
+        165deg,
+        rgba(255, 255, 255, 0.34) 0%,
+        rgba(255, 255, 255, 0.08) 28%,
+        rgba(255, 255, 255, 0) 58%,
+        rgba(255, 255, 255, 0.09) 100%
+      );
+      opacity: .46;
+      transition: opacity 420ms ease;
+      z-index: 0;
+    }
+
+    body.dark-mode .liquid-glass::before {
+      opacity: .24;
+    }
+
+    /* ============================================================
+       Dock Stage & 3 Switchable Layouts
+       Default: Layout B (Split Dock)
+       ============================================================ */
+    #dock-stage {
+      position: fixed;
+      inset: 0;
+      z-index: 10;
+      pointer-events: none;
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      padding: 0 14px 14px 14px;
+      transition: padding 480ms var(--spring-ease);
+    }
+
+    #dock-shell {
+      position: relative;
+      width: 100%;
+      height: var(--dock-height);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      pointer-events: none;
+      transition: all 520ms var(--spring-ease);
+    }
+
+    .dock-zone {
+      position: relative;
+      height: var(--dock-height);
+      display: flex;
+      align-items: center;
+      pointer-events: auto;
+      z-index: 2;
+      transition:
+        padding 480ms var(--spring-ease),
+        border-radius 480ms var(--spring-ease),
+        height 480ms var(--spring-ease),
+        background 420ms var(--spring-ease),
+        border-color 420ms var(--spring-ease),
+        box-shadow 420ms var(--spring-ease),
+        margin 480ms var(--spring-ease);
+    }
+
+    .dock-zone-left {
+      padding: 0 12px;
+      gap: 4px;
+    }
+
+    .dock-zone-center {
+      position: absolute;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 0 14px;
+      justify-content: center;
+    }
+
+    .dock-zone-right {
+      padding: 0 16px 0 12px;
+      gap: 10px;
+    }
+
+    /* Vertical dividers (visible only in Layout A - Classic Dock) */
+    .dock-divider {
+      width: 1px;
+      height: 36px;
+      background: var(--glass-divider);
+      box-shadow: 1px 0 0 var(--glass-divider-shadow);
+      margin: 0 6px;
+      opacity: 0;
+      transform: scaleY(0.4);
+      pointer-events: none;
+      display: none;
+      transition: opacity 320ms ease, transform 420ms var(--spring-ease);
+    }
+
+    /* ---------------- Layout B: Split Dock (Default) ---------------- */
+    body[data-layout="split"] #dock-stage {
+      padding: 0 14px 14px 14px;
+    }
+
+    body[data-layout="split"] #dock-shell {
+      width: 100%;
+      justify-content: space-between;
+      background: transparent;
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+      border-color: transparent;
+      box-shadow: none;
+    }
+
+    body[data-layout="split"] #dock-shell::before {
+      opacity: 0;
+    }
+
+    /* ---------------- Layout A: Classic Dock (Unified) ---------------- */
+    body[data-layout="classic"] #dock-stage {
+      padding: 0 16px 14px 16px;
+    }
+
+    body[data-layout="classic"] #dock-shell {
+      width: auto;
+      height: 74px;
+      padding: 0 14px;
+      border-radius: 28px;
+      justify-content: center;
+      pointer-events: auto;
+      gap: 2px;
+    }
+
+    body[data-layout="classic"] .dock-zone {
+      background: transparent !important;
+      backdrop-filter: none !important;
+      -webkit-backdrop-filter: none !important;
+      border-color: transparent !important;
+      box-shadow: none !important;
+      height: 74px;
+      padding: 0 4px;
+    }
+
+    body[data-layout="classic"] .dock-zone::before {
+      opacity: 0 !important;
+    }
+
+    body[data-layout="classic"] .dock-zone-center {
+      position: relative;
+      left: auto;
+      transform: none;
+      padding: 0 6px;
+    }
+
+    body[data-layout="classic"] .dock-zone-right {
+      padding: 0 6px 0 4px;
+    }
+
+    body[data-layout="classic"] .dock-divider {
+      display: block;
+      opacity: 1;
+      transform: scaleY(1);
+    }
+
+    /* ---------------- Layout C: Floating Taskbar (Full-Width) ---------------- */
+    body[data-layout="taskbar"] #dock-stage {
+      padding: 0 12px 12px 12px;
+    }
+
+    body[data-layout="taskbar"] #dock-shell {
+      width: 100%;
+      height: 70px;
+      border-radius: 24px;
+      padding: 0 10px;
+      justify-content: space-between;
+      pointer-events: auto;
+    }
+
+    body[data-layout="taskbar"] .dock-zone {
+      background: transparent !important;
+      backdrop-filter: none !important;
+      -webkit-backdrop-filter: none !important;
+      border-color: transparent !important;
+      box-shadow: none !important;
+      height: 70px;
+    }
+
+    body[data-layout="taskbar"] .dock-zone::before {
+      opacity: 0 !important;
+    }
+
+    /* ============================================================
+       Dock Icon Items & Physics Container
+       ============================================================ */
+    .icons-row {
+      position: relative;
+      display: flex;
+      align-items: flex-end;
+      height: 100%;
+      padding-bottom: 12px;
+      gap: 6px;
+      z-index: 2;
+    }
+
+    .dock-item {
+      position: relative;
+      width: 50px;
+      height: 50px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-end;
+      cursor: pointer;
+      outline: none;
+      flex-shrink: 0;
+      appearance: none;
+      background: transparent;
+      border: 0;
+      transform-origin: bottom center;
+    }
+
+    .dock-item-inner {
+      position: relative;
+      width: 48px;
+      height: 48px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transform-origin: bottom center;
+      will-change: transform;
+      filter: drop-shadow(0 2px 2px #0b1c3926);
+      transition: filter 200ms ease;
+    }
+
+    .dock-item-inner svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    .dock-item:active .dock-item-inner {
+      filter: brightness(0.92) drop-shadow(0 3px 5px rgba(0, 0, 0, 0.24));
+    }
+
+    /* System utility icons (Start & Search) slightly calibrated */
+    .dock-item[data-id="start"] .dock-item-inner,
+    .dock-item[data-id="search"] .dock-item-inner {
+      width: 40px;
+      height: 40px;
+      margin-bottom: 4px;
+    }
+
+    /* Running & Active indicators */
+    .indicator-dot {
+      position: absolute;
+      bottom: -7px;
+      left: 50%;
+      transform: translateX(-50%) scale(0);
+      width: 6px;
+      height: 3px;
+      border-radius: 999px;
+      background: var(--dot-running);
+      opacity: 0;
+      transition:
+        width 260ms var(--spring-ease),
+        height 260ms var(--spring-ease),
+        background 260ms ease,
+        opacity 240ms ease,
+        transform 260ms var(--spring-ease),
+        box-shadow 260ms ease;
+      pointer-events: none;
+    }
+
+    .dock-item.running .indicator-dot {
+      opacity: 1;
+      transform: translateX(-50%) scale(1);
+    }
+
+    .dock-item.active .indicator-dot {
+      opacity: 1;
+      width: 14px;
+      height: 4px;
+      background: var(--dot-active);
+      box-shadow: 0 0 8px var(--dot-active-glow);
+      transform: translateX(-50%) scale(1);
+    }
+
+    /* Subtle hover pill background for Start & Search */
+    .dock-item.utility-btn::after {
+      content: "";
+      position: absolute;
+      inset: 2px;
+      border-radius: 14px;
+      background: var(--hover-sheen);
+      opacity: 0;
+      transition: opacity 200ms ease;
+      z-index: -1;
+      pointer-events: none;
+    }
+
+    .dock-item.utility-btn:hover::after {
+      opacity: 0.7;
+    }
+
+    /* Launch bounce keyframes (smooth damped macOS bounce) */
+    @keyframes dockBounce {
+      0%   { transform: translateY(0); }
+      38%  { transform: translateY(-12px); }
+      100% { transform: translateY(0); }
+    }
+
+    .dock-item.bouncing .dock-icon-bounce {
+      animation: dockBounce 360ms ease-in-out;
+    }
+
+    .dock-icon-bounce {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transform-origin: bottom center;
+    }
+
+    /* ============================================================
+       Apple Liquid Glass Tooltip
+       ============================================================ */
+    #dock-tooltip {
+      position: fixed;
+      z-index: 40;
+      pointer-events: none;
+      padding: 6px 13px;
+      border-radius: 12px;
+      background: var(--tooltip-bg);
+      backdrop-filter: blur(24px) saturate(180%);
+      -webkit-backdrop-filter: blur(24px) saturate(180%);
+      border: 1px solid var(--tooltip-border);
+      box-shadow: var(--tooltip-shadow);
+      color: var(--tooltip-text);
+      font-size: 12.5px;
+      font-weight: 500;
+      letter-spacing: -0.01em;
+      white-space: nowrap;
+      opacity: 0;
+      transform: translate(-50%, 6px) scale(0.96);
+      transition:
+        opacity 180ms var(--spring-ease),
+        transform 220ms var(--spring-ease);
+      will-change: transform, opacity, left, top;
+    }
+
+    #dock-tooltip.visible {
+      opacity: 1;
+      transform: translate(-50%, 0) scale(1);
+    }
+
+    /* ============================================================
+       System Status Area (Right Capsule)
+       ============================================================ */
+    .status-icons {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      z-index: 2;
+    }
+
+    .status-btn {
+      width: 30px;
+      height: 34px;
+      border-radius: 10px;
+      border: none;
+      background: transparent;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--icon-stroke);
+      cursor: pointer;
+      transition: background 180ms ease, transform 140ms ease;
+    }
+
+    .status-btn:hover {
+      background: var(--hover-sheen);
+    }
+
+    .status-btn:active {
+      transform: scale(0.93);
+    }
+
+    .status-btn svg {
+      width: 17px;
+      height: 17px;
+      display: block;
+    }
+
+    .clock-block {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      justify-content: center;
+      padding: 4px 8px;
+      border-radius: 10px;
+      cursor: pointer;
+      line-height: 1.2;
+      z-index: 2;
+      transition: background 180ms ease;
+    }
+
+    .clock-block:hover {
+      background: var(--hover-sheen);
+    }
+
+    .clock-time {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-primary);
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.01em;
+    }
+
+    .clock-date {
+      font-size: 10.5px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      font-variant-numeric: tabular-nums;
+      margin-top: 1px;
+    }
+    /* Keep the two utility islands quieter than the application shelf. */
+    body[data-layout="split"] .dock-zone:is(.dock-zone-left,.dock-zone-right) {
+      height: 58px;
+      border-radius: 19px;
+    }
+    body[data-layout="split"] .dock-zone-left { padding: 0 7px; }
+    #left-icons { align-items: center; padding: 0; gap: 0; }
+    #left-icons .dock-item { width: 46px; height: 46px; justify-content: center; }
+    #left-icons .dock-item-inner { width: 34px; height: 34px; margin: 0; }
+    #left-icons [data-id="search"] .dock-item-inner { width: 30px; height: 30px; color: var(--icon-stroke); }
+    #center-icons .dock-item::before {
+      content: "";
+      position: absolute;
+      inset: 0 0 -2px;
+      border-radius: 14px;
+      background: var(--hover-sheen);
+      box-shadow: inset 0 0 0 1px #ffffff30;
+      opacity: 0;
+      transition: opacity 160ms ease;
+    }
+    #center-icons .active::before { opacity: 1; }
+    #center-icons .dock-item:hover::before { opacity: .5; }
+    [data-id="trash"] { margin-left: 16px; }
+    [data-id="trash"]::after, .clock-block::before {
+      content: "";
+      position: absolute;
+      left: -12px;
+      top: 50%;
+      transform: translateY(-50%);
+      height: 30px;
+      width: 1px;
+      background: var(--glass-divider-shadow);
+      box-shadow: 1px 0 var(--glass-divider);
+    }
+    .clock-block { position: relative; padding-inline: 6px; }
+    .clock-block::before { left: -6px; height: 24px; }
+    .status-btn svg { width: 20px; height: 20px; }
+    .status-btn:last-child svg { width: 23px; height: 23px; }
+    .clock-time { font-size: 15px; }
+    .clock-date { font-size: 12px; color: var(--text-primary); }
+    .dock-item:active .dock-icon-bounce { scale: .92; }
+    .dock-item:focus-visible, .status-btn:focus-visible { outline: 2px solid var(--dot-active); border-radius: 12px; }
+    @media (max-width: 1180px) {
+      #dock-stage { zoom: .85; }
+    }
+    @media (max-width: 1000px) {
+      #dock-stage { zoom: .73; }
+    }
+    @media (max-width: 860px) {
+      body[data-layout] #dock-shell {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        height: auto;
+        width: auto;
+        gap: 6px;
+      }
+      body[data-layout] .dock-zone-center {
+        position: relative;
+        left: auto;
+        transform: none;
+        grid-area: 1 / 1 / 2 / 3;
+      }
+      .dock-zone-left { justify-self: start; }
+      body[data-layout] #dock-shell .dock-divider { display: none; }
+    }
+    @media (max-width: 500px) {
+      #dock-stage { zoom: .56; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { transition: none !important; animation: none !important; }
+    }
+  </style>
+</head>
+<body data-layout="split">
+
+  <!-- Full-bleed Wallpaper Stage (3 Switchable High-Contrast Wallpapers via W) -->
+  <div id="wallpaper-stage">
+    <div class="wallpaper-layer active" data-wp="0">
+      <canvas id="canvas-tahoe"></canvas>
+    </div>
+    <div class="wallpaper-layer" data-wp="1">
+      <canvas id="canvas-coastal"></canvas>
+    </div>
+    <div class="wallpaper-layer" data-wp="2">
+      <canvas id="canvas-aurora"></canvas>
+    </div>
+  </div>
+  <div id="grain-overlay"></div>
+
+  <!-- Floating Apple Liquid Glass Tooltip -->
+  <div id="dock-tooltip" role="tooltip"></div>
+
+  <!-- Dock Stage -->
+  <main id="dock-stage" aria-label="DeskContainer Liquid Glass Dock">
+    <div id="dock-shell" class="liquid-glass">
+
+      <!-- Left Zone: Windows Start + Search -->
+      <section class="dock-zone dock-zone-left liquid-glass" aria-label="Start and Search">
+        <div class="icons-row" id="left-icons"></div>
+      </section>
+
+      <div class="dock-divider" aria-hidden="true"></div>
+
+      <!-- Center Zone: App Icons -->
+      <section class="dock-zone dock-zone-center liquid-glass" aria-label="Applications">
+        <div class="icons-row" id="center-icons"></div>
+      </section>
+
+      <div class="dock-divider" aria-hidden="true"></div>
+
+      <!-- Right Zone: System Status + Time & Date -->
+      <section class="dock-zone dock-zone-right liquid-glass" aria-label="System Status">
+        <div class="status-icons">
+          <button class="status-btn" type="button" data-tooltip="显示隐藏的图标" aria-label="显示隐藏的图标">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="6 15 12 9 18 15"></polyline>
+            </svg>
+          </button>
+          <button class="status-btn" type="button" data-tooltip="Wi-Fi 已连接" aria-label="Wi-Fi">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M2.5 8.8C8 3.6 16 3.6 21.5 8.8" />
+              <path d="M6 12.6C9.5 9.2 14.5 9.2 18 12.6" />
+              <path d="M9.4 16.2C10.9 14.8 13.1 14.8 14.6 16.2" />
+              <circle cx="12" cy="19.2" r="1" fill="currentColor" stroke="none" />
+            </svg>
+          </button>
+          <button class="status-btn" type="button" data-tooltip="音量: 72%" aria-label="音量">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M11 5.5 6.8 9H4a1 1 0 0 0-1 1v4a1 1 0 0 0 1 1h2.8l4.2 3.5a.8.8 0 0 0 1.3-.6V6.1a.8.8 0 0 0-1.3-.6Z" />
+              <path d="M15.8 9.2a4.2 4.2 0 0 1 0 5.6" />
+              <path d="M18.6 6.6a7.8 7.8 0 0 1 0 10.8" />
+            </svg>
+          </button>
+          <button class="status-btn" type="button" data-tooltip="电池: 94% (正在充电)" aria-label="电池">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="2.2" y="7" width="17.2" height="10" rx="2.6" />
+              <path d="M21.4 10.3v3.4" stroke-width="1.8" />
+              <rect x="4.5" y="9.2" width="11.4" height="5.6" rx="1.2" fill="currentColor" stroke="none" opacity="0.92" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="clock-block" data-tooltip="2026年12月20日 星期日">
+          <span class="clock-time" id="clock-time">15:17</span>
+          <span class="clock-date" id="clock-date">2026/12/20</span>
+        </div>
+      </section>
+
+    </div>
+  </main>
+
+  <script>
+    /* ============================================================
+       1. High-Craft Custom Vector App Icons (No Emojis, Authentic Brand Colors)
+       ============================================================ */
+    const LEFT_ITEMS = [
+      {
+        id: 'start',
+        name: '开始',
+        utility: true,
+        svg: `
+          <svg viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="winTL" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#69D0FF"/>
+                <stop offset="100%" stop-color="#1E96FF"/>
+              </linearGradient>
+              <linearGradient id="winTR" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#48B8FF"/>
+                <stop offset="100%" stop-color="#0E7AE6"/>
+              </linearGradient>
+              <linearGradient id="winBL" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#299CFF"/>
+                <stop offset="100%" stop-color="#0962CC"/>
+              </linearGradient>
+              <linearGradient id="winBR" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#1A82F5"/>
+                <stop offset="100%" stop-color="#064FB3"/>
+              </linearGradient>
+            </defs>
+            <path fill="url(#winTL)" d="M5 5h18v18H5z"/>
+            <path fill="url(#winTR)" d="M25 5h18v18H25z"/>
+            <path fill="url(#winBL)" d="M5 25h18v18H5z"/>
+            <path fill="url(#winBR)" d="M25 25h18v18H25z"/>
+          </svg>
+        `
+      },
+      {
+        id: 'search',
+        name: '搜索',
+        utility: true,
+        svg: `
+          <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+            <circle cx="13.8" cy="13.8" r="9.8" />
+            <path d="M21 21 28 28" />
+          </svg>
+        `
+      }
+    ];
+
+    const APP_ITEMS = [
+      {
+        id: 'explorer',
+        name: '文件资源管理器',
+        running: true,
+        active: false,
+        svg: `
+          <svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="foldBack" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#F7BA2C"/>
+                <stop offset="100%" stop-color="#E09412"/>
+              </linearGradient>
+              <linearGradient id="foldFront" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#FFE066"/>
+                <stop offset="48%" stop-color="#FFD036"/>
+                <stop offset="100%" stop-color="#F2B01E"/>
+              </linearGradient>
+              <linearGradient id="foldBlue" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#22A7F0"/>
+                <stop offset="100%" stop-color="#0B6BCB"/>
+              </linearGradient>
+            </defs>
+            <path d="M6 16a5 5 0 0 1 5-5h12.5c2 0 3.8.9 5 2.5l2.2 2.8c.9 1.1 2.2 1.7 3.6 1.7H53a5 5 0 0 1 5 5v24a5 5 0 0 1-5 5H11a5 5 0 0 1-5-5V16z" fill="url(#foldBack)"/>
+            <rect x="10" y="21" width="44" height="6" rx="2" fill="#FFFDF5" opacity="0.88"/>
+            <path d="M6 26a4 4 0 0 1 4-4h44a4 4 0 0 1 4 4v21a6 6 0 0 1-6 6H12a6 6 0 0 1-6-6V26z" fill="url(#foldFront)"/>
+            <rect x="20" y="38" width="24" height="15" rx="3" fill="url(#foldBlue)" opacity="0.96"/>
+            <rect x="24" y="42" width="16" height="2.4" rx="1.2" fill="#A8E2FF" opacity="0.7"/>
+            <path d="M10 22.5h44" stroke="rgba(255,255,255,0.65)" stroke-width="1.2"/>
+          </svg>
+        `
+      },
+      {
+        id: 'edge',
+        name: 'Microsoft Edge',
+        running: true,
+        active: false,
+        svg: `
+          <svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="edgeG1" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#0C59A4"/>
+                <stop offset="100%" stop-color="#1B9DE2"/>
+              </linearGradient>
+              <linearGradient id="edgeG2" x1="0" y1="1" x2="1" y2="0">
+                <stop offset="0%" stop-color="#0078D4"/>
+                <stop offset="55%" stop-color="#00B7C3"/>
+                <stop offset="100%" stop-color="#4BE087"/>
+              </linearGradient>
+              <radialGradient id="edgeG3" cx="30%" cy="22%" r="75%">
+                <stop offset="0%" stop-color="#6FE9A0"/>
+                <stop offset="55%" stop-color="#0EA8DF"/>
+                <stop offset="100%" stop-color="#0E56A7"/>
+              </radialGradient>
+            </defs>
+            <circle cx="32" cy="32" r="24" fill="url(#edgeG1)"/>
+            <path d="M51 39.5c-4.5 9.8-14.2 16.5-25.2 16.5-10.2 0-17.8-6.4-17.8-15 0-6.7 5.2-11.6 12.2-12.5-3.4 4.2-2.6 11.4 3.4 14.7 6.8 3.7 16.4 1.6 22.8-3.7 2-1.6 3.5-1.6 4.6 0z" fill="url(#edgeG2)"/>
+            <path d="M8.5 34.5C9.2 19.6 19.5 8 32.5 8c11.8 0 21.8 8.3 23.2 19.4.2 1.6-.8 3-2.4 3.3-5.2 1-11.4-2.2-15.6-6.2-3.4-3.2-7.8-4.5-12-2.8-5.5 2.2-8.2 7.8-6.5 13.4-4.2 1.5-8.4.8-10.7-.6z" fill="url(#edgeG3)"/>
+            <circle cx="32" cy="33" r="10.2" fill="rgba(255,255,255,0.08)"/>
+          </svg>
+        `
+      },
+      {
+        id: 'chrome',
+        name: 'Google Chrome',
+        running: false,
+        active: false,
+        svg: `
+          <svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="chrRed" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#F25042"/>
+                <stop offset="100%" stop-color="#D93025"/>
+              </linearGradient>
+              <linearGradient id="chrYel" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#FDD663"/>
+                <stop offset="100%" stop-color="#F4B400"/>
+              </linearGradient>
+              <linearGradient id="chrGrn" x1="0" y1="1" x2="1" y2="0">
+                <stop offset="0%" stop-color="#1E8E3E"/>
+                <stop offset="100%" stop-color="#34A853"/>
+              </linearGradient>
+              <linearGradient id="chrBlu" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#4C9AFF"/>
+                <stop offset="100%" stop-color="#1A73E8"/>
+              </linearGradient>
+            </defs>
+            <circle cx="32" cy="32" r="24" fill="#FFFFFF"/>
+            <path d="M32 8a24 24 0 0 1 20.8 12H32a12 12 0 0 0-10.4 6L11.2 14.5A23.9 23.9 0 0 1 32 8z" fill="url(#chrRed)"/>
+            <path d="M52.8 20A24 24 0 0 1 32 56l10.4-18A12 12 0 0 0 32 20h20.8z" fill="url(#chrYel)"/>
+            <path d="M32 56A24 24 0 0 1 11.2 14.5L21.6 26A12 12 0 0 0 42.4 38L32 56z" fill="url(#chrGrn)"/>
+            <circle cx="32" cy="32" r="11.5" fill="#FFFFFF"/>
+            <circle cx="32" cy="32" r="9.2" fill="url(#chrBlu)"/>
+          </svg>
+        `
+      },
+      {
+        id: 'vscode',
+        name: 'Visual Studio Code',
+        running: true,
+        active: true,
+        svg: `
+          <svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="vscBack" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#0065A9"/>
+                <stop offset="100%" stop-color="#004C8C"/>
+              </linearGradient>
+              <linearGradient id="vscFront" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#29B6F6"/>
+                <stop offset="100%" stop-color="#007ACC"/>
+              </linearGradient>
+              <linearGradient id="vscRight" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#3FC8FF"/>
+                <stop offset="100%" stop-color="#1A8FE3"/>
+              </linearGradient>
+            </defs>
+            <path d="M44.5 9.2 12.8 39.6a2.4 2.4 0 0 0 .1 3.5l4.2 3.8a2.4 2.4 0 0 0 3.3-.1L52.6 18.2V11.8c0-2.6-2.9-4.1-5.1-2.6l-3 0z" fill="url(#vscBack)"/>
+            <path d="M44.5 54.8 12.8 24.4a2.4 2.4 0 0 1 .1-3.5l4.2-3.8a2.4 2.4 0 0 1 3.3.1L52.6 45.8v6.4c0 2.6-2.9 4.1-5.1 2.6l-3 0z" fill="url(#vscFront)"/>
+            <path d="M44.2 9.4a2.8 2.8 0 0 1 3.1.2l5.3 3.2c1.4.9 2.2 2.4 2.2 4v30.4c0 1.6-.8 3.1-2.2 4l-5.3 3.2a2.8 2.8 0 0 1-3.1.2L44.2 9.4z" fill="url(#vscRight)"/>
+          </svg>
+        `
+      },
+      {
+        id: 'wechat',
+        name: '微信',
+        running: true,
+        active: false,
+        svg: `
+          <svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="wxBack" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#3FE070"/>
+                <stop offset="100%" stop-color="#1AAD19"/>
+              </linearGradient>
+              <linearGradient id="wxFront" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#F7FFF8"/>
+                <stop offset="100%" stop-color="#DFF5E2"/>
+              </linearGradient>
+            </defs>
+            <path d="M26 12C15 12 6 19.4 6 28.5c0 4.9 2.7 9.4 7 12.4l-1.8 6.3 7.2-3.6c2.4.7 5 1 7.6 1 11 0 20-7.4 20-16.5S37 12 26 12z" fill="url(#wxBack)"/>
+            <circle cx="19.5" cy="24.5" r="2.6" fill="#0B5F11" opacity="0.62"/>
+            <circle cx="32.5" cy="24.5" r="2.6" fill="#0B5F11" opacity="0.62"/>
+            <path d="M41.5 27C32.4 27 25 33 25 40.4c0 7.4 7.4 13.4 16.5 13.4 2.2 0 4.3-.3 6.2-.9l5.9 2.9-1.5-5.1c3.6-2.5 5.9-6.2 5.9-10.3C58 33 50.6 27 41.5 27z" fill="url(#wxFront)"/>
+            <circle cx="36" cy="37.5" r="2.1" fill="#1AAD19"/>
+            <circle cx="47" cy="37.5" r="2.1" fill="#1AAD19"/>
+          </svg>
+        `
+      },
+      {
+        id: 'spotify',
+        name: 'Spotify',
+        running: true,
+        active: false,
+        svg: `
+          <svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="spGrad" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#35E874"/>
+                <stop offset="100%" stop-color="#1DB954"/>
+              </linearGradient>
+            </defs>
+            <circle cx="32" cy="32" r="24" fill="url(#spGrad)"/>
+            <path d="M18.5 24.8c8.8-2.6 19.6-2.1 27.6 2.3" fill="none" stroke="#111814" stroke-width="4.2" stroke-linecap="round"/>
+            <path d="M20.8 33.4c7.2-2.1 15.9-1.7 22.4 2" fill="none" stroke="#111814" stroke-width="3.6" stroke-linecap="round"/>
+            <path d="M22.8 41.4c5.8-1.6 12.6-1.2 17.8 1.8" fill="none" stroke="#111814" stroke-width="3.1" stroke-linecap="round"/>
+          </svg>
+        `
+      },
+      {
+        id: 'steam',
+        name: 'Steam',
+        running: false,
+        active: false,
+        svg: `
+          <svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="stmBg" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#152B4A"/>
+                <stop offset="58%" stop-color="#114C7A"/>
+                <stop offset="100%" stop-color="#1982B8"/>
+              </linearGradient>
+            </defs>
+            <circle cx="32" cy="32" r="24" fill="url(#stmBg)"/>
+            <path d="M10.5 39.2 26 45.4l4-6.4L10 30.8" fill="#E6EEF7" opacity="0.92"/>
+            <circle cx="40.2" cy="24.6" r="9.2" fill="#E6EEF7"/>
+            <circle cx="40.2" cy="24.6" r="5.6" fill="#133A63"/>
+            <circle cx="40.2" cy="24.6" r="3.4" fill="#E6EEF7"/>
+            <path d="M28.2 38.6l7-9.8 6.4 4.8-7.4 9.2z" fill="#E6EEF7"/>
+            <circle cx="27.4" cy="41.8" r="6.6" fill="#E6EEF7"/>
+            <circle cx="27.4" cy="41.8" r="3.8" fill="#133A63"/>
+          </svg>
+        `
+      },
+      {
+        id: 'settings',
+        name: 'Windows 设置',
+        running: false,
+        active: false,
+        svg: `
+          <svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="setMetal" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#DCE4EE"/>
+                <stop offset="50%" stop-color="#8A9AB0"/>
+                <stop offset="100%" stop-color="#4A5B73"/>
+              </linearGradient>
+              <linearGradient id="setCore" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#3C99F5"/>
+                <stop offset="100%" stop-color="#1B5AB8"/>
+              </linearGradient>
+            </defs>
+            <path fill="url(#setMetal)" d="M27.8 8h8.4l1.3 6.2c1.6.5 3.1 1.1 4.5 2l5.4-3.4 5.9 5.9-3.4 5.4c.9 1.4 1.5 2.9 2 4.5L58 29.9v8.4l-6.1 1.3c-.5 1.6-1.1 3.1-2 4.5l3.4 5.4-5.9 5.9-5.4-3.4c-1.4.9-2.9 1.5-4.5 2L36.2 60h-8.4l-1.3-6.1c-1.6-.5-3.1-1.1-4.5-2l-5.4 3.4-5.9-5.9 3.4-5.4c-.9-1.4-1.5-2.9-2-4.5L6 38.3v-8.4l6.1-1.3c.5-1.6 1.1-3.1 2-4.5l-3.4-5.4 5.9-5.9 5.4 3.4c1.4-.9 2.9-1.5 4.5-2L27.8 8z"/>
+            <circle cx="32" cy="34" r="11" fill="url(#setCore)"/>
+            <circle cx="32" cy="34" r="6" fill="#EBF2FA" opacity="0.92"/>
+          </svg>
+        `
+      },
+      {
+        id: 'trash',
+        name: '回收站',
+        running: false,
+        active: false,
+        svg: `
+          <svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="binBody" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="rgba(255,255,255,0.82)"/>
+                <stop offset="55%" stop-color="rgba(206,220,238,0.68)"/>
+                <stop offset="100%" stop-color="rgba(160,180,206,0.72)"/>
+              </linearGradient>
+              <linearGradient id="binRim" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#FFFFFF"/>
+                <stop offset="100%" stop-color="#BCCBDC"/>
+              </linearGradient>
+            </defs>
+            <path d="M16 18h32l-3.2 34a4.5 4.5 0 0 1-4.5 4H23.7a4.5 4.5 0 0 1-4.5-4L16 18z" fill="url(#binBody)" stroke="rgba(255,255,255,0.75)" stroke-width="1.2"/>
+            <ellipse cx="32" cy="18" rx="16.5" ry="4.5" fill="url(#binRim)" stroke="rgba(140,160,185,0.5)" stroke-width="1"/>
+            <ellipse cx="32" cy="18" rx="12.5" ry="2.6" fill="rgba(110,130,158,0.32)"/>
+            <path d="M24 26v23M32 26v23M40 26v23" stroke="rgba(255,255,255,0.58)" stroke-width="1.6" stroke-linecap="round"/>
+          </svg>
+        `
+      }
+    ];
+
+    /* ============================================================
+       2. Render Icons Into Dock Zones
+       ============================================================ */
+    const leftRow = document.getElementById('left-icons');
+    const centerRow = document.getElementById('center-icons');
+    const tooltipEl = document.getElementById('dock-tooltip');
+
+    function createDockItem(item) {
+      const el = document.createElement('button');
+      el.type = 'button';
+      el.className = 'dock-item'
+        + (item.utility ? ' utility-btn' : '')
+        + (item.running ? ' running' : '')
+        + (item.active ? ' active' : '');
+      el.dataset.id = item.id;
+      el.dataset.name = item.name;
+
+      el.setAttribute('aria-label', item.name);
+
+      el.innerHTML = `
+        <span class="dock-item-inner">
+          <span class="dock-icon-bounce">${item.svg}</span>
+        </span>
+        ${item.utility ? '' : '<span class="indicator-dot"></span>'}
+      `;
+      return el;
+    }
+
+    LEFT_ITEMS.forEach(item => leftRow.appendChild(createDockItem(item)));
+    APP_ITEMS.forEach(item => centerRow.appendChild(createDockItem(item)));
+
+
+    const centerItems = Array.from(centerRow.querySelectorAll('.dock-item'));
+
+    /* ============================================================
+       3. Smooth 60fps+ Spring Magnification (macOS Dock Physics)
+       ============================================================ */
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+    const states = centerItems.map(el => ({
+      el, inner: el.querySelector('.dock-item-inner'), value: 0, velocity: 0, target: 0
+    }));
+    let frame = 0, lastTime = 0, tooltipTarget = null;
+
+    function schedule() {
+      if (!frame) frame = requestAnimationFrame(animate);
+    }
+
+    function pointAt(event) {
+      const rect = centerRow.getBoundingClientRect();
+      const zoom = rect.width / centerRow.offsetWidth;
+      const x = (event.clientX - rect.left - rect.width / 2) / zoom;
+      // Sample the resting positions so moving icons never chase the pointer.
+      states.forEach((s, i) => {
+        const origin = (i - (states.length - 1) / 2) * 56 + (i === states.length - 1 ? 8 : -8);
+        const distance = Math.min(1, Math.abs(x - origin) / 122);
+        s.target = reduced.matches || innerWidth < 501 ? 0 : .25 * (1 + Math.cos(Math.PI * distance));
+      });
+      schedule();
+    }
+
+    function resetShelf() {
+      states.forEach(s => s.target = 0);
+      hideTooltip();
+      schedule();
+    }
+
+    function animate(now) {
+      frame = 0;
+      const dt = Math.min(.05, (now - lastTime) / 1000);
+      lastTime = now;
+      const decay = Math.exp(-32 * dt);
+      let moving = false;
+      for (const s of states) {
+        // Exact critically damped spring, carrying velocity across changes of target.
+        const delta = s.value - s.target;
+        const rate = s.velocity + 32 * delta;
+        s.value = s.target + (delta + rate * dt) * decay;
+        s.velocity = (s.velocity - 32 * rate * dt) * decay;
+        if (reduced.matches || (Math.abs(s.value - s.target) < .0005 && Math.abs(s.velocity) < .015)) {
+          s.value = s.target;
+          s.velocity = 0;
+        } else moving = true;
+      }
+      for (const s of states) {
+        s.el.style.width = (50 + s.value * 39) + 'px';
+        s.inner.style.transform = 'translateY(' + (-6 * s.value) + 'px) scale(' + (1 + s.value) + ')';
+      }
+      positionTooltip();
+      if (moving) schedule();
+    }
+
+    centerRow.addEventListener('pointermove', pointAt);
+    centerRow.addEventListener('pointerleave', resetShelf);
+    window.addEventListener('blur', resetShelf);
+    window.addEventListener('resize', resetShelf);
+    reduced.addEventListener('change', resetShelf);
+
+    function positionTooltip() {
+      if (!tooltipTarget) return;
+      const icon = tooltipTarget.querySelector('.dock-item-inner') || tooltipTarget;
+      const rect = icon.getBoundingClientRect();
+      const margin = tooltipEl.offsetWidth / 2 + 8;
+      tooltipEl.style.left = Math.max(margin, Math.min(innerWidth - margin, rect.left + rect.width / 2)) + 'px';
+      tooltipEl.style.top = (rect.top - tooltipEl.offsetHeight - 14) + 'px';
+    }
+
+    function showTooltip(item) {
+      tooltipTarget = item;
+      tooltipEl.textContent = item.dataset.name || item.dataset.tooltip;
+      positionTooltip();
+      tooltipEl.classList.add('visible');
+    }
+
+    function hideTooltip() {
+      tooltipTarget = null;
+      tooltipEl.classList.remove('visible');
+    }
+
+    document.querySelectorAll('.dock-item, [data-tooltip]').forEach(item => {
+      item.addEventListener('pointerenter', () => showTooltip(item));
+      item.addEventListener('pointerleave', hideTooltip);
+      item.addEventListener('focus', () => {
+        if (item.matches(':focus-visible')) showTooltip(item);
+      });
+      item.addEventListener('blur', hideTooltip);
+    });
+
+    centerItems.forEach(item => {
+      item.addEventListener('click', () => {
+        const running = item.classList.contains('running');
+        centerItems.forEach(el => el.classList.remove('active'));
+        item.classList.add('running', 'active');
+        if (!running && !reduced.matches) {
+          item.classList.add('bouncing');
+          item.addEventListener('animationend', () => item.classList.remove('bouncing'), { once: true });
+        }
+      });
+    });
+
+    /* ============================================================
+       5. Live Clock (Matches 2026/12/20 15:17 Style)
+       ============================================================ */
+    const clockTimeEl = document.getElementById('clock-time');
+    const clockDateEl = document.getElementById('clock-date');
+
+    function updateClock() {
+      const now = new Date();
+      const hh = String(now.getHours()).padStart(2, '0');
+      const mm = String(now.getMinutes()).padStart(2, '0');
+      const yyyy = now.getFullYear();
+      const mo = String(now.getMonth() + 1).padStart(2, '0');
+      const dd = String(now.getDate()).padStart(2, '0');
+      clockTimeEl.textContent = `${hh}:${mm}`;
+      clockDateEl.textContent = `${yyyy}/${mo}/${dd}`;
+      clockDateEl.parentElement.dataset.tooltip = now.toLocaleDateString('zh-CN', { dateStyle: 'full' });
+    }
+    updateClock();
+    setInterval(updateClock, 15000);
+
+    /* ============================================================
+       6. High-Resolution Procedural Wallpapers (Canvas)
+       ============================================================ */
+    function drawTahoeAlpine(canvas) {
+      const ratio = Math.min(devicePixelRatio, 2);
+      const w = canvas.width = Math.round(innerWidth * ratio);
+      const h = canvas.height = Math.round(innerHeight * ratio);
+      const ctx = canvas.getContext('2d');
+      const shore = Math.round(h * .665);
+      const sunX = w * .615, sunY = h * .435;
+      let seed = 471;
+      function random() {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        return seed / 4294967296;
+      }
+      function wash(top, bottom, colors) {
+        const g = ctx.createLinearGradient(0, top, 0, bottom);
+        colors.forEach(([pos, color]) => g.addColorStop(pos, color));
+        ctx.fillStyle = g;
+        ctx.fillRect(0, top, w, bottom - top);
+      }
+      wash(0, shore, [[0,'#254e91'], [.37,'#82b9df'], [.7,'#ffcab0'], [1,'#ff996f']]);
+      const glow = ctx.createRadialGradient(sunX, sunY, 0, sunX, sunY, h * .53);
+      glow.addColorStop(0, '#fffae1');
+      glow.addColorStop(.2, '#ffd4a9bd');
+      glow.addColorStop(1, '#ffc3ae00');
+      ctx.fillStyle = glow;
+      ctx.fillRect(0, 0, w, shore);
+      ctx.fillStyle = '#fffbea';
+      ctx.beginPath();
+      ctx.arc(sunX, sunY, h * .031, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Seeded ridgelines keep the silhouette stable on resize.
+      function ridge(points, peak, base, roughness) {
+        function segment(x, y, end, height, amplitude) {
+          if (end - x < .001) {
+            ctx.lineTo(end * w, height * h);
+            return;
+          }
+          const mid = (x + end) / 2;
+          const level = (y + height) / 2 + (random() - .5) * amplitude;
+          segment(x, y, mid, level, amplitude * .59);
+          segment(mid, level, end, height, amplitude * .59);
+        }
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(0, shore);
+        ctx.lineTo(0, points[0] * h);
+        const n = points.length - 1;
+        for (let i = 0; i < n; i++) segment(i/n, points[i], (i+1)/n, points[i+1], roughness);
+        ctx.lineTo(w, shore);
+        ctx.clip();
+        wash(Math.min(...points) * h - h * .06, shore, [[0, peak], [1, base]]);
+        ctx.restore();
+      }
+      ridge([.39,.42,.34,.43,.39,.46,.53,.47,.4,.44,.33], '#636d9c','#ffc1ac',.062);
+      ridge([.35,.45,.41,.49,.47,.54,.59,.55,.49,.39,.43], '#46568a','#e2a5a5',.038);
+      ridge([.46,.49,.54,.52,.58,.61,.635,.58,.52,.48,.36], '#283f76','#9486a5',.024);
+      ridge([.385,.45,.51,.59,.62,.655,.665,.634,.57,.55,.48], '#122b59','#486395',.016);
+      ridge([.54,.57,.62,.643,.665,.68,.68,.665,.642,.585,.54], '#0c2246','#223e66',.01);
+
+      // Reflect narrow strips of the actual scene into the water.
+      for (let y = shore; y < h; y++) {
+        const t = (y - shore) / (h - shore);
+        const shift = (random() - .5) * (2 + 24 * t) * ratio;
+        const sourceY = Math.max(0, shore - 1 - (y - shore) * .86 - random() * 8 * t * ratio);
+        ctx.drawImage(canvas, 0, sourceY, w, 1, -Math.abs(shift), y, w + 2 * Math.abs(shift), 1);
+      }
+      wash(shore, h, [[0,'#ffc2a532'], [.38,'#46639970'], [1,'#102549e8']]);
+      for (let i = 0; i < 1800; i++) {
+        const t = random();
+        const x = sunX + (random() + random() - 1) * w * (.025 + .14 * t);
+        ctx.fillStyle = 'rgba(255,228,185,' + random() * .42 * (1-t) + ')';
+        ctx.fillRect(x, shore + t * (h - shore), random() * w * .018, ratio * (.3 + t));
+      }
+    }
+
+    function drawCoastalMist(canvas) {
+      const w = canvas.width = Math.max(window.innerWidth, 1280);
+      const h = canvas.height = Math.max(window.innerHeight, 720);
+      const ctx = canvas.getContext('2d');
+
+      const sky = ctx.createLinearGradient(0, 0, 0, h);
+      sky.addColorStop(0.00, '#5F93BA');
+      sky.addColorStop(0.38, '#A9C8DF');
+      sky.addColorStop(0.62, '#E4E7E9');
+      sky.addColorStop(0.76, '#D8C7B2');
+      sky.addColorStop(1.00, '#3C6C8F');
+      ctx.fillStyle = sky;
+      ctx.fillRect(0, 0, w, h);
+
+      const mist = ctx.createRadialGradient(w * 0.42, h * 0.46, 20, w * 0.42, h * 0.46, w * 0.65);
+      mist.addColorStop(0, 'rgba(255, 252, 245, 0.68)');
+      mist.addColorStop(1, 'rgba(169, 200, 223, 0)');
+      ctx.fillStyle = mist;
+      ctx.fillRect(0, 0, w, h);
+
+      const sea = ctx.createLinearGradient(0, h * 0.68, w, h);
+      sea.addColorStop(0, 'rgba(66, 128, 168, 0.55)');
+      sea.addColorStop(0.5, 'rgba(42, 92, 130, 0.68)');
+      sea.addColorStop(1, 'rgba(24, 58, 86, 0.85)');
+      ctx.fillStyle = sea;
+      ctx.fillRect(0, h * 0.68, w, h * 0.32);
+    }
+
+    function drawMidnightAurora(canvas) {
+      const w = canvas.width = Math.max(window.innerWidth, 1280);
+      const h = canvas.height = Math.max(window.innerHeight, 720);
+      const ctx = canvas.getContext('2d');
+
+      const bg = ctx.createLinearGradient(0, 0, w * 0.3, h);
+      bg.addColorStop(0.0, '#070B17');
+      bg.addColorStop(0.5, '#0F1830');
+      bg.addColorStop(1.0, '#080D1C');
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, w, h);
+
+      // Restrained organic teal ribbon
+      const a1 = ctx.createRadialGradient(w * 0.34, h * 0.56, 20, w * 0.34, h * 0.56, w * 0.48);
+      a1.addColorStop(0, 'rgba(32, 196, 184, 0.36)');
+      a1.addColorStop(0.55, 'rgba(24, 118, 152, 0.16)');
+      a1.addColorStop(1, 'rgba(7, 11, 23, 0)');
+      ctx.fillStyle = a1;
+      ctx.fillRect(0, 0, w, h);
+
+      // Soft violet aurora ribbon
+      const a2 = ctx.createRadialGradient(w * 0.68, h * 0.44, 20, w * 0.68, h * 0.44, w * 0.46);
+      a2.addColorStop(0, 'rgba(138, 92, 224, 0.32)');
+      a2.addColorStop(0.6, 'rgba(72, 48, 148, 0.14)');
+      a2.addColorStop(1, 'rgba(7, 11, 23, 0)');
+      ctx.fillStyle = a2;
+      ctx.fillRect(0, 0, w, h);
+
+      // Subtle horizon silhouette
+      ctx.beginPath();
+      ctx.moveTo(0, h);
+      for (let x = 0; x <= w; x += 14) {
+        const t = x / w;
+        const y = h * 0.80 + Math.sin(t * Math.PI * 2.5 + 1.1) * (h * 0.045);
+        ctx.lineTo(x, y);
+      }
+      ctx.lineTo(w, h);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(5, 8, 18, 0.90)';
+      ctx.fill();
+    }
+
+    function renderAllWallpapers() {
+      drawTahoeAlpine(document.getElementById('canvas-tahoe'));
+      drawCoastalMist(document.getElementById('canvas-coastal'));
+      drawMidnightAurora(document.getElementById('canvas-aurora'));
+    }
+
+    window.addEventListener('resize', renderAllWallpapers);
+
+    /* ============================================================
+       7. Keyboard Shortcuts (No Visible Debug UI)
+          1: Classic Dock | 2: Split Dock (Default) | 3: Floating Taskbar
+          D: Toggle Light / Dark | W: Cycle Wallpapers
+       ============================================================ */
+    const wallpaperLayers = Array.from(document.querySelectorAll('.wallpaper-layer'));
+    let currentWp = 0;
+
+    window.addEventListener('keydown', e => {
+      if (e.ctrlKey || e.altKey || e.metaKey || e.repeat) return;
+      resetShelf();
+      const key = e.key.toLowerCase();
+      if (key === '1') {
+        document.body.dataset.layout = 'classic';
+      } else if (key === '2') {
+        document.body.dataset.layout = 'split';
+      } else if (key === '3') {
+        document.body.dataset.layout = 'taskbar';
+      } else if (key === 'd') {
+        document.body.classList.toggle('dark-mode');
+      } else if (key === 'w') {
+        wallpaperLayers[currentWp].classList.remove('active');
+        currentWp = (currentWp + 1) % wallpaperLayers.length;
+        wallpaperLayers[currentWp].classList.add('active');
+      }
+    });
+
+    renderAllWallpapers();
+  </script>
+</body>
+</html>

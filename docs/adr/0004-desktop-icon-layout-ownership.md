@@ -8,7 +8,7 @@
 
 用户把图标拖进分组后，应该能立即使用它腾出来的位置。当前裁剪只改变 Explorer 图标窗口的绘制区域。Explorer 仍枚举该项目并保留原坐标，所以其他图标拖到看似空白的旧位置时仍可能被挤开。这个限制来自原生布局的占用规则。 [裁剪实测](0002-desktop-group-only-rendering.md#考虑的方案与验证结果) · [Win32 窗口区域](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowrgn)
 
-多标签分组暴露了这种方案的容量上限。一个窗口有 10 个标签页、每页 10 个图标时，界面可以反复使用同一组 10 个可见位置。如果让 Explorer 继续管理这 100 个项目，并把它们都挪到分组下面，就需要 100 个实际的原生位置。把非活动标签页的图标移到别处，也会在那里继续占位。频繁切换标签页时重排原生图标还会引入 Explorer 网格吸附、落点回读和退出恢复的问题。 [标签页窗口模型](../../src/DeskContainer.Core/Layout/GroupTabs.cs) · [Explorer 定位实测](../stage1-shell-interop.md#批量定位回读恢复)
+多标签分组暴露了这种方案的容量上限。一个窗口有 10 个标签页、每页 10 个图标时，界面可以反复使用同一组 10 个可见位置。如果让 Explorer 继续管理这 100 个项目，并把它们都挪到分组下面，就需要 100 个实际的原生位置。把非活动标签页的图标移到别处，也会在那里继续占位。频繁切换标签页时重排原生图标还会引入 Explorer 网格吸附、落点回读和退出恢复的问题。 [标签页窗口模型](../../src/DeskContainer.Core/Layout/Groups/GroupTabs.cs) · [Explorer 定位实测](../stage1-shell-interop.md#批量定位回读恢复)
 
 为了同时兑现「原位置可以复用」「文件和快捷方式保留原路径」「退出后恢复 Explorer 原布局」，运行期间必须让负责绘制图标的一方也负责判断哪些格子已占用。DeskContainer 本来就管理分组内部的网格，因此把这一职责扩展到散落图标。Explorer 原布局保留为退出恢复状态，运行期间的摆放、碰撞和空位计算以 DeskContainer 的布局为准。
 

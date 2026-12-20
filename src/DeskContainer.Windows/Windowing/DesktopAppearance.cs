@@ -25,6 +25,20 @@ public static partial class DesktopAppearance
             @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
             "AppsUseLightTheme", 1) is not 0;
 
+    public static bool IsSystemTaskbarLight()
+    {
+        if (!OperatingSystem.IsWindows()) return false;
+        object? value = Microsoft.Win32.Registry.GetValue(
+            @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+            "SystemUsesLightTheme", null);
+        return value is not null ? !Equals(value, 0) : IsSystemLight();
+    }
+
+    public static bool IsTransparencyEnabled() => !OperatingSystem.IsWindows() ||
+        Microsoft.Win32.Registry.GetValue(
+            @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+            "EnableTransparency", 1) is not 0;
+
     public static bool IsImmersiveColorSetChange(nint lParam) =>
         lParam != 0 && string.Equals(Marshal.PtrToStringUni(lParam), "ImmersiveColorSet", StringComparison.Ordinal);
 

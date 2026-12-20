@@ -88,6 +88,7 @@ public sealed partial class DesktopSurfaceWindow : IDisposable
     }
 
     public bool PlaceAbove(nint below) => _window.PlaceAbove(below);
+    public bool TrackMouseLeave() => Win32.TrackMouseLeave(_input?.Handle ?? Handle);
     public bool IsInputAt(Win32.Point point)
     {
         nint hit = Win32.WindowFromPoint(point);
