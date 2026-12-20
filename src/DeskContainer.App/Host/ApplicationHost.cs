@@ -45,7 +45,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
     private readonly uint _taskbarCreated = Win32.RegisterWindowMessage("TaskbarCreated");
     private readonly bool _startedAtSignIn;
     private nint _desktopRoot;
-    private bool _resetShell, _refreshDisplays, _checkSettingsChange, _menuOpen, _closing;
+    private bool _resetShell, _refreshDisplays, _checkSettingsChange, _syncMenuTheme, _menuOpen, _closing;
     private bool _trayInstalled, _operationRunning, _dragWarmedUp;
     private GroupWindow? _pendingGroupPress;
     private Win32.Point _pendingGroupPressPoint;
@@ -65,6 +65,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         _settings = settings ?? new AppSettings();
         _appearance = _settings.ResolveAppearance();
         _light = _appearance.IsLight(DesktopAppearance.IsSystemLight);
+        SyncMenuTheme(force: true);
         _settingsWriteTime = File.GetLastWriteTimeUtc(Path.Combine(AppContext.BaseDirectory, AppSettingsStore.FileName));
         _store = store ?? new LayoutStore();
         _catalog = new GroupItemCatalog(_shell);
@@ -224,6 +225,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                 if (!_trayInstalled) SetTray(0);
                 TickTakeover();
                 if (!Busy && !_menuOpen) RefreshSettings();
+                if (_syncMenuTheme && !_menuOpen) SyncMenuTheme();
                 if (_renames.Count > 0 && !Busy && !ReadOnly && !_takeoverRequested && !_resetShell) ApplyRenames();
                 if (_refreshDisplays && !Busy && !_menuOpen) { _refreshDisplays = false; _checkSettingsChange = false; RefreshDisplays(forceLayout: true); }
                 else if (_checkSettingsChange && !Busy && !_menuOpen) { _checkSettingsChange = false; RefreshDisplays(forceLayout: false); }
@@ -235,7 +237,13 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                 }
                 return 0;
             case 0x007E: _refreshDisplays = true; return 0;
-            case 0x001A: _checkSettingsChange = true; return 0;
+            case 0x001A:
+                _checkSettingsChange = true;
+                if (lp == 0 || DesktopAppearance.IsImmersiveColorSetChange(lp)) _syncMenuTheme = true;
+                return 0;
+            case 0x031A:
+                _syncMenuTheme = true;
+                return 0;
             case 0x0010:
                 _closeRequested = true;
                 if (_menuOpen) Win32.EndMenu();
@@ -739,6 +747,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
             Win32.GetCursorPos(out var cursor);
             // Activating the host would also raise the desktop groups it owns.
             nint menuOwner = MenuWindow.Handle;
+            SyncMenuTheme();
             Win32.SetForegroundWindow(menuOwner);
             uint chosen = Win32.TrackPopupMenu(menu, 0x102, cursor.X, cursor.Y, 0, menuOwner, 0);
             Win32.PostMessage(menuOwner, 0, 0, 0);

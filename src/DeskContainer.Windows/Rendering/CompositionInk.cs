@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.Brushes;
+using Microsoft.Graphics.Canvas.Geometry;
 using Microsoft.Graphics.Canvas.Text;
 using Microsoft.Graphics.Canvas.UI.Composition;
 using Microsoft.Graphics.DirectX;
@@ -79,6 +80,12 @@ public class CompositionCanvas : IDisposable
         Visual.IsVisible = true;
     }
 
+    public void DrawOnto(CompositionInk target, float x, float y, float opacity = 1)
+    {
+        if (_drawing is not null && _visual is { IsVisible: true } && opacity > 0)
+            target.DrawImage(_drawing, x, y, opacity);
+    }
+
     public byte[] CopyPixels()
     {
         using var target = new CanvasRenderTarget(DesktopRendering.Context.Device, _width, _height, 96);
@@ -123,6 +130,26 @@ public sealed class CompositionInk
 
     private static Rect RectOf(Win32.Rect bounds) => new(bounds.Left, bounds.Top, bounds.Width, bounds.Height);
 
+    public static byte[] RenderPixels(int width, int height, Action<CompositionInk> paint)
+    {
+        using var target = new CanvasRenderTarget(DesktopRendering.Context.Device, width, height, 96);
+        using (var drawing = target.CreateDrawingSession())
+        {
+            drawing.Clear(default(Color));
+            paint(new CompositionInk(drawing));
+        }
+        return target.GetPixelBytes();
+    }
+
+    public void DrawRoundedClipped(Win32.Rect bounds, float radius, Action draw)
+    {
+        if (bounds.Width <= 0 || bounds.Height <= 0) return;
+        using var geometry = CanvasGeometry.CreateRoundedRectangle(
+            DesktopRendering.Context.Device, RectOf(bounds), radius, radius);
+        using var layer = _drawing.CreateLayer(1, geometry);
+        draw();
+    }
+
     public void DrawClipped(Win32.Rect bounds, float topFade, float bottomFade, Action draw)
     {
         if (bounds.Width <= 0 || bounds.Height <= 0) return;
@@ -159,6 +186,23 @@ public sealed class CompositionInk
 
     public void Stroke(Win32.Rect bounds, float radius, float thickness, uint argb) =>
         _drawing.DrawRoundedRectangle(RectOf(bounds), radius, radius, ColorOf(argb), thickness);
+
+    public void Stroke(float x, float y, float width, float height, float radius, float thickness, uint argb)
+    {
+        if (width <= 0 || height <= 0 || thickness <= 0) return;
+        _drawing.DrawRoundedRectangle(new Rect(x, y, width, height), radius, radius, ColorOf(argb), thickness);
+    }
+
+    internal void DrawImage(ICanvasImage image, float x, float y, float opacity)
+    {
+        if (opacity >= 1)
+        {
+            _drawing.DrawImage(image, x, y);
+            return;
+        }
+        using var layer = _drawing.CreateLayer(opacity);
+        _drawing.DrawImage(image, x, y);
+    }
 
     public void DrawText(string text, Win32.Rect bounds, float size, int weight, uint argb,
         bool centered = false, bool middle = false, bool wrap = false, int shadow = 0,

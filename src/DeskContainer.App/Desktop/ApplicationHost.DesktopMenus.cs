@@ -7,8 +7,24 @@ internal sealed partial class ApplicationHost
 {
     private DesktopShellMenu? _shellMenu;
 
-    private NativeWindow MenuWindow => _menuWindow ??= new NativeWindow("DeskContainer.Menu", 0, 0x80,
-        new(0, 0, 0, 0), 0, (message, wp, lp) => _shellMenu?.Forward(message, wp, lp), AppLog.WindowProcedureFailed);
+    private NativeWindow MenuWindow
+    {
+        get
+        {
+            if (_menuWindow is not null) return _menuWindow;
+            _menuWindow = new NativeWindow("DeskContainer.Menu", 0, 0x80,
+                new(0, 0, 0, 0), 0, (message, wp, lp) => _shellMenu?.Forward(message, wp, lp), AppLog.WindowProcedureFailed);
+            DesktopAppearance.AllowWindowDarkMode(_menuWindow.Handle, true);
+            return _menuWindow;
+        }
+    }
+
+    private void SyncMenuTheme(bool force = false)
+    {
+        bool shouldForce = force || _syncMenuTheme;
+        _syncMenuTheme = false;
+        DesktopAppearance.SyncSystemMenuTheme(force: shouldForce);
+    }
 
     public void DesktopContext(DesktopIconLayer layer, Win32.Point point, bool keyboard)
     {
@@ -57,6 +73,7 @@ internal sealed partial class ApplicationHost
                 if (Win32.InsertMenu(menu, 0, 0x400, batchRename, "批量重命名…") != 0)
                     actions.Add(batchRename, () => RenameDesktopBatch(names, source, point));
             }
+            SyncMenuTheme();
             Win32.SetForegroundWindow(owner);
             uint command = Win32.TrackPopupMenuEx(menu, 0x102, point.X, point.Y, owner, 0);
             Win32.PostMessage(owner, 0, 0, 0);

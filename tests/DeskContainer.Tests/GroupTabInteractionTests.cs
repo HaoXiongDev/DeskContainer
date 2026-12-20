@@ -249,6 +249,54 @@ public sealed partial class GroupTabInteractionTests
         Assert.Equal([true, false], actions.CollapseChanges);
         VerifyInterruptedTabMotion(first, source, destination);
         ExerciseRepeatedMergeHoverCycles(font);
+        VerifyBottomLeftResizeHandoff(font);
+    }
+
+    private static void VerifyBottomLeftResizeHandoff(DesktopIconFont font)
+    {
+        var actions = new WindowActions(font) { ClientAnimationsEnabled = false };
+        var group = new DesktopGroup { Title = "分组 1", Members = ["a.txt", "b.txt"] };
+        var original = new Win32.Rect(800, 250, 400, 250);
+        var appearance = new GroupAppearanceSettings { BackgroundTransparency = 40, CornerStyle = GroupCornerStyle.Rounded };
+        using var window = new GroupWindow(actions, 0, new(group, [group], group), original, appearance, false);
+        window.SetBounds(original);
+        Win32.ShowWindow(window.Handle, 4); // SW_SHOWNOACTIVATE
+        PumpUntilRendered(window);
+
+        var origin = new Win32.Point(original.Left + 2, original.Bottom - 2);
+        window.BeginManipulationAtScreen(origin);
+        Assert.True(window.IsManipulating);
+        Win32.KillTimer(window.Handle, 1);
+        PumpUntilRendered(window);
+
+        Assert.NotEqual(0, Win32.GetWindowRect(window.Handle, out var expanded));
+        Assert.True(expanded.Left < original.Left, $"Expected reserved left canvas, got {expanded.Left}.");
+        Assert.Equal(original.Right, expanded.Right);
+        VerifyPresentedRegion(window);
+
+        window.CancelManipulation();
+        PumpUntilRendered(window);
+
+        Assert.False(window.IsManipulating);
+        Assert.NotEqual(0, Win32.GetWindowRect(window.Handle, out var restored));
+        Assert.Equal(original, restored);
+        VerifyPresentedRegion(window);
+    }
+
+    private static void PumpUntilRendered(GroupWindow window)
+    {
+        var task = window.WhenRendered();
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        while ((!task.IsCompleted || timer.ElapsedMilliseconds < 60) && timer.ElapsedMilliseconds < 2000)
+        {
+            while (Win32.PeekMessage(out var message, 0, 0, 0, 1) != 0)
+            {
+                Win32.TranslateMessage(in message);
+                Win32.DispatchMessage(in message);
+            }
+            Thread.Sleep(1);
+        }
+        Assert.True(task.IsCompletedSuccessfully);
     }
 
     private static void VerifyDisplayRefresh(GroupWindow window)

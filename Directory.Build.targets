@@ -1,0 +1,72 @@
+<Project>
+  <PropertyGroup>
+    <_DeskContainerShouldStageOutput>false</_DeskContainerShouldStageOutput>
+    <_DeskContainerShouldStageOutput Condition="('$(MSBuildProjectName)' == 'DeskContainer.App' or '$(MSBuildProjectName)' == 'DeskContainer.Settings') and '$(DesignTimeBuild)' != 'true' and '$(_IsPublishing)' != 'true' and '$(RuntimeIdentifier)' != ''">true</_DeskContainerShouldStageOutput>
+    <_DeskContainerRunnableDir>$(DeskContainerBuildRoot)$(Configuration)\$(RuntimeIdentifier)\</_DeskContainerRunnableDir>
+    <_DeskContainerStageDir Condition="'$(MSBuildProjectName)' == 'DeskContainer.App'">$(_DeskContainerRunnableDir)</_DeskContainerStageDir>
+    <_DeskContainerStageDir Condition="'$(MSBuildProjectName)' == 'DeskContainer.Settings'">$(_DeskContainerRunnableDir)Settings\</_DeskContainerStageDir>
+    <_DeskContainerStagedManifest>$(IntermediateOutputPath)DeskContainer.StagedFiles.txt</_DeskContainerStagedManifest>
+    <_DeskContainerSettingsPlatform>$(Platform)</_DeskContainerSettingsPlatform>
+    <_DeskContainerSettingsPlatform Condition="'$(RuntimeIdentifier)' == 'win-arm64'">ARM64</_DeskContainerSettingsPlatform>
+    <_DeskContainerSettingsPlatform Condition="'$(RuntimeIdentifier)' == 'win-x64'">x64</_DeskContainerSettingsPlatform>
+    <_DeskContainerIsStandaloneProjectBuild>false</_DeskContainerIsStandaloneProjectBuild>
+    <_DeskContainerIsStandaloneProjectBuild Condition="'$(BuildingSolutionFile)' != 'true' and ('$(SolutionPath)' == '' or '$(SolutionPath)' == '*Undefined*')">true</_DeskContainerIsStandaloneProjectBuild>
+  </PropertyGroup>
+
+  <Target Name="StageDeskContainerOutput"
+          AfterTargets="Build"
+          Condition="'$(_DeskContainerShouldStageOutput)' == 'true'">
+    <ItemGroup>
+      <_DeskContainerCurrentFiles Include="$(TargetDir)**\*" />
+      <_DeskContainerCurrentFiles>
+        <RelativePath>%(RecursiveDir)%(Filename)%(Extension)</RelativePath>
+        <DestinationPath>$(_DeskContainerStageDir)%(RecursiveDir)%(Filename)%(Extension)</DestinationPath>
+      </_DeskContainerCurrentFiles>
+      <_DeskContainerCurrentRelativePaths Include="@(_DeskContainerCurrentFiles->'%(RelativePath)')" />
+    </ItemGroup>
+
+    <ReadLinesFromFile File="$(_DeskContainerStagedManifest)"
+                       Condition="Exists('$(_DeskContainerStagedManifest)')">
+      <Output TaskParameter="Lines" ItemName="_DeskContainerPreviousRelativePaths" />
+    </ReadLinesFromFile>
+
+    <ItemGroup>
+      <_DeskContainerStaleRelativePaths Include="@(_DeskContainerPreviousRelativePaths)"
+                                        Exclude="@(_DeskContainerCurrentRelativePaths)" />
+      <_DeskContainerStaleFiles Include="@(_DeskContainerStaleRelativePaths->'$(_DeskContainerStageDir)%(Identity)')" />
+    </ItemGroup>
+
+    <Delete Files="@(_DeskContainerStaleFiles)"
+            Condition="'@(_DeskContainerStaleFiles)' != ''" />
+
+    <MakeDir Directories="$(_DeskContainerStageDir)" />
+    <Copy SourceFiles="@(_DeskContainerCurrentFiles)"
+          DestinationFiles="@(_DeskContainerCurrentFiles->'%(DestinationPath)')"
+          SkipUnchangedFiles="true" />
+
+    <WriteLinesToFile File="$(_DeskContainerStagedManifest)"
+                      Lines="@(_DeskContainerCurrentRelativePaths)"
+                      Overwrite="true"
+                      WriteOnlyWhenDifferent="true" />
+  </Target>
+
+  <Target Name="StageDeskContainerSettingsForSingleProjectBuild"
+          AfterTargets="StageDeskContainerOutput"
+          Condition="'$(MSBuildProjectName)' == 'DeskContainer.App' and '$(_DeskContainerShouldStageOutput)' == 'true' and '$(_DeskContainerIsStandaloneProjectBuild)' == 'true'">
+    <MSBuild Projects="$(MSBuildThisFileDirectory)src\DeskContainer.Settings\DeskContainer.Settings.csproj"
+             Targets="Build"
+             RemoveProperties="RuntimeIdentifier"
+             Properties="Configuration=$(Configuration);Platform=$(_DeskContainerSettingsPlatform)" />
+  </Target>
+
+  <Target Name="CleanDeskContainerStagedOutput"
+          AfterTargets="Clean"
+          Condition="'$(_DeskContainerShouldStageOutput)' == 'true' and Exists('$(_DeskContainerStagedManifest)')">
+    <ReadLinesFromFile File="$(_DeskContainerStagedManifest)">
+      <Output TaskParameter="Lines" ItemName="_DeskContainerFilesToClean" />
+    </ReadLinesFromFile>
+    <Delete Files="@(_DeskContainerFilesToClean->'$(_DeskContainerStageDir)%(Identity)')"
+            Condition="'@(_DeskContainerFilesToClean)' != ''" />
+    <Delete Files="$(_DeskContainerStagedManifest)" />
+  </Target>
+</Project>

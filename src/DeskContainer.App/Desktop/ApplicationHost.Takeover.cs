@@ -8,7 +8,8 @@ internal sealed partial class ApplicationHost
     private sealed record TakeoverDesktopItem(string Name, GridPoint? Position, DesktopIconIdentity? Identity, ReadOnlyMemory<byte> DesktopIdList, ReadOnlyMemory<byte> AbsoluteIdList);
 
     private sealed record TakeoverRead(DesktopIconViewState View, Dictionary<string, TakeoverDesktopItem> Items,
-        bool Complete, DesktopViewMetrics? Metrics, bool NativeSnapToGrid = false, bool NativeAutoArrange = false);
+        bool Complete, DesktopViewMetrics? Metrics, bool NativeSnapToGrid = false, bool NativeAutoArrange = false,
+        IReadOnlyList<LayoutRect>? ItemBounds = null);
 
     private TakeoverRead? _takeoverRead;
     private DesktopTakeoverWatch? _takeoverWatch;
@@ -68,9 +69,10 @@ internal sealed partial class ApplicationHost
             }
             bool complete = snapshot.Failures.All(failure => failure.ParsingName is not null);
             var metrics = session.ReadDesktopViewMetrics(before, snapshot.View);
+            var itemBounds = session.ReadDesktopIconBounds(before).Select(rect => rect.ToLayout()).ToArray();
             if (session.ReadIconViewState() is not { } after || !SameView(before, after))
                 throw new InvalidOperationException("Explorer 桌面视图已更换，请等待重新连接。");
-            return new TakeoverRead(after, items, complete, metrics, snapshot.View.SnapToGridEnabled, snapshot.View.AutoArrangeEnabled);
+            return new TakeoverRead(after, items, complete, metrics, snapshot.View.SnapToGridEnabled, snapshot.View.AutoArrangeEnabled, itemBounds);
         });
     }
 

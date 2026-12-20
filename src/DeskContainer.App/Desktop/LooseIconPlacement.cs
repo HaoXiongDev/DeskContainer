@@ -9,7 +9,7 @@ internal readonly record struct LooseIconPlacement(uint Dpi, int IconSize, int L
         // Match the two-line desktop artwork and leave room for the caption shadow.
         int inset = Math.Min(LayoutScale.ToPixels(GroupItemGrid.CaptionSidePaddingDip - 1, Dpi),
             Math.Max(0, (cell.Width - IconSize) / 2));
-        int height = Math.Min(cell.Height, IconSize + LayoutScale.ToPixels(5, Dpi) + 2 * LineHeight);
+        int height = Math.Min(cell.Height, IconSize + GroupItemGrid.IconLayoutStyle.Desktop.CaptionOffset + 1 + 2 * LineHeight);
         return new(cell.Left + inset, cell.Top, cell.Width - 2 * inset, height);
     }
 

@@ -74,13 +74,37 @@ internal sealed partial class ApplicationHost
             Math.Min(metrics.CellWidth, monitor.WorkArea.Width), Math.Min(metrics.CellHeight, monitor.WorkArea.Height));
     }
 
-    private LayoutRect NativeCell(TakeoverDesktopItem item, LayoutMonitor monitor)
+    private int DesktopGridOriginY(LayoutMonitor monitor, IReadOnlyList<LayoutRect>? itemBounds = null)
+    {
+        var bounds = itemBounds ?? _takeoverRead?.ItemBounds;
+        if (bounds is not { Count: > 0 }) return 0;
+        var font = GetItemFont(monitor.Dpi);
+        var native = LooseIconGrid.Measure(_nativeDesktopMetrics.IconSizeDip,
+            _nativeDesktopMetrics.SpacingXDip, _nativeDesktopMetrics.SpacingYDip, monitor.Dpi, font.LineHeight);
+        return LooseIconGrid.MeasureOriginY(monitor.WorkArea, native.CellHeight, bounds);
+    }
+
+    private LayoutRect NativeCell(TakeoverDesktopItem item, LayoutMonitor monitor, IReadOnlyList<LayoutRect>? itemBounds = null)
     {
         var cell = PreferredCell(new(item.Name, monitor.Id, 0, 0, item.Identity), monitor);
         if (item.Position is not { } topLeft) return cell;
         var metrics = GetLooseIconMetrics(monitor.Dpi).Geometry;
-        return FitCell(new(topLeft.X - (metrics.CellWidth - metrics.IconSize) / 2,
-            topLeft.Y - LayoutScale.ToPixels(2, monitor.Dpi), cell.Width, cell.Height), monitor.WorkArea);
+        int cellLeft = topLeft.X - (metrics.CellWidth - metrics.IconSize) / 2;
+        int cellTop = topLeft.Y - GroupItemGrid.IconLayoutStyle.Desktop.TopOffset;
+        if (itemBounds is { Count: > 0 })
+        {
+            foreach (var rect in itemBounds)
+            {
+                if (rect.Width > 0 && rect.Width <= metrics.CellWidth * 2 &&
+                    Math.Abs(rect.Left - cellLeft) <= 2 &&
+                    Math.Abs(rect.Top - cellTop) <= metrics.CellHeight / 2)
+                {
+                    cellTop = rect.Top;
+                    break;
+                }
+            }
+        }
+        return FitCell(new(cellLeft, cellTop, cell.Width, cell.Height), monitor.WorkArea);
     }
 
     private static LayoutRect FitCell(LayoutRect cell, LayoutRect area) =>
@@ -158,7 +182,7 @@ internal sealed partial class ApplicationHost
             DesktopTakeoverLayout.Put(next, Placement(item, monitor, NativeCell(item with
             {
                 Position = drop ?? item.Position,
-            }, monitor)));
+            }, monitor, drop is null ? read.ItemBounds : null)));
             newNames.Add(item.Name);
             changed = true;
         }
@@ -176,6 +200,7 @@ internal sealed partial class ApplicationHost
         var lists = _monitors.ToDictionary(m => m, _ => new List<DesktopIconCell>());
         var occupied = _monitors.ToDictionary(m => m, _ => new List<LayoutRect>());
         var footprints = _monitors.ToDictionary(m => m, GetLoosePlacement);
+        var origins = _monitors.ToDictionary(m => m, m => DesktopGridOriginY(m, read.ItemBounds));
         bool freePlacement = !layout.AutoArrangeLooseIcons && !layout.AlignLooseIcons;
         var grouped = layout.Groups.SelectMany(DesktopTakeoverLayout.ReferenceMembers).ToHashSet(DesktopNames);
         foreach (var placement in layout.DesktopIcons)
@@ -203,9 +228,9 @@ internal sealed partial class ApplicationHost
 
         // Auto arrange compacts each screen in column order. Manual mode scales the saved DIP anchor.
         LayoutRect? FindDesktopSlot(LayoutMonitor monitor, LayoutRect preferred) => layout.AutoArrangeLooseIcons
-            ? LooseIconGrid.FindFirstSlot(monitor.WorkArea, preferred.Width, preferred.Height, occupied[monitor])
+            ? LooseIconGrid.FindFirstSlot(monitor.WorkArea, preferred.Width, preferred.Height, occupied[monitor], origins[monitor])
             : freePlacement ? footprints[monitor].FindSpace(monitor.WorkArea, preferred, occupied[monitor])
-            : LooseIconGrid.FindSpace(monitor.WorkArea, preferred, occupied[monitor], align: true);
+            : LooseIconGrid.FindSpace(monitor.WorkArea, preferred, occupied[monitor], align: true, origins[monitor]);
     }
 
     private LooseIconPlacement GetLoosePlacement(LayoutMonitor monitor)
@@ -271,6 +296,7 @@ internal sealed partial class ApplicationHost
         var prior = cells.ToDictionary(cell => cell.Name, DesktopNames);
         var anchorCell = prior.GetValueOrDefault(anchor).Bounds;
         var monitor = DesktopMonitorAt(end.ToLayout());
+        int originY = DesktopGridOriginY(monitor, read.ItemBounds);
         var footprint = GetLoosePlacement(monitor);
         bool freePlacement = !next.AutoArrangeLooseIcons && !next.AlignLooseIcons;
         var occupied = new List<LayoutRect>();
@@ -301,9 +327,9 @@ internal sealed partial class ApplicationHost
             }
             var preferred = new LayoutRect(x, y, template.Width, template.Height);
             var bounds = next.AutoArrangeLooseIcons
-                ? LooseIconGrid.FindFirstSlot(monitor.WorkArea, template.Width, template.Height, occupied)
+                ? LooseIconGrid.FindFirstSlot(monitor.WorkArea, template.Width, template.Height, occupied, originY)
                 : freePlacement ? footprint.FindSpace(monitor.WorkArea, preferred, occupied)
-                : LooseIconGrid.FindSpace(monitor.WorkArea, preferred, occupied, align: true);
+                : LooseIconGrid.FindSpace(monitor.WorkArea, preferred, occupied, align: true, originY);
             if (bounds is not { } free) throw new InvalidOperationException("目标显示器没有足够的空格，布局已保留。");
 
             occupied.Add(freePlacement ? footprint.OccupiedBounds(free) : free);
@@ -330,7 +356,7 @@ internal sealed partial class ApplicationHost
         if (source.Bounds.Width <= 0) return new(template.Width / 2, template.Height / 3);
         int size = GetLooseIconMetrics(monitor.Dpi).Geometry.IconSize;
         var target = GroupItemGrid.IconBounds(new(0, 0, template.Width, template.Height),
-            size, dip => LayoutScale.ToPixels(dip, monitor.Dpi));
+            size, GroupItemGrid.IconLayoutStyle.Desktop.TopOffset);
         double ratio = (double)size / source.Bounds.Width;
         return new(target.Left + (int)Math.Round(-source.Offset.X * ratio),
             target.Top + (int)Math.Round(-source.Offset.Y * ratio));
@@ -347,9 +373,10 @@ internal sealed partial class ApplicationHost
             var sorted = cells.OrderBy(key, comparer).ThenBy(LooseDisplayName, StringComparer.CurrentCultureIgnoreCase).ToArray();
             var area = monitor.WorkArea;
             var dimensions = cells[0].Bounds;
+            int startY = LooseIconGrid.GridStartY(area, dimensions.Height, DesktopGridOriginY(monitor, read.ItemBounds));
             var slots = new List<LayoutRect>(sorted.Length);
             for (int x = area.Left; x <= area.Right - dimensions.Width && slots.Count < sorted.Length; x += dimensions.Width)
-                for (int y = area.Top; y <= area.Bottom - dimensions.Height && slots.Count < sorted.Length; y += dimensions.Height)
+                for (int y = startY; y <= area.Bottom - dimensions.Height && slots.Count < sorted.Length; y += dimensions.Height)
                     slots.Add(new LayoutRect(x, y, dimensions.Width, dimensions.Height));
             if (slots.Count != sorted.Length) continue;
             for (int i = 0; i < sorted.Length; i++)

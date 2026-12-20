@@ -66,9 +66,15 @@ internal sealed class GroupCompositionFrame : IDisposable
     }
 
     internal Vector3 ContentOffset { get; private set; }
-    private Win32.Rect _windowBounds, _windowRegion;
-    private uint _border;
-    private float _radius;
+    private Win32.Rect _windowBounds, _windowRegion, _pendingRegion, _lastCardScreenBounds;
+    private LayeredSnapshotWindow? _handoff;
+    private bool _handoffActive, _disposed;
+    private int _handoffGeneration;
+    private uint _border, _lastBody, _lastHeader;
+    private int _lastHeaderHeight;
+    private float _radius, _lastRadius, _lastOutlineThickness, _lastOpacity = 1f;
+    private float _lastHeaderOpacity = 1f, _lastPagesOpacity = 1f, _lastContentOpacity = 1f;
+    private Vector3 _lastContentOffset;
     private bool _ghostDirty = true;
     private (bool Light, uint Dpi, string Title, int Count, string? M0, string? M1, string? M2) _ghostKey;
     private (GroupDropCue Cue, uint Dpi, bool Light, int Incoming, int Total, int Width, int Height) _badgeKey;
@@ -149,12 +155,19 @@ internal sealed class GroupCompositionFrame : IDisposable
         int headerHeight, float progress, float radius, float opacity, uint body, uint header, uint border,
         float ghostProgress, float tabProgress,
         float outlineThickness,
-        float regionLeft, float regionTop, float regionWidth, float regionHeight)
+        float regionLeft, float regionTop, float regionWidth, float regionHeight,
+        bool synchronizeOrigin = false)
     {
         if (ghostProgress <= 0.001f)
         {
             left = MathF.Round(left);
             top = MathF.Round(top);
+        }
+
+        if (synchronizeOrigin && !_handoffActive && _windowBounds.Width > 0 && _windowBounds.Height > 0 &&
+            canvas.Left != _windowBounds.Left && Win32.IsWindowVisible(_surface.Handle) != 0)
+        {
+            BeginOriginHandoff();
         }
 
         Place(_card, left, top, width, height);
@@ -193,6 +206,22 @@ internal sealed class GroupCompositionFrame : IDisposable
         UpdateOutline(_outline, _outlineGeometry, _outlineShape, width, height, outlineThickness);
 
         UpdateWindow(canvas, regionLeft, regionTop, regionWidth, regionHeight);
+
+        int cardLeft = (int)MathF.Floor(left);
+        int cardTop = (int)MathF.Floor(top);
+        _lastCardScreenBounds = new(canvas.Left + cardLeft, canvas.Top + cardTop,
+            Math.Max(1, (int)MathF.Ceiling(left + width) - cardLeft),
+            Math.Max(1, (int)MathF.Ceiling(top + height) - cardTop));
+        _lastHeaderHeight = headerHeight;
+        _lastRadius = _radius;
+        _lastBody = body;
+        _lastHeader = header;
+        _lastOutlineThickness = outlineThickness;
+        _lastOpacity = opacity;
+        _lastHeaderOpacity = Header.Visual.Opacity;
+        _lastPagesOpacity = _pages.Opacity;
+        _lastContentOpacity = Content.Visual.Opacity;
+        _lastContentOffset = ContentOffset;
     }
 
     private void UpdateOutline(ShapeVisual visual, CompositionRoundedRectangleGeometry geometry,
@@ -210,10 +239,95 @@ internal sealed class GroupCompositionFrame : IDisposable
     {
         _windowBounds = default;
         _windowRegion = default;
+        _pendingRegion = default;
+        _handoffGeneration++;
+        _handoffActive = false;
+        _handoff?.Hide();
+    }
+
+    private void BeginOriginHandoff()
+    {
+        var bounds = _lastCardScreenBounds;
+        if (bounds.Width <= 0 || bounds.Height <= 0) return;
+        byte[] pixels = RenderCardSnapshot(bounds.Width, bounds.Height);
+        byte alpha = (byte)Math.Clamp((int)MathF.Round(_lastOpacity * 255f), 0, 255);
+        _handoff ??= new LayeredSnapshotWindow(AppLog.WindowProcedureFailed);
+        if (!_handoff.Show(_surface.Handle, bounds, pixels, alpha)) return;
+        _handoffActive = true;
+        ClearRegion();
+    }
+
+    private byte[] RenderCardSnapshot(int width, int height)
+    {
+        var outlineColor = _outlineBrush.Color;
+        uint outline = (uint)outlineColor.A << 24 | (uint)outlineColor.R << 16 |
+            (uint)outlineColor.G << 8 | outlineColor.B;
+        float thickness = _lastOutlineThickness;
+        float inset = thickness / 2f;
+        int headerHeight = Math.Min(_lastHeaderHeight, height);
+        float pagesAlpha = _lastPagesOpacity * _lastContentOpacity;
+        return CompositionInk.RenderPixels(width, height, ink =>
+        {
+            ink.DrawRoundedClipped(new(0, 0, width, height), _lastRadius, () =>
+            {
+                ink.Fill(new(0, 0, width, headerHeight), _lastHeader);
+                if (height > headerHeight)
+                    ink.Fill(new(0, headerHeight, width, height - headerHeight), _lastBody);
+                Content.DrawOnto(ink, _lastContentOffset.X, _lastContentOffset.Y, pagesAlpha);
+                Header.DrawOnto(ink, 0, 0, _lastHeaderOpacity);
+                ink.Stroke(inset, inset, Math.Max(0, width - thickness), Math.Max(0, height - thickness),
+                    Math.Max(0, _lastRadius - inset), thickness, outline);
+            });
+        });
+    }
+
+    private void ScheduleHandoffCompletion(int generation)
+    {
+        var render = _surface.WhenRendered();
+        _ = render.ContinueWith(completed =>
+        {
+            if (completed.Exception is { } error)
+                AppLog.WindowProcedureFailed(error.GetBaseException());
+            if (!_surface.Dispatcher.TryEnqueue(() => FinishHandoff(generation)))
+                AppLog.Write("WARN", "无法在 UI 线程完成分组窗口缩放切换。");
+        }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+    }
+
+    private void FinishHandoff(int generation)
+    {
+        if (_disposed || !_handoffActive || generation != _handoffGeneration) return;
+        if (_pendingRegion.Width > 0 && _pendingRegion.Height > 0) ApplyRegion(_pendingRegion);
+        _handoff?.Hide();
+        _handoffActive = false;
+    }
+
+    private void ClearRegion()
+    {
+        nint handle = Win32.CreateRectRgn(0, 0, 0, 0);
+        if (handle == 0) return;
+        if (Win32.SetWindowRgn(_surface.Handle, handle, 1) == 0)
+        {
+            Win32.DeleteObject(handle);
+            return;
+        }
+        _windowRegion = default;
+    }
+
+    private void ApplyRegion(Win32.Rect region)
+    {
+        nint handle = Win32.CreateRectRgn(region.Left, region.Top, region.Right, region.Bottom);
+        if (handle == 0) throw new Win32Exception("无法创建分组窗口区域。");
+        if (Win32.SetWindowRgn(_surface.Handle, handle, 1) == 0)
+        {
+            Win32.DeleteObject(handle);
+            throw new Win32Exception("无法应用分组窗口区域。");
+        }
+        _windowRegion = region;
     }
 
     private void UpdateWindow(Win32.Rect canvas, float left, float top, float width, float height)
     {
+        bool canvasLeftChanged = canvas.Left != _windowBounds.Left;
         if (!_windowBounds.Equals(canvas))
         {
             _surface.EnsureCompositionSize(canvas.Width, canvas.Height);
@@ -228,15 +342,14 @@ internal sealed class GroupCompositionFrame : IDisposable
         int right = Math.Min(canvas.Width, (int)MathF.Ceiling(left + width));
         int bottom = Math.Min(canvas.Height, (int)MathF.Ceiling(top + height));
         var region = new Win32.Rect(x, y, Math.Max(1, right - x), Math.Max(1, bottom - y));
-        if (_windowRegion.Equals(region)) return;
-        nint handle = Win32.CreateRectRgn(region.Left, region.Top, region.Right, region.Bottom);
-        if (handle == 0) throw new Win32Exception("无法创建分组窗口区域。");
-        if (Win32.SetWindowRgn(_surface.Handle, handle, 1) == 0)
+        if (_handoffActive)
         {
-            Win32.DeleteObject(handle);
-            throw new Win32Exception("无法应用分组窗口区域。");
+            _pendingRegion = region;
+            if (canvasLeftChanged) ScheduleHandoffCompletion(++_handoffGeneration);
+            return;
         }
-        _windowRegion = region;
+        if (_windowRegion.Equals(region)) return;
+        ApplyRegion(region);
     }
 
     public void SetGhostState(float progress, string title, IReadOnlyList<string> members,
@@ -487,6 +600,11 @@ internal sealed class GroupCompositionFrame : IDisposable
 
     public void Dispose()
     {
+        _disposed = true;
+        _handoffGeneration++;
+        _handoffActive = false;
+        _handoff?.Dispose();
+        _handoff = null;
         SetBreathing(false);
         _surface.Surface.Children.Remove(_card);
         Header.Dispose();

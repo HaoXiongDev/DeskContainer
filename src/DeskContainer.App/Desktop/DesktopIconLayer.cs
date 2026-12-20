@@ -146,7 +146,8 @@ internal sealed class DesktopIconLayer : IDisposable
                         ink.Line(new(1, height - 1), new(width - 1, height - 1), 1, 0xD0FFFFFF);
                     }
                     hitArea = GroupItemGrid.PaintIcon(ink, bounds, metrics, Scale, cell.Name, visual,
-                        cut ? 0.5f : 1, expand ? 4 : 2, highlight, measureHitArea: true);
+                        cut ? 0.5f : 1, expand ? 4 : 2, highlight, measureHitArea: true,
+                        layoutStyle: GroupItemGrid.IconLayoutStyle.Desktop);
                 });
                 _paint[cell.Name] = item with { Appearance = appearance, HitArea = hitArea };
             }

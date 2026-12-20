@@ -2,6 +2,7 @@
 [Bb]in/
 [Oo]bj/
 /artifacts/
+/build/
 [Tt]est[Rr]esults/
 
 # IDE metadata and per-user settings

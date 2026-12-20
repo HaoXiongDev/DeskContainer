@@ -43,7 +43,7 @@ dotnet test DeskContainer.slnx -c Release --no-build
 .\tools\Publish-DeskContainer.ps1
 ```
 
-默认发布目录为 `artifacts/DeskContainer-win-x64/`。ARM64 发布命令与 GitHub Actions 触发方式见 [发布与打包](docs/publishing.md)。
+默认发布目录为 `build/Publish/win-x64/`。ARM64 发布命令与 GitHub Actions 触发方式见 [发布与打包](docs/publishing.md)。
 
 ## 项目结构
 

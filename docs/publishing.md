@@ -13,7 +13,7 @@ DeskContainer 提供 Windows x64 和 ARM64 便携版，应用最低系统版本�
 .\tools\Publish-DeskContainer.ps1 -RuntimeIdentifier win-arm64
 ```
 
-输出目录为 `artifacts/DeskContainer-win-x64/` 或 `artifacts/DeskContainer-win-arm64/`，可通过 `-OutputDirectory` 指定其他位置。覆盖发布前，先正常关闭正在运行的旧版主程序和设置程序。根目录包含 `DeskContainer.exe`，`Settings/` 内包含 `DeskContainer.Settings.exe` 、图标及 Windows App SDK 运行文件。每次发布会整体替换生成的设置目录，清理上一版本残留的运行时组件。测试时直接运行目录中的 `DeskContainer.exe`，再从托盘打开设置。
+输出目录为 `build/Publish/win-x64/` 或 `build/Publish/win-arm64/`，可通过 `-OutputDirectory` 指定其他位置。覆盖发布前，先正常关闭正在运行的旧版主程序和设置程序。根目录包含 `DeskContainer.exe`，`Settings/` 内包含 `DeskContainer.Settings.exe` 、图标及 Windows App SDK 运行文件。每次发布会整体替换生成的设置目录，清理上一版本残留的运行时组件。测试时直接运行目录中的 `DeskContainer.exe`，再从托盘打开设置。
 
 ## GitHub Actions
 
@@ -32,4 +32,4 @@ DeskContainer 提供 Windows x64 和 ARM64 便携版，应用最低系统版本�
 
 Windows 在发生符合条件的崩溃时向当前用户的 `%LOCALAPPDATA%\DeskContainer\crashes` 写入小型转储。设置程序退出后由主程序整理，桌面接管守护进程退出时也会整理。若没有存活的进程，下一次启动会补做。文件名示例为 `DeskContainer.exe.1234_2026-12-17_16-12-12.dmp`，时间取自文件创建时的本地时间。两个程序合计保留最近 5 份已整理的转储。文件可能包含敏感数据，请谨慎分享。
 
-全局托管异常日志位于 `%LOCALAPPDATA%\DeskContainer\logs` 下的 `DeskContainer-errors-yyyyMMdd.log` 和 `DeskContainer.Settings-errors-yyyyMMdd.log`。未观察到的任务异常可能延迟到垃圾回收时才记录。已处理的异常通常不会触发 WER。分析转储时请使用同次 Native AOT 发布生成的 EXE 和原生 PDB，设置程序的原生符号位于对应的 `bin\x64\Release\<目标框架>\win-x64\native` 目录。
+全局托管异常日志位于 `%LOCALAPPDATA%\DeskContainer\logs` 下的 `DeskContainer-errors-yyyyMMdd.log` 和 `DeskContainer.Settings-errors-yyyyMMdd.log`。未观察到的任务异常可能延迟到垃圾回收时才记录。已处理的异常通常不会触发 WER。分析转储时请使用同次 Native AOT 发布生成的 EXE 和原生 PDB，设置程序的原生符号位于对应的 `build\artifacts\bin\DeskContainer.Settings\release_win-x64\native`（ARM64 为 `release_win-arm64\native`）目录。

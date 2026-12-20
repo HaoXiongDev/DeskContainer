@@ -120,7 +120,9 @@ internal sealed partial class GroupWindow : IDisposable
         SetBounds(bounds);
     }
 
-    public void SetBounds(Win32.Rect bounds)
+    public void SetBounds(Win32.Rect bounds) => SetBounds(bounds, synchronizeOrigin: false);
+
+    private void SetBounds(Win32.Rect bounds, bool synchronizeOrigin)
     {
         var current = _layoutBounds;
         if (current.Equals(bounds) && _presented) return;
@@ -128,7 +130,7 @@ internal sealed partial class GroupWindow : IDisposable
         // Height changes are handled separately by the content layer.
         _foregroundDirty |= current.Width != bounds.Width;
         if (!_captured && !_openness.IsMoving) UpdateExpansionDirection();
-        RenderFrame();
+        RenderFrame(synchronizeOrigin);
         if (_collapseEnabled && !_captured) _actions.GroupPresentationChanged(this, opened: false);
     }
 
@@ -296,10 +298,16 @@ internal sealed partial class GroupWindow : IDisposable
         if (_dragHit >= 10)
         {
             var canvas = Bounds;
+            bool expandLeft = false;
             if (_dragHit is 10 or 13 or 16 &&
                 DesktopCoordinates.GetWorkArea(Handle, _pointerOrigin) is { } work)
-                canvas.Left = Math.Min(canvas.Left, work.Left - (_pointerOrigin.X - canvas.Left));
+            {
+                int reservedLeft = Math.Min(canvas.Left, work.Left - (_pointerOrigin.X - canvas.Left));
+                expandLeft = reservedLeft < canvas.Left;
+                canvas.Left = reservedLeft;
+            }
             _resizeCanvas = canvas;
+            if (expandLeft) RenderFrame(synchronizeOrigin: true);
         }
         CaptureDrag();
         if (MovingWindow) Invalidate();
@@ -477,8 +485,8 @@ internal sealed partial class GroupWindow : IDisposable
             if (_actions.MergeGroups(this, mergeTarget, dropPoint)) return;
             cancel = true;
         }
-        if (cancel) SetBounds(_beforeDrag);
-        if (trimCanvas) RenderFrame();
+        if (cancel) SetBounds(_beforeDrag, synchronizeOrigin: trimCanvas);
+        if (trimCanvas) RenderFrame(synchronizeOrigin: true);
         if (!cancel && !ExpandedBounds.Equals(_beforeDrag))
         {
             if (!IsCollapsed && !_temporaryExpanded && !_openness.IsMoving && _expandOffset != 0)
@@ -541,7 +549,7 @@ internal sealed partial class GroupWindow : IDisposable
         }
     }
 
-    private bool RenderFrame()
+    private bool RenderFrame(bool synchronizeOrigin = false)
     {
         if (_presentingBounds) return _presented;
         var bounds = PresentedBounds();
@@ -553,7 +561,8 @@ internal sealed partial class GroupWindow : IDisposable
         _presentingBounds = true;
         try
         {
-            return _presented = RenderCompositionFrame(bounds, HeaderHeight, transparency, palette, cue, contact ?? _reflectedContact);
+            return _presented = RenderCompositionFrame(bounds, HeaderHeight, transparency, palette, cue,
+                contact ?? _reflectedContact, synchronizeOrigin);
         }
         finally { _presentingBounds = false; }
     }

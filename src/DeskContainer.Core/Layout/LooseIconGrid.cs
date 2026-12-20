@@ -2,11 +2,36 @@ namespace DeskContainer.Core;
 
 public static class LooseIconGrid
 {
-    public static LayoutRect? FindFirstSlot(LayoutRect area, int width, int height, IReadOnlyList<LayoutRect> occupied)
+    public static int MeasureOriginY(LayoutRect area, int cellHeight, IEnumerable<LayoutRect> itemBounds)
+    {
+        if (cellHeight <= 0 || area.Width <= 0 || area.Height <= cellHeight) return 0;
+        Dictionary<int, int>? counts = null;
+        foreach (var item in itemBounds)
+        {
+            if (item.Width <= 0 || item.Width >= area.Width || item.Height <= 0 || item.Height > cellHeight) continue;
+            if (!area.Contains(item.Center)) continue;
+            int offset = ((item.Top - area.Top) % cellHeight + cellHeight) % cellHeight;
+            counts ??= [];
+            counts[offset] = counts.GetValueOrDefault(offset) + 1;
+        }
+        if (counts is null) return 0;
+        return counts.OrderByDescending(pair => pair.Value).ThenBy(pair => pair.Key).First().Key;
+    }
+
+    public static int GridStartY(LayoutRect area, int height, int originY)
+    {
+        if (height <= 0 || originY <= 0) return area.Top;
+        int clamped = Math.Clamp(originY, 0, height - 1);
+        return area.Top + clamped + height <= area.Bottom ? area.Top + clamped : area.Top;
+    }
+
+    public static LayoutRect? FindFirstSlot(LayoutRect area, int width, int height, IReadOnlyList<LayoutRect> occupied,
+        int originY = 0)
     {
         if (width <= 0 || height <= 0) return null;
+        int startY = GridStartY(area, height, originY);
         for (int x = area.Left; x <= area.Right - width; x += width)
-            for (int y = area.Top; y <= area.Bottom - height; y += height)
+            for (int y = startY; y <= area.Bottom - height; y += height)
             {
                 var cell = new LayoutRect(x, y, width, height);
                 if (!occupied.Any(cell.Overlaps)) return cell;
@@ -23,7 +48,7 @@ public static class LooseIconGrid
     }
 
     public static LayoutRect? FindSpace(LayoutRect area, LayoutRect preferred, IReadOnlyList<LayoutRect> occupied,
-        bool align)
+        bool align, int originY = 0)
     {
         if (preferred.Width <= 0 || preferred.Height <= 0 || preferred.Width > area.Width || preferred.Height > area.Height)
             return null;
@@ -48,8 +73,9 @@ public static class LooseIconGrid
             return FindNearest(xs.Order(), ys.Order());
         }
 
+        int startY = GridStartY(area, preferred.Height, originY);
         var columns = Enumerable.Range(0, area.Width / preferred.Width).Select(column => area.Left + column * preferred.Width);
-        var rows = Enumerable.Range(0, area.Height / preferred.Height).Select(row => area.Top + row * preferred.Height);
+        var rows = Enumerable.Range(0, (area.Bottom - startY) / preferred.Height).Select(row => startY + row * preferred.Height);
         return FindNearest(columns, rows);
 
         LayoutRect? FindNearest(IEnumerable<int> xs, IEnumerable<int> ys)

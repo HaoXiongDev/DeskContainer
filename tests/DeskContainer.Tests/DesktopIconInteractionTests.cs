@@ -315,6 +315,58 @@ public sealed class DesktopIconInteractionTests
         Assert.False(hit.Contains(new(35, 90)));
     }
 
+    [Theory]
+    [InlineData(96u, 48, 76, 100)]
+    [InlineData(120u, 60, 95, 125)]
+    [InlineData(144u, 72, 114, 150)]
+    [InlineData(192u, 96, 152, 200)]
+    public void DesktopIconLayoutMatchesListViewMetricsWithoutChangingGroupLayout(uint dpi, int iconSize, int cellWidth, int cellHeight)
+    {
+        var cell = new DeskContainer.Windows.Win32.Rect(0, 0, cellWidth, cellHeight);
+        var desktop = GroupItemGrid.IconLayoutStyle.Desktop;
+        var desktopIcon = GroupItemGrid.IconBounds(cell, iconSize, desktop.TopOffset);
+        Assert.Equal(2, desktopIcon.Top);
+        Assert.Equal(iconSize + 6, cell.Top + iconSize + desktop.CaptionOffset);
+        Assert.Equal(4, cell.Top + iconSize + desktop.CaptionOffset - desktopIcon.Bottom);
+        Assert.Equal(0, desktop.CaptionSidePadding);
+        Assert.Equal(2, desktop.BottomPadding);
+
+        int Scale(int dip) => LayoutScale.ToPixels(dip, dpi);
+        var group = GroupItemGrid.IconLayoutStyle.ForGroup(Scale);
+        Assert.Equal(Scale(2), group.TopOffset);
+        Assert.Equal(Scale(4), group.CaptionOffset);
+        Assert.Equal(Scale(GroupItemGrid.CaptionSidePaddingDip), group.CaptionSidePadding);
+        Assert.Equal(Scale(3), group.BottomPadding);
+        Assert.Equal(Scale(2), GroupItemGrid.IconBounds(cell, iconSize, Scale).Top);
+    }
+
+    [Fact]
+    public void LooseIconGridPreservesExplorerVerticalOriginOffset()
+    {
+        var area = new LayoutRect(0, 0, 1920, 1032);
+        LayoutRect[] itemBounds =
+        [
+            new(0, 5, 76, 72),
+            new(0, 105, 76, 72),
+            new(152, 5, 76, 72),
+            new(152, 105, 76, 89),
+            new(0, 905, 76, 89),
+            // Oversized container rect and a single off-grid outlier must not win over the grid mode.
+            new(0, 0, 1920, 1032),
+            new(304, 217, 76, 72),
+        ];
+        int originY = LooseIconGrid.MeasureOriginY(area, 100, itemBounds);
+        Assert.Equal(5, originY);
+        Assert.Equal(new LayoutRect(0, 5, 76, 100), LooseIconGrid.FindSpace(area, new(0, 0, 76, 100), [], align: true, originY));
+        Assert.Equal(new LayoutRect(0, 105, 76, 100), LooseIconGrid.FindSpace(area, new(0, 100, 76, 100), [], align: true, originY));
+        Assert.Equal(new LayoutRect(0, 905, 76, 100), LooseIconGrid.FindSpace(area, new(0, 900, 76, 100), [], align: true, originY));
+        Assert.Equal(new LayoutRect(0, 5, 76, 100), LooseIconGrid.FindFirstSlot(area, 76, 100, [], originY));
+
+        var shiftedArea = new LayoutRect(-2560, 48, 1920, 1032);
+        Assert.Equal(5, LooseIconGrid.MeasureOriginY(shiftedArea, 100, [new(-2560, 53, 76, 72)]));
+        Assert.Equal(0, LooseIconGrid.GridStartY(new(0, 0, 76, 103), 100, originY: 5) - 0);
+    }
+
     [Fact]
     public void TitleChangesIgnoreOldDesktopModeSetting()
     {

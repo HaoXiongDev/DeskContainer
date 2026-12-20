@@ -337,6 +337,12 @@ public sealed partial class DesktopShellSession : IDisposable
             view.SpacingY > 0 ? view.SpacingY * toDip : size + 50);
     }
 
+    public IReadOnlyList<Win32.Rect> ReadDesktopIconBounds(DesktopIconViewState state)
+    {
+        EnsureUsable();
+        return DesktopIconBounds.Read(state.IconWindow);
+    }
+
     private int? ReadViewIconSize()
     {
         EnsureUsable();

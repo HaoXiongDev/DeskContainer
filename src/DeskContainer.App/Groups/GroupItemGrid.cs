@@ -184,6 +184,16 @@ internal sealed class GroupItemGrid(Func<string, DesktopItemVisual?> findVisual,
 
     internal const int CaptionSidePaddingDip = 3;
 
+    internal readonly record struct IconLayoutStyle(int TopOffset, int CaptionOffset, int CaptionSidePadding, int BottomPadding)
+    {
+        // Matches Explorer SysListView32 (LVS_ICON) measured across 96/120/144/192 DPI:
+        // icon top = 2 px, icon-to-caption gap = 4 px (caption top = size + 6 px), full cell caption width.
+        public static IconLayoutStyle Desktop { get; } = new(2, 6, 0, 2);
+
+        public static IconLayoutStyle ForGroup(Func<int, int> scale) =>
+            new(scale(2), scale(4), scale(CaptionSidePaddingDip), scale(3));
+    }
+
     internal readonly record struct IconHitArea(LayoutRect Icon, LayoutRect Caption)
     {
         public int SelectionHeight { get; init; }
@@ -192,19 +202,21 @@ internal sealed class GroupItemGrid(Func<string, DesktopItemVisual?> findVisual,
 
     internal static IconHitArea PaintIcon(CompositionInk ink, Win32.Rect cell, Metrics metrics, Func<int, int> scale,
         string name, DesktopItemVisual? visual, float opacity = 1, int labelLines = 2, uint highlight = 0,
-        bool measureHitArea = false, (DesktopSelectionTheme Theme, uint Dpi)? selection = null, float iconScale = 1f)
+        bool measureHitArea = false, (DesktopSelectionTheme Theme, uint Dpi)? selection = null, float iconScale = 1f,
+        IconLayoutStyle? layoutStyle = null)
     {
+        var style = layoutStyle ?? IconLayoutStyle.ForGroup(scale);
         int size = metrics.Geometry.IconSize;
         string label = visual?.DisplayName ?? Path.GetFileName(name);
-        var text = new Win32.Rect(cell.Left + scale(CaptionSidePaddingDip), cell.Top + size + scale(4), cell.Width - scale(2 * CaptionSidePaddingDip),
-            labelLines * metrics.Font.LineHeight);
+        var text = new Win32.Rect(cell.Left + style.CaptionSidePadding, cell.Top + size + style.CaptionOffset,
+            Math.Max(0, cell.Width - 2 * style.CaptionSidePadding), labelLines * metrics.Font.LineHeight);
         var caption = measureHitArea || selection is not null || highlight != 0
             ? ink.MeasureIconCaption(label, text, metrics.Font) : default;
-        int bottom = Math.Min(cell.Bottom, text.Top + caption.Height + scale(3));
+        int bottom = Math.Min(cell.Bottom, text.Top + caption.Height + style.BottomPadding);
         var bounds = new Win32.Rect(cell.Left, cell.Top, cell.Width, bottom - cell.Top);
         uint foreground = selection is { } native ? native.Theme.Draw(ink, bounds, native.Dpi) : 0xFFFFFFFF;
         if (highlight != 0) ink.Fill(bounds, highlight, scale(3));
-        var icon = IconBounds(cell, size, scale);
+        var icon = IconBounds(cell, size, style.TopOffset);
         if (MathF.Abs(iconScale - 1f) > 0.01f)
         {
             int scaledSize = Math.Max(1, (int)MathF.Round(icon.Width * iconScale));
@@ -223,5 +235,8 @@ internal sealed class GroupItemGrid(Func<string, DesktopItemVisual?> findVisual,
     }
 
     public static Win32.Rect IconBounds(Win32.Rect cell, int size, Func<int, int> scale) =>
-        new(cell.Left + (cell.Width - size) / 2, cell.Top + scale(2), size, size);
+        IconBounds(cell, size, scale(2));
+
+    public static Win32.Rect IconBounds(Win32.Rect cell, int size, int topOffset) =>
+        new(cell.Left + (cell.Width - size) / 2, cell.Top + topOffset, size, size);
 }

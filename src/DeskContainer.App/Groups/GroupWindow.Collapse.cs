@@ -237,7 +237,7 @@ internal sealed partial class GroupWindow
     }
 
     private bool RenderCompositionFrame(Win32.Rect bounds, int header, int transparency, GroupPalette palette,
-        GroupDropCue cue, GroupContact? contact)
+        GroupDropCue cue, GroupContact? contact, bool synchronizeOrigin)
     {
         float progress = Math.Clamp(_openness.Value, 0, 1);
         int sourceHeight = _openness.IsMoving || !IsCollapsed ? bounds.Height : header;
@@ -308,7 +308,8 @@ internal sealed partial class GroupWindow
             GroupCompositionFrame.Argb(title, (int)Math.Round(titleAlpha + (204 - titleAlpha) * raised)),
             GroupCompositionFrame.Argb(outline, outlineAlpha),
             ghost, _tab.Value, 1f + pocket,
-            regionLeft, regionTop, regionWidth, regionHeight);
+            regionLeft, regionTop, regionWidth, regionHeight,
+            synchronizeOrigin: synchronizeOrigin || (resizing && !MovingWindow));
         _compositionFrame.SetGhostState(ghost, Group.Title, _visibleMembers, _actions.FindVisual, _light, _dpi, cardW, cardH);
         var horizontal = _horizontalGlow.Sample(tickMs);
         var vertical = _verticalGlow.Sample(tickMs);

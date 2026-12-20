@@ -104,7 +104,7 @@ internal sealed partial class ApplicationHost
             if (!_desktopSelection.Contains(name)) return;
             var monitor = DesktopMonitorAt(bounds.Center);
             int size = GetLooseIconMetrics(monitor.Dpi).Geometry.IconSize;
-            var iconBounds = GroupItemGrid.IconBounds(bounds.ToWin32(), size, value => LayoutScale.ToPixels(value, monitor.Dpi));
+            var iconBounds = GroupItemGrid.IconBounds(bounds.ToWin32(), size, GroupItemGrid.IconLayoutStyle.Desktop.TopOffset);
             StartDesktopDrag(_desktopSelection.Selected, name, new(press.Origin.X - bounds.Left, press.Origin.Y - bounds.Top),
                 new(FindLooseVisual(name, size), iconBounds, press.Origin.ToWin32(), bounds.ToWin32()));
             return;
@@ -365,7 +365,7 @@ internal sealed partial class ApplicationHost
     {
         var monitor = DesktopMonitorAt(cell.Bounds.Center);
         var metrics = GetLooseIconMetrics(monitor.Dpi);
-        int top = cell.Bounds.Top + metrics.Geometry.IconSize + LayoutScale.ToPixels(4, monitor.Dpi);
+        int top = cell.Bounds.Top + metrics.Geometry.IconSize + GroupItemGrid.IconLayoutStyle.Desktop.CaptionOffset;
         return new(cell.Bounds.Left, top, cell.Bounds.Width, metrics.Font.LineHeight);
     }
 
@@ -379,7 +379,7 @@ internal sealed partial class ApplicationHost
         var bounds = cell.Bounds;
         var monitor = DesktopMonitorAt(bounds.Center);
         int size = GetLooseIconMetrics(monitor.Dpi).Geometry.IconSize;
-        var icon = GroupItemGrid.IconBounds(bounds.ToWin32(), size, value => LayoutScale.ToPixels(value, monitor.Dpi));
+        var icon = GroupItemGrid.IconBounds(bounds.ToWin32(), size, GroupItemGrid.IconLayoutStyle.Desktop.TopOffset);
         StartDesktopDrag(_desktopSelection.Selected, name, new(start.X - bounds.Left, start.Y - bounds.Top),
             new(FindLooseVisual(name, size), icon, start, bounds.ToWin32()), rightButton: true);
     }
@@ -387,10 +387,10 @@ internal sealed partial class ApplicationHost
     public void DragGroupItem(string name, DragIcon icon)
     {
         if (UseDesktopOleDrag && _takeoverRead?.Items.ContainsKey(name) == true)
-            StartDesktopDrag([name], name, default, icon);
+            StartDesktopDrag([name], name, default, icon, fromDesktop: false);
     }
 
-    private void StartDesktopDrag(string[] names, string anchor, GridPoint grab, DragIcon icon, bool rightButton = false)
+    private void StartDesktopDrag(string[] names, string anchor, GridPoint grab, DragIcon icon, bool rightButton = false, bool fromDesktop = true)
     {
         if (!CanEdit || _takeoverRead is not { } read) return;
         int generation = _takeoverGeneration;
@@ -402,7 +402,7 @@ internal sealed partial class ApplicationHost
         {
             _desktopDragData = data;
             if (data == 0) return;
-            try { InitializeDesktopDragImage(data, anchor, icon); }
+            try { InitializeDesktopDragImage(data, anchor, icon, fromDesktop); }
             catch (Exception error) when (error is System.Runtime.InteropServices.COMException or
                 System.ComponentModel.Win32Exception or InvalidOperationException or NotSupportedException)
             {
@@ -444,13 +444,16 @@ internal sealed partial class ApplicationHost
             RunOperation(() => CommitDesktopDrop(names, anchor, grab, drop, icon), invalidateGroups: drop.Group.HasValue);
     }
 
-    private void InitializeDesktopDragImage(nint data, string anchor, DragIcon icon)
+    private void InitializeDesktopDragImage(nint data, string anchor, DragIcon icon, bool fromDesktop)
     {
         if (icon.Cell.Width <= 0 || icon.Bounds.Height <= 0) return;
         uint dpi = DesktopMonitorAt(icon.Origin.ToLayout()).Dpi;
         var font = GetItemFont(dpi);
-        int margin = LayoutScale.ToPixels(3, dpi);
-        int gap = LayoutScale.ToPixels(2, dpi);
+        var style = fromDesktop
+            ? GroupItemGrid.IconLayoutStyle.Desktop
+            : GroupItemGrid.IconLayoutStyle.ForGroup(value => LayoutScale.ToPixels(value, dpi));
+        int margin = style.CaptionSidePadding;
+        int gap = style.CaptionOffset - style.TopOffset;
         int shadow = LayoutScale.ToPixels(1, dpi);
         int lines = _desktopMove is { } move && _desktopSelection.Contains(move.Anchor) ? 4 : 2;
         var caption = new Win32.Rect(icon.Cell.Left + margin, icon.Bounds.Bottom + gap,

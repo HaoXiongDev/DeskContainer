@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$OutputDirectory,
     [ValidateSet('win-x64', 'win-arm64')]
     [string]$RuntimeIdentifier = 'win-x64',
@@ -7,7 +7,7 @@ param(
 
 $repository = Split-Path -Parent $PSScriptRoot
 if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
-    $OutputDirectory = Join-Path $repository "artifacts/DeskContainer-$RuntimeIdentifier"
+    $OutputDirectory = Join-Path $repository "build/Publish/$RuntimeIdentifier"
 }
 $OutputDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
 $platform = if ($RuntimeIdentifier -eq 'win-arm64') { 'ARM64' } else { 'x64' }

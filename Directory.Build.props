@@ -5,5 +5,8 @@
     <Platforms>AnyCPU;x64;ARM64</Platforms>
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
     <WarningsAsErrors>$(WarningsAsErrors);nullable</WarningsAsErrors>
+    <DeskContainerBuildRoot>$(MSBuildThisFileDirectory)build\</DeskContainerBuildRoot>
+    <UseArtifactsOutput>true</UseArtifactsOutput>
+    <ArtifactsPath>$(DeskContainerBuildRoot)artifacts</ArtifactsPath>
   </PropertyGroup>
 </Project>
