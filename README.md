@@ -2,7 +2,7 @@
 
 DeskContainer 是一个 Windows 桌面图标整理工具。它把桌面上的文件、文件夹和快捷方式显示在可拖动的分组窗口里，原文件保留在原路径。
 
-**Windows x64 / ARM64** · **.NET Native AOT** · **[MIT License](LICENSE)**
+**Windows x64 / ARM64** · **.NET Native AOT** · **[MITNC-1.0](LICENSE)**
 
 ## 主要功能
 
@@ -68,6 +68,6 @@ dotnet test DeskContainer.slnx -c Release --no-build
 
 ## 许可证
 
-DeskContainer 项目代码采用 [MIT 许可证](LICENSE)。仓库内的第三方技能沿用其原许可证。 [dotnet/skills](.agents/skills/LICENSE.dotnet-skills) · [emilkowalski/skills](.agents/skills/LICENSE.emilkowalski-skills)
+DeskContainer 项目代码采用 [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)（SPDX: `LicenseRef-MITNC-1.0`，源自 [the-shop/mitnc](https://github.com/the-shop/mitnc)）。仓库内的第三方技能沿用其原许可证。 [dotnet/skills](.agents/skills/LICENSE.dotnet-skills) · [emilkowalski/skills](.agents/skills/LICENSE.emilkowalski-skills)
 
 应用图标改编自 Fluent UI System Icons。图标原作 Copyright (c) 2020 Microsoft Corporation，适用 MIT 许可证。 [上游许可证](https://github.com/microsoft/fluentui-system-icons/blob/main/LICENSE)
