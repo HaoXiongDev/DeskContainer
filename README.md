@@ -14,24 +14,6 @@ DeskContainer 是一个 Windows 桌面图标整理工具。它把桌面上的文
 - 在深色、浅色和跟随系统主题之间切换，并预览分组背景透明度。
 - 退出后恢复 Explorer 对桌面图标的绘制，恢复进程也会处理主程序异常退出。
 
-## 自绘任务栏（试用）
-
-从托盘菜单选择「启用自绘任务栏」，或在主程序尚未运行时执行 `DeskContainer.exe --taskbar`。启用只对本次运行生效。默认启动保留 Windows 任务栏。
-
-每屏底部只显示一条置顶横条。左键单击展开，再次单击、选择应用或点击外部收起。悬停只高亮。展开时覆盖在应用上方，最大化窗口保持原有尺寸。
-
-左侧为开始和搜索，中间显示文件资源管理器、运行窗口及回收站，右侧为菜单、快速设置和时钟。右键任一展开区域可打开 DeskContainer 菜单。访问第三方托盘图标前请先恢复原生任务栏。
-
-**右键单击任一屏幕底部横条，或按 Ctrl + Shift + F11**，可恢复 Windows 任务栏。截图蒙层临时覆盖屏幕时保持接管。显示器配置变化或恢复入口持续不可用时，程序可能主动交还任务栏。详见[任务栏设计与限制](docs/taskbar.md)。
-
-## 天气组件
-
-在「设置 → 常规」开启天气组件。组件启动时和之后每 10 分钟获取一次 Windows 系统位置，将经纬度四舍五入至小数点后两位后发送给 [Open-Meteo](https://open-meteo.com/) 查询天气。同时使用相同精度的坐标向 [BigDataCloud](https://www.bigdatacloud.com/docs/article/why-is-reverse-geocoding-api-free) 反查城市名。坐标不变时复用已查到的城市名，查询失败时显示“本地天气”。可从托盘菜单选择「重新定位天气」立即重试。
-
-系统定位关闭、未获授权或超时时，组件按备用城市查询并标注“备用城市”。默认备用城市为上海，可在设置中修改。备用城市名称发送至 Open-Meteo 查询坐标，同名城市使用第一项结果。查询失败后自动重试，标注“缓存”的数据来自本次运行中最近一次成功的查询。
-
-城市数据来自 [GeoNames](https://www.geonames.org/)，天气数据由 Open-Meteo 提供，按 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 使用。默认免费接口仅适用于[非商业用途](https://open-meteo.com/en/terms)。
-
 ## 开始使用
 
 项目的兼容性基线是 Windows 10 21H2（Build 19044），验证目标包括 Windows 10 LTSC 2021 和 Windows 11。便携版随包提供运行所需的组件。 [发布与兼容性说明](docs/publishing.md)
@@ -64,7 +46,7 @@ dotnet test DeskContainer.slnx -c Release --no-build
 | `DeskContainer.App` | 托盘、分组窗口、布局保存和桌面接管 |
 | `DeskContainer.Settings` | 独立的 WinUI 3 设置界面 |
 
-[架构设计](docs/architecture.md) · [任务栏与独立恢复规划](docs/taskbar.md) · [桌面接管设计](docs/desktop-icon-takeover.md)
+[架构设计](docs/architecture.md) · [桌面接管设计](docs/desktop-icon-takeover.md)
 
 ## 许可证
 

@@ -8,8 +8,6 @@ public sealed class DesktopLayout
     public const int TabSchemaVersion = 3;
     public const int CurrentSchemaVersion = TabSchemaVersion;
     public int SchemaVersion { get; set; } = 1;
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public ComponentPlacement? Weather { get; set; }
     public List<DesktopGroup> Groups { get; set; } = [];
     public List<DesktopIconPlacement> DesktopIcons { get; set; } = [];
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]

@@ -65,7 +65,6 @@ public sealed partial class SettingsWindow : Window
             new("折叠设置", "折叠 收起 展开 双击 标题栏 动画速度", 1, CollapseDetailsExpander, CollapseDetailsExpander),
             new("新建分组默认尺寸", "尺寸 宽度 高度 默认大小", 1, RowSize, GroupWidth),
             new("桌面分组重命名", "分组 名称 标题 重命名 管理", 2, GroupsCard),
-            new("天气组件", "天气 城市 桌面 组件 weather", 3, RowWeather, WeatherEnabled),
             new("登录 Windows 时自动启动", "开机 启动 自启 登录 windows", 3, RowAutoStart, LaunchAtSignIn),
             new("崩溃诊断", "异常 日志 转储 dump WER", 3, RowDiagnostics, CrashEnabled),
             new("配置文件目录", "配置 json 目录 路径 维护", 3, RowConfig),
@@ -204,8 +203,6 @@ public sealed partial class SettingsWindow : Window
     {
         RunSuppressed(() =>
         {
-            WeatherCity.Text = settings.WeatherCity;
-            WeatherEnabled.IsOn = settings.WeatherEnabled;
             LaunchAtSignIn.IsOn = settings.LaunchAtSignIn;
             SnapEnabled.IsOn = settings.GroupSnap.Enabled;
             GlowEnabled.IsOn = settings.GroupSnap.GlowEnabled;
@@ -562,8 +559,6 @@ public sealed partial class SettingsWindow : Window
     private static AppSettings WithCollapse(AppSettings current, bool enabled, CollapseAnimationSpeed speed) =>
         new()
         {
-            WeatherCity = current.WeatherCity,
-            WeatherEnabled = current.WeatherEnabled,
             LaunchAtSignIn = current.LaunchAtSignIn,
             EnableCollapse = enabled,
             CollapseAnimationSpeed = speed,
@@ -663,33 +658,6 @@ public sealed partial class SettingsWindow : Window
             RefreshDiagnostics();
         }
     }
-
-    private void OnWeatherToggled(object? sender, RoutedEventArgs args)
-    {
-        if (IsSuppressed) return;
-        if (!SaveWeather(WeatherEnabled.IsOn, _currentSettings.WeatherCity))
-            RunSuppressed(() => WeatherEnabled.IsOn = _currentSettings.WeatherEnabled);
-    }
-
-    private void OnApplyWeatherCity(object sender, RoutedEventArgs args)
-    {
-        if (SaveWeather(WeatherEnabled.IsOn, WeatherCity.Text.Trim()))
-            WeatherCity.Text = _currentSettings.WeatherCity;
-    }
-
-    private bool SaveWeather(bool enabled, string city) =>
-        TryPersist(current => new AppSettings
-        {
-            WeatherCity = city,
-            WeatherEnabled = enabled,
-            LaunchAtSignIn = current.LaunchAtSignIn,
-            EnableCollapse = current.EnableCollapse,
-            CollapseAnimationSpeed = current.CollapseAnimationSpeed,
-            Appearance = current.Appearance,
-            GroupSnap = current.GroupSnap,
-            NewGroup = current.NewGroup,
-            Groups = current.Groups,
-        });
 
     private void OnLaunchAtSignInToggled(object? sender, RoutedEventArgs args)
     {
@@ -1078,8 +1046,6 @@ public sealed partial class SettingsWindow : Window
         {
             EnableCollapse = current.EnableCollapse,
             CollapseAnimationSpeed = current.CollapseAnimationSpeed,
-            WeatherCity = current.WeatherCity,
-            WeatherEnabled = current.WeatherEnabled,
             LaunchAtSignIn = launchAtSignIn,
             Appearance = current.ResolveAppearance(),
             GroupSnap = current.GroupSnap,
@@ -1099,8 +1065,6 @@ public sealed partial class SettingsWindow : Window
         {
             EnableCollapse = current.EnableCollapse,
             CollapseAnimationSpeed = current.CollapseAnimationSpeed,
-            WeatherCity = current.WeatherCity,
-            WeatherEnabled = current.WeatherEnabled,
             LaunchAtSignIn = current.LaunchAtSignIn,
             Appearance = new GroupAppearanceSettings
             {
@@ -1128,8 +1092,6 @@ public sealed partial class SettingsWindow : Window
         {
             EnableCollapse = current.EnableCollapse,
             CollapseAnimationSpeed = current.CollapseAnimationSpeed,
-            WeatherCity = current.WeatherCity,
-            WeatherEnabled = current.WeatherEnabled,
             LaunchAtSignIn = current.LaunchAtSignIn,
             Appearance = current.ResolveAppearance(),
             GroupSnap = new GroupSnapSettings
@@ -1152,8 +1114,6 @@ public sealed partial class SettingsWindow : Window
         {
             EnableCollapse = current.EnableCollapse,
             CollapseAnimationSpeed = current.CollapseAnimationSpeed,
-            WeatherCity = current.WeatherCity,
-            WeatherEnabled = current.WeatherEnabled,
             LaunchAtSignIn = current.LaunchAtSignIn,
             Appearance = current.ResolveAppearance(),
             GroupSnap = current.GroupSnap,

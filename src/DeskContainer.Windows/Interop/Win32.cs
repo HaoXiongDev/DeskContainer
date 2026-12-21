@@ -133,14 +133,10 @@ public static unsafe partial class Win32
     [LibraryImport("gdi32.dll", EntryPoint = "CreateFontW", StringMarshalling = StringMarshalling.Utf16)] public static partial nint CreateFont(int height, int width, int escapement, int orientation, int weight, uint italic, uint underline, uint strikeout, uint charset, uint outPrecision, uint clipPrecision, uint quality, uint pitch, string face);
     [LibraryImport("gdi32.dll")] public static partial nint CreateRectRgn(int left, int top, int right, int bottom);
     [LibraryImport("gdi32.dll")] public static partial nint CreateRoundRectRgn(int left, int top, int right, int bottom, int ellipseWidth, int ellipseHeight);
-    [LibraryImport("gdi32.dll")] public static partial nint CreatePolygonRgn(ReadOnlySpan<Point> points, int count, int mode);
     [LibraryImport("dwmapi.dll")] public static partial int DwmSetWindowAttribute(nint hwnd, uint attribute, in uint value, uint size);
     [LibraryImport("gdi32.dll")] public static partial int CombineRgn(nint target, nint one, nint two, int mode);
     [LibraryImport("user32.dll")] public static partial int SetWindowRgn(nint hwnd, nint region, int redraw);
     [LibraryImport("user32.dll")] public static partial int GetWindowRgn(nint hwnd, nint region);
-    [LibraryImport("user32.dll")] public static partial nint BeginDeferWindowPos(int count);
-    [LibraryImport("user32.dll")] public static partial nint DeferWindowPos(nint info, nint hwnd, nint insertAfter, int x, int y, int width, int height, uint flags);
-    [LibraryImport("user32.dll")] public static partial int EndDeferWindowPos(nint info);
     [LibraryImport("comctl32.dll")] private static partial int InitCommonControlsEx(in CommonControls controls);
 
     public static bool InitializeListViewControls() => InitializeCommonControls(1);

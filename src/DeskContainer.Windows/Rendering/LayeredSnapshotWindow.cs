@@ -8,7 +8,6 @@ public sealed partial class LayeredSnapshotWindow : IDisposable
 {
     private readonly NativeWindow _window;
     private bool _visible;
-    public nint Handle => _window.Handle;
 
     public LayeredSnapshotWindow(Action<Exception> reportFailure)
     {
@@ -17,32 +16,7 @@ public sealed partial class LayeredSnapshotWindow : IDisposable
         _window = new NativeWindow("", popup, extendedStyle, new(0, 0, 1, 1), 0, Procedure, reportFailure);
     }
 
-    public bool Show(nint aboveTarget, Win32.Rect bounds, ReadOnlySpan<byte> bgraPixels, byte opacity = 255)
-    {
-        if (!Present(_window.Handle, bounds, bgraPixels, opacity)) return false;
-        if (aboveTarget != 0 && Win32.IsWindow(aboveTarget) != 0 && !_window.PlaceAbove(aboveTarget))
-        {
-            Hide();
-            return false;
-        }
-        _visible = true;
-        return true;
-    }
-
-    public bool ShowBelow(nint target, Win32.Rect bounds, ReadOnlySpan<byte> bgraPixels, byte opacity = 255)
-    {
-        if (!Present(_window.Handle, bounds, bgraPixels, opacity)) return false;
-        if (target != 0 && Win32.IsWindow(target) != 0 &&
-            Win32.SetWindowPos(_window.Handle, target, 0, 0, 0, 0, 0x0053u) == 0)
-        {
-            Hide();
-            return false;
-        }
-        _visible = true;
-        return true;
-    }
-
-    public static unsafe bool Present(nint window, Win32.Rect bounds, ReadOnlySpan<byte> bgraPixels, byte opacity = 255)
+    public unsafe bool Show(nint aboveTarget, Win32.Rect bounds, ReadOnlySpan<byte> bgraPixels, byte opacity = 255)
     {
         if (bounds.Width <= 0 || bounds.Height <= 0) return false;
         int byteCount = checked(bounds.Width * bounds.Height * 4);
@@ -74,7 +48,15 @@ public sealed partial class LayeredSnapshotWindow : IDisposable
             var source = new Win32.Point(0, 0);
             var blend = new BlendFunction(0, 0, opacity, 1); // AC_SRC_OVER, AC_SRC_ALPHA
             const uint ulwAlpha = 2;
-            return UpdateLayeredWindow(window, screen, in destination, in size, memory, in source, 0, in blend, ulwAlpha) != 0;
+            if (UpdateLayeredWindow(_window.Handle, screen, in destination, in size, memory, in source, 0, in blend, ulwAlpha) == 0)
+                return false;
+            if (aboveTarget != 0 && Win32.IsWindow(aboveTarget) != 0 && !_window.PlaceAbove(aboveTarget))
+            {
+                Hide();
+                return false;
+            }
+            _visible = true;
+            return true;
         }
         finally
         {

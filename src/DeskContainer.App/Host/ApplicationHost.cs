@@ -54,7 +54,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
     private bool _closeRequested;
     private string _status = "就绪";
     public nint Handle => _window.Handle;
-    public bool Busy => _weather?.Dragging == true || _operationRunning || _desktopDragging || _desktopPress is not null || _groups.Any(group => group.IsManipulating);
+    public bool Busy => _operationRunning || _desktopDragging || _desktopPress is not null || _groups.Any(group => group.IsManipulating);
     public bool ReadOnly => _store.ReadOnly;
     public bool CanEdit => !Busy && !ReadOnly && !_closing && !_closeRequested && !_resetShell &&
         ((!_takeoverRequested && _takeoverRead is null) || TakeoverCanInteract);
@@ -75,37 +75,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         SynchronizationContext.SetSynchronizationContext(_context);
     }
 
-    private TaskbarHost? _taskbar;
-    private const uint TaskbarTimer = 19;
-    private bool _startTaskbar;
-
-    private void ToggleTaskbar()
-    {
-        _startTaskbar = false;
-        if (_taskbar is not null)
-        {
-            _taskbar.Stop();
-            return;
-        }
-        try
-        {
-            _taskbar = new(() => ShowMenu(null), MenuWindow.Handle, Handle, () => _menuOpen);
-            _taskbar.Start();
-            if (Win32.SetTimer(Handle, TaskbarTimer, 250, 0) == 0) throw new InvalidOperationException("任务栏计时器创建失败。");
-        }
-        catch (Exception error) { EndTaskbar(error); }
-    }
-
-    private void EndTaskbar(Exception? error = null)
-    {
-        Win32.KillTimer(Handle, TaskbarTimer);
-        _taskbar?.Dispose();
-        _taskbar = null;
-        _refreshDisplays = true;
-        if (error is not null) SetStatus(error.Message, notify: true, exception: error);
-    }
-
-    public void Run(string? settingsNotice = null, bool taskbar = false)
+    public void Run(string? settingsNotice = null)
     {
         _layout = _store.Load();
         if (!ReadOnly) ApplyGroupPreferences(_settings);
@@ -117,9 +87,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         Win32.AddClipboardFormatListener(Handle);
         if (settingsNotice is not null) SetStatus(settingsNotice, notify: true);
         Win32.SetTimer(Handle, 1, 1000, 0);
-        UpdateWeather();
         ReconnectDesktop();
-        _startTaskbar = taskbar;
         int result;
         while ((result = Win32.GetMessage(out var message, 0, 0, 0)) > 0)
         {
@@ -218,17 +186,6 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                     Win32.SetTimer(Handle, DesktopChangeTimer, 150, 0);
                 }
                 return 0;
-            case TaskbarHost.WinKeyMessage:
-                _taskbar?.OnWinKey();
-                return 0;
-            case 0x0113 when wp == TaskbarTimer:
-                try { if (_taskbar?.Tick() != true) EndTaskbar(); }
-                catch (Exception error) { EndTaskbar(error); }
-                return 0;
-            case 0x0113 when wp == TaskbarHost.DodgeTimerId:
-                try { _taskbar?.TickDodge(); }
-                catch (Exception error) { EndTaskbar(error); }
-                return 0;
             case 0x0113 when wp == DesktopCaptureTimer:
                 TickDesktopCapture();
                 return 0;
@@ -266,7 +223,6 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                 if (_closeRequested) { TryClose(); return 0; }
                 if (!_trayInstalled) SetTray(0);
                 TickTakeover();
-                if (_startTaskbar && !Busy && !_menuOpen && !_resetShell) ToggleTaskbar();
                 if (!Busy && !_menuOpen) RefreshSettings();
                 if (_syncMenuTheme && !_menuOpen) SyncMenuTheme();
                 if (_renames.Count > 0 && !Busy && !ReadOnly && !_takeoverRequested && !_resetShell) ApplyRenames();
@@ -369,33 +325,6 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         return font;
     }
 
-    private WeatherWindow? _weather;
-
-    private void UpdateWeather()
-    {
-        if (!_settings.WeatherEnabled)
-        {
-            _weather?.Dispose();
-            _weather = null;
-            return;
-        }
-        try
-        {
-            _weather ??= new WeatherWindow(() => !ReadOnly && !Busy && !_closing,
-                () => _groups.Select(group => group.RestingBounds.ToLayout()).ToArray(),
-                () => _settings.GroupSnap, placement =>
-                {
-                    _layout.Weather = placement;
-                    QueueLayoutSave(_layout);
-                });
-            _weather.Query(_settings.WeatherCity);
-        }
-        catch (Exception error)
-        {
-            SetStatus("无法打开天气组件。", notify: true, exception: error);
-        }
-    }
-
     private bool PlaceGroupsAboveDesktop()
     {
         nint below = _desktopRoot;
@@ -405,9 +334,6 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
             if (layer.PlaceAbove(below)) below = layer.Handle;
             else placed = false;
         }
-        if (_weather is not null && _monitors.Count > 0 &&
-            _weather.PlaceAbove(below, _monitors, _layout.Weather))
-            below = _weather.Handle;
         if (_layout.HideLooseIcons && _takeoverRequested)
         {
             foreach (var group in _groups) Win32.ShowWindow(group.Handle, 0);
@@ -549,10 +475,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
             bool styleChanged = settings.ResolveAppearance().IconStyle != _appearance.IconStyle;
             if (styleChanged && Busy) return;
             bool collapseChanged = settings.EnableCollapse != _settings.EnableCollapse;
-            bool weatherChanged = settings.WeatherEnabled != _settings.WeatherEnabled ||
-                settings.WeatherCity != _settings.WeatherCity;
             _settings = settings;
-            if (weatherChanged) UpdateWeather();
             _appearance = settings.ResolveAppearance();
             _settingsWriteTime = writeTime;
             _light = _appearance.IsLight(DesktopAppearance.IsSystemLight);
@@ -569,7 +492,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                 group.SetAppearance(_appearance, _light);
                 if (collapseChanged) group.SetBounds(BoundsFor(group.Anchor, group.Tabs));
             }
-            if (collapseChanged || weatherChanged) PlaceGroupsAboveDesktop();
+            if (collapseChanged) PlaceGroupsAboveDesktop();
             if (styleChanged) RunOperation(() => RefreshItems(), allowReadOnly: true);
             return;
         }
@@ -613,13 +536,9 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
 
     private LayoutMonitor MonitorFor(DesktopGroup group) => GroupPlacement.MonitorFor(group, _monitors);
 
-    public GroupSnap CreateGroupSnap(GroupWindow source)
-    {
-        var neighbors = _groups.Where(group => group != source).Select(group => group.RestingBounds.ToLayout()).ToList();
-        // Keep group indices stable for the glow renderer. Components are never merge targets.
-        if (_weather?.VisibleBounds is { } weather) neighbors.Add(weather);
-        return new(neighbors, _monitors, _settings.GroupSnap);
-    }
+    public GroupSnap CreateGroupSnap(GroupWindow source) =>
+        new(_groups.Where(group => group != source).Select(group => group.RestingBounds.ToLayout()).ToArray(),
+            _monitors, _settings.GroupSnap);
 
     public void UpdateGroupSnapGlow(GroupWindow source, SnapGlow? horizontal, SnapGlow? vertical)
     {
@@ -702,7 +621,6 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         if (_closing || _operationRunning || _desktopDragging || _menuOpen ||
             _activePastes.Count != 0 || _activeDesktopDrops != 0) return;
         _closing = true;
-        _taskbar?.Stop();
         try { await StopTakeover(); }
         catch (Exception error) { AppLog.Write("WARN", "退出前尚未确认桌面恢复，恢复进程将继续交还。", error); }
         finally
@@ -752,14 +670,9 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                 Win32.AppendMenu(menu, 1, 0, Busy ? "正在处理桌面操作…" : _status);
                 Win32.AppendMenu(menu, 0x800, 0, null);
                 Item("创建分组", CreateGroup, editable);
-                Item(_taskbar is null ? "启用自绘任务栏" : "恢复 Windows 任务栏", ToggleTaskbar);
                 if (!_takeoverActive) Item("重新连接桌面", ReconnectDesktop, !Busy && !ReadOnly);
                 if (_takeoverActive && _takeoverRead is not null)
                     Item("检查未找到的布局图标…", () => RunOperation(async () => await ReviewMissing(await ReadTakeover(), force: true)), editable);
-                if (_weather is not null)
-                {
-                    Item("\u91cd\u65b0\u5b9a\u4f4d\u5929\u6c14", () => _weather?.Query(_settings.WeatherCity));
-                }
                 Item("设置…", OpenSettings);
                 Item("恢复布局", () => RunOperation(RestoreLayout, allowReadOnly: true), !Busy && _groups.Count > 0);
                 Win32.AppendMenu(menu, 0x800, 0, null);
@@ -966,7 +879,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
             _groups.Add(window);
         }
         if (refreshDesktop && _takeoverActive) RenderDesktopLayers();
-        if (_groups.Count != existingCount || _weather is not null) PlaceGroupsAboveDesktop();
+        if (_groups.Count != existingCount) PlaceGroupsAboveDesktop();
         if (_overlayCandidate is not null || _stackFront is not null) RefreshGroupOverlap();
     }
 
@@ -1007,9 +920,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
     public void Dispose()
     {
         _closing = true;
-        EndTaskbar();
         _settingsProcess?.Dispose();
-        _weather?.Dispose();
         _mouseClicks?.Dispose();
         _groupFrameTimer?.Dispose();
         Win32.KillTimer(Handle, GroupFallbackTimer);

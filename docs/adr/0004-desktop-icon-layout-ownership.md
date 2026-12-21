@@ -29,7 +29,7 @@
 - DeskContainer 管理图标命中、焦点、单选、Ctrl 多选、Shift 范围选择、框选和桌面内拖放。选择和拖放共用实际绘制边界。快捷键只在桌面拥有相应焦点时处理。
 - 桌面空白处优先保留 Explorer 的原生背景交互。透明区域可以让鼠标事件到达下方窗口，框选需要单独设计输入接收路径。右键自绘图标时，按实际选中的 Shell 项取得 `IContextMenu`，由 Shell 生成经典菜单和执行命令。Win11 的首层精简菜单另行验证。分组标题使用分组管理菜单。 [分层窗口命中测试](https://learn.microsoft.com/en-us/windows/win32/winmsg/window-features#layered-windows) · [Shell 菜单接口](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nn-shobjidl_core-icontextmenu) · [Win11 菜单说明](https://blogs.windows.com/blog/2021/07/19/extending-the-context-menu-and-share-dialog-in-windows-11/)
 - 入组和组内重新排列只改变布局。打开、属性和实际文件操作由 Shell 处理，跨应用拖放使用 OLE 和 Shell 数据对象。 [Shell 拖放数据](https://learn.microsoft.com/en-us/windows/win32/shell/dataobject)
-- 开始菜单、Windows 任务栏、系统托盘和通知继续由 Windows 管理。自定义 Dock 属于独立功能，可以用 AppBar 为窗口预留工作区。 [AppBar 文档](https://learn.microsoft.com/en-us/windows/desktop/shell/application-desktop-toolbars)
+- 开始菜单、Windows 任务栏、系统托盘和通知继续由 Windows 管理。
 
 ## 交还与验收
 

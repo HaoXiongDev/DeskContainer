@@ -24,26 +24,6 @@ flowchart LR
 
 Core 和 Windows 独立编译。App 在 [LayoutCoordinates](../src/DeskContainer.App/Infrastructure/LayoutCoordinates.cs) 转换布局坐标与 Win32 类型。Core 的公开能力以输入数据、计算结果和少量随一次交互保存的状态为契约，例如 `GroupSnap` 保存吸附与脱离状态。`IGroupWindowActions` 负责把分组窗口的事件交给应用宿主。 [GroupSnap](../src/DeskContainer.Core/Layout/Groups/GroupSnap.cs) · [IGroupWindowActions](../src/DeskContainer.App/Groups/Window/IGroupWindowActions.cs)
 
-## 新增界面的绘制边界
-
-以下约定从自绘任务栏开始应用。现有分组和桌面绘制路径保持原状。
-
-| 决策 | 归属 | 以活动应用指示条为例 |
-| --- | --- | --- |
-| 画什么、画在哪里、何时更新 | App | 选择前台应用、颜色、位置和绘制顺序 |
-| 如何表达形状与计算几何 | Core | 用逻辑坐标和样式描述矩形、圆、圆角矩形等通用操作 |
-| 如何执行原生调用 | Windows | 封装 P/Invoke、COM 和绘制资源，通过 Win2D 绘制并提交 Composition 视觉树 |
-
-App 中的适配器实现 Core 定义的绘制接口，负责把参数转换为 Windows 层可用的类型，再调用 [CompositionInk](../src/DeskContainer.Windows/Rendering/CompositionInk.cs)。Core 不持有原生句柄，Windows 不选择业务内容。两者保持独立编译，Settings 只负责配置界面。
-
-## 自绘任务栏与独立恢复（按次启用）
-
-保留 Explorer。主进程中的 TaskbarHost 独立于桌面图标接管，按显示器管理开始区、应用区和状态区。任务栏关闭或接管失败时，桌面分组仍应可用。旧配置默认不接管任务栏。
-
-**能够独立恢复是隐藏原生任务栏的前置条件。** 任务栏守护进程单独持有底部横条、消息循环及原生状态记录。主程序卡死时，用户仍可通过守护窗口发起恢复。主进程和现有桌面图标恢复进程都不承担横条的消息处理。
-
-详见[任务栏架构与恢复设计](taskbar.md)和[ADR 0005 任务栏接管与恢复所有权](adr/0005-taskbar-recovery.md)。
-
 ## 主要运行路径
 
 ### 分组拖动、网格和持久化
