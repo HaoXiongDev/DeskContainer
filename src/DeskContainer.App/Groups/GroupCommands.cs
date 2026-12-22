@@ -32,7 +32,7 @@ internal sealed partial class ApplicationHost
     public void SaveGroupBounds(GroupWindow target) => RunOperation(() =>
     {
         try { SaveBounds(target, target.ExpandedBounds); }
-        catch { target.SetBounds(BoundsFor(target.Anchor, target.Tabs)); throw; }
+        catch { ArrangeGroups(); throw; }
         SetStatus("分组位置和尺寸已保存。");
         return Task.CompletedTask;
     }, invalidateGroups: false);
@@ -46,6 +46,7 @@ internal sealed partial class ApplicationHost
         StoreBounds(group, visibleBounds);
         // Only placement changed. Keep the live tab and desktop visual trees intact.
         QueueLayoutSave(next);
+        _placementReferences[group.Id] = MonitorFor(group);
         // Selecting a tab in another window can replace the model without rebinding this window.
         var liveGroup = _layout.Groups.Single(item => item.Id == group.Id);
         StoreBounds(liveGroup, visibleBounds);

@@ -42,6 +42,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
     private readonly List<GroupWindow> _groups = [];
     private DesktopLayout _layout = new();
     private IReadOnlyList<LayoutMonitor> _monitors = [];
+    private readonly Dictionary<Guid, LayoutMonitor> _placementReferences = [];
     private readonly uint _taskbarCreated = Win32.RegisterWindowMessage("TaskbarCreated");
     private readonly bool _startedAtSignIn;
     private nint _desktopRoot;
@@ -298,18 +299,14 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
     {
         if (_desktopIconSize == iconSize) return;
         _desktopIconSize = iconSize;
-        foreach (var group in _groups)
-        {
-            group.RefreshItemGrid();
-            EnsureGroupFitsItems(group);
-        }
+        RefreshGroupMetrics();
     }
 
-    private void EnsureGroupFitsItems(GroupWindow group)
+    private void RefreshGroupMetrics()
     {
-        var minimum = group.MinimumSize;
-        var bounds = group.ExpandedBounds;
-        if (bounds.Width < minimum.X || bounds.Height < minimum.Y) group.SetBounds(BoundsFor(group.Anchor, group.Tabs));
+        foreach (var group in _groups) group.RefreshItemGrid();
+        if (_groups.Any(group => group.ExpandedBounds.Width < group.MinimumSize.X ||
+            group.ExpandedBounds.Height < group.MinimumSize.Y)) ArrangeGroups();
     }
 
     public GroupItemGrid.Metrics GetItemGridMetrics(uint dpi) =>
@@ -378,15 +375,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                 uint previousMaxDpi = _monitors.Count == 0 ? 96 : _monitors.Max(monitor => monitor.Dpi);
                 uint currentMaxDpi = monitors.Length == 0 ? 96 : monitors.Max(monitor => monitor.Dpi);
                 _monitors = monitors;
-                foreach (var group in _groups)
-                {
-                    if (group.IsManipulating)
-                    {
-                        _refreshDisplays = true;
-                        continue;
-                    }
-                    group.RefreshDisplay(BoundsFor(group.Anchor, group.Tabs), MonitorFor(group.Anchor).Dpi);
-                }
+                ArrangeGroups(refreshDisplay: true);
                 if (_takeoverActive)
                 {
                     bool needsVisualReload = currentMaxDpi != previousMaxDpi ||
@@ -413,11 +402,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                 return;
             }
 
-            foreach (var group in _groups)
-            {
-                group.RefreshItemGrid();
-                EnsureGroupFitsItems(group);
-            }
+            RefreshGroupMetrics();
             if (_takeoverActive)
             {
                 foreach (var layer in _desktopLayers) layer.InvalidateCells();
@@ -490,9 +475,12 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
             {
                 group.ConfigureCollapse(settings.EnableCollapse, settings.CollapseAnimationSpeed);
                 group.SetAppearance(_appearance, _light);
-                if (collapseChanged) group.SetBounds(BoundsFor(group.Anchor, group.Tabs));
             }
-            if (collapseChanged) PlaceGroupsAboveDesktop();
+            if (collapseChanged)
+            {
+                ArrangeGroups();
+                PlaceGroupsAboveDesktop();
+            }
             if (styleChanged) RunOperation(() => RefreshItems(), allowReadOnly: true);
             return;
         }
@@ -565,14 +553,52 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         source.SetSnapGlow(sourceHorizontal, sourceVertical, now);
     }
 
+    private GridPoint MinimumFor(DesktopGroup group, IReadOnlyList<DesktopGroup>? tabs, LayoutMonitor monitor)
+    {
+        bool hasMembers = (tabs ?? new[] { group }).Any(tab => DesktopTakeoverLayout.ReferenceMembers(tab).Any());
+        return GetItemGridMetrics(monitor.Dpi).Geometry.MinimumSize(hasMembers ? 1 : 0,
+            value => LayoutScale.ToPixels(value, monitor.Dpi));
+    }
+
     private Win32.Rect BoundsFor(DesktopGroup group, IReadOnlyList<DesktopGroup>? tabs = null)
     {
         var monitor = MonitorFor(group);
-        double scale = monitor.Dpi / 96d;
-        bool hasMembers = (tabs ?? new[] { group }).Any(tab => DesktopTakeoverLayout.ReferenceMembers(tab).Any());
-        var minimum = GetItemGridMetrics(monitor.Dpi).Geometry.MinimumSize(hasMembers ? 1 : 0,
-            value => (int)Math.Round(value * scale));
-        return GroupPlacement.RestoreBounds(group, monitor, minimum, _settings.EnableCollapse).ToWin32();
+        return GroupPlacement.RestoreBounds(group, monitor, MinimumFor(group, tabs, monitor), _settings.EnableCollapse).ToWin32();
+    }
+
+    private Dictionary<Guid, LayoutRect> PlanGroups(IEnumerable<GroupWindowLayout> windows)
+    {
+        var plan = new Dictionary<Guid, LayoutRect>();
+        foreach (var batch in windows.GroupBy(window => MonitorFor(window.Anchor)))
+        {
+            var monitor = batch.Key;
+            var inputs = batch.Select(window =>
+            {
+                var group = window.Anchor;
+                _placementReferences.TryAdd(group.Id, monitor);
+                return new GroupPlacementInput(group, _placementReferences[group.Id], MinimumFor(group, window.Tabs, monitor));
+            }).ToArray();
+            foreach (var entry in AdaptiveGroupLayout.Arrange(inputs, monitor, _settings.EnableCollapse, _settings.GroupSnap.GapDip))
+                plan.Add(entry.Key, entry.Value);
+        }
+        return plan;
+    }
+
+    private void ArrangeGroups(bool refreshDisplay = false)
+    {
+        var plan = PlanGroups(GroupTabs.Windows(_layout));
+        foreach (var group in _groups)
+        {
+            if (group.IsManipulating)
+            {
+                _refreshDisplays = true;
+                continue;
+            }
+            var bounds = plan[group.Anchor.Id].ToWin32();
+            if (refreshDisplay) group.RefreshDisplay(bounds, MonitorFor(group.Anchor).Dpi);
+            else group.SetBounds(bounds);
+        }
+        if (_overlayCandidate is not null || _stackFront is not null) RefreshGroupOverlap();
     }
 
     private void RebuildGroups(bool refreshDesktop = true)
@@ -851,6 +877,9 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
     {
         _layout = next;
         var pendingGroups = GroupTabs.Windows(next).ToDictionary(window => window.Anchor.Id);
+        foreach (var id in _placementReferences.Keys.Where(id => !pendingGroups.ContainsKey(id)).ToArray())
+            _placementReferences.Remove(id);
+        bool needsLayout = false;
         for (int index = _groups.Count - 1; index >= 0; index--)
         {
             var window = _groups[index];
@@ -866,17 +895,24 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                 window.Anchor.X != layout.Anchor.X || window.Anchor.Y != layout.Anchor.Y ||
                 window.Anchor.Width != layout.Anchor.Width || window.Anchor.Height != layout.Anchor.Height;
             window.UpdateLayout(layout);
-            if (anchorMoved) window.SetBounds(BoundsFor(layout.Anchor, layout.Tabs));
-            if (wasEmpty && DesktopTakeoverLayout.ReferenceMembers(layout.Active).Any()) EnsureGroupFitsItems(window);
+            if (anchorMoved) _placementReferences[layout.Anchor.Id] = MonitorFor(layout.Anchor);
+            needsLayout |= anchorMoved || (wasEmpty && DesktopTakeoverLayout.ReferenceMembers(layout.Active).Any() &&
+                (window.ExpandedBounds.Width < window.MinimumSize.X || window.ExpandedBounds.Height < window.MinimumSize.Y));
         }
 
         int existingCount = _groups.Count;
-        foreach (var layout in pendingGroups.Values)
+        if (pendingGroups.Count > 0 || needsLayout)
         {
-            var window = new GroupWindow(this, Handle, layout, BoundsFor(layout.Anchor, layout.Tabs), _appearance, _light);
-            window.ConfigureCollapse(_settings.EnableCollapse, _settings.CollapseAnimationSpeed);
-            window.SetTransparencyPreview(_transparencyPreview);
-            _groups.Add(window);
+            var plan = PlanGroups(GroupTabs.Windows(next));
+            foreach (var group in _groups)
+                if (!group.IsManipulating) group.SetBounds(plan[group.Anchor.Id].ToWin32());
+            foreach (var layout in pendingGroups.Values)
+            {
+                var window = new GroupWindow(this, Handle, layout, plan[layout.Anchor.Id].ToWin32(), _appearance, _light);
+                window.ConfigureCollapse(_settings.EnableCollapse, _settings.CollapseAnimationSpeed);
+                window.SetTransparencyPreview(_transparencyPreview);
+                _groups.Add(window);
+            }
         }
         if (refreshDesktop && _takeoverActive) RenderDesktopLayers();
         if (_groups.Count != existingCount) PlaceGroupsAboveDesktop();

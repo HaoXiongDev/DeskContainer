@@ -250,6 +250,37 @@ public sealed partial class GroupTabInteractionTests
         VerifyInterruptedTabMotion(first, source, destination);
         ExerciseRepeatedMergeHoverCycles(font);
         VerifyBottomLeftResizeHandoff(font);
+        VerifyAdaptiveDisplayRefresh(font);
+    }
+
+    private static void VerifyAdaptiveDisplayRefresh(DesktopIconFont font)
+    {
+        var actions = new WindowActions(font) { ClientAnimationsEnabled = false };
+        var left = new DesktopGroup { X = 40, Y = 200, Width = 420, Height = 200, Members = ["a.txt"] };
+        var right = new DesktopGroup { X = 466, Y = 200, Width = 300, Height = 200, Members = ["b.txt"] };
+        var tab = new DesktopGroup { Title = "第二页" };
+        var large = new LayoutMonitor("main", new(0, 0, 780, 410), 96, true);
+        var small = large with { WorkArea = new(0, 0, 540, 320) };
+        using var first = new GroupWindow(actions, 0, new(left, [left, tab], left), new(40, 200, 420, 200), new(), true);
+        using var second = new GroupWindow(actions, 0, new(right, [right], right), new(466, 200, 300, 200), new(), true);
+        GroupPlacementInput[] inputs = [new(left, large, new(140, 140)), new(right, large, new(140, 140))];
+        foreach (var display in new[] { large, small, large })
+        {
+            var plan = AdaptiveGroupLayout.Arrange(inputs, display, true, 6);
+            foreach (var window in new[] { first, second })
+            {
+                window.RefreshDisplay(plan[window.Anchor.Id].ToWin32(), display.Dpi);
+                Win32.ShowWindow(window.Handle, 4);
+                PumpUntilRendered(window);
+                Assert.NotEqual(0, Win32.GetWindowRect(window.Handle, out var rect));
+                Assert.Equal(plan[window.Anchor.Id], rect.ToLayout());
+                VerifyPresentedRegion(window);
+            }
+            Assert.Equal(6, second.Bounds.Left - first.Bounds.Right);
+            Assert.True(second.Bounds.Right <= display.WorkArea.Right);
+        }
+        Assert.Equal(new Win32.Rect(40, 200, 420, 200), first.Bounds);
+        Assert.Equal(new Win32.Rect(466, 200, 300, 200), second.Bounds);
     }
 
     private static void VerifyBottomLeftResizeHandoff(DesktopIconFont font)
