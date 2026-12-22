@@ -54,7 +54,8 @@ internal sealed class LayoutStore
             if (group is null || !ids.Add(group.Id) || string.IsNullOrWhiteSpace(group.Title) ||
                 group.MonitorId is null || group.FolderPath is null ||
                 !double.IsFinite(group.X) || !double.IsFinite(group.Y) || !double.IsFinite(group.Width) || !double.IsFinite(group.Height) ||
-                Math.Abs(group.X) > 100000 || Math.Abs(group.Y) > 100000 || group.Width < 140 || group.Height < 100 || group.Width > 10000 || group.Height > 10000 ||
+                Math.Abs(group.X) > 100000 || Math.Abs(group.Y) > 100000 || group.Width < GroupGridLayout.MinimumWidthDip ||
+                group.Height < 100 || group.Width > 10000 || group.Height > 10000 ||
                 group.Members is null || group.MovedItems is null ||
                 group.Members.Any(member => string.IsNullOrWhiteSpace(member) || !members.Add(member)) ||
                 group.MovedItems.Any(moved => moved is null || string.IsNullOrWhiteSpace(moved.CurrentPath) ||
@@ -74,8 +75,15 @@ internal sealed class LayoutStore
         return layout;
     }
 
-    public static byte[] SerializeBytes(DesktopLayout layout) =>
-        JsonSerializer.SerializeToUtf8Bytes(layout, LayoutJsonContext.Default.DesktopLayout);
+    public static byte[] SerializeBytes(DesktopLayout layout)
+    {
+        // Older readers reject widths below 140 DIP and would silently restore a stale backup.
+        if (layout.SchemaVersion <= DesktopLayout.DisplayMemorySchemaVersion &&
+            (layout.Groups.Any(group => group.Width < 140) ||
+             layout.DisplayMemory?.Profiles.Any(profile => profile.Groups.Values.Any(bounds => bounds.Width < 140)) == true))
+            layout.SchemaVersion = DesktopLayout.CurrentSchemaVersion;
+        return JsonSerializer.SerializeToUtf8Bytes(layout, LayoutJsonContext.Default.DesktopLayout);
+    }
 
     public void Save(DesktopLayout layout) => SaveBytes(SerializeBytes(layout));
 

@@ -135,7 +135,8 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                 if (_overlayCandidate is { } overlay && clickedRoot != overlay.Handle) DismissGroupOverlay();
                 foreach (var group in _groups)
                     if (group.Handle != clickedRoot) group.ClearSelection();
-                if (!_desktopLayers.Any(layer => layer.Handle == lp) && _desktopPress is null &&
+                // The hook can hit the layer's input child before DesktopPress starts the gesture.
+                if (!_desktopLayers.Any(layer => layer.Handle == clickedRoot) && _desktopPress is null &&
                     !_desktopDragging && !_menuOpen && (_desktopSelection.Focus is not null || _desktopSelection.HasSelection))
                 {
                     _desktopSelection.Clear();

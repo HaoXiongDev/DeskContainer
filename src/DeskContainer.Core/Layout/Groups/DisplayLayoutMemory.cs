@@ -16,7 +16,7 @@ public sealed class DisplayLayoutMemory
         if (layout.DisplayMemory is not { } memory)
         {
             layout.DisplayMemory = new() { Active = monitors.ToArray() };
-            layout.SchemaVersion = DesktopLayout.CurrentSchemaVersion;
+            layout.SchemaVersion = Math.Max(layout.SchemaVersion, DesktopLayout.DisplayMemorySchemaVersion);
             return true;
         }
         if (Matches(memory.Active, monitors)) return false;
@@ -76,7 +76,7 @@ public sealed class DisplayLayoutMemory
                 seen.Any(existing => Matches(existing, profile.Monitors)) || profile.Groups is null ||
                 profile.Groups.Count > 100 || profile.Groups.Values.Any(bounds => bounds is null ||
                     bounds.MonitorId is null || !(Math.Abs(bounds.X) <= 100000 && Math.Abs(bounds.Y) <= 100000 &&
-                    bounds.Width >= 140 && bounds.Width <= 10000 && bounds.Height >= 100 && bounds.Height <= 10000)))
+                    bounds.Width >= GroupGridLayout.MinimumWidthDip && bounds.Width <= 10000 && bounds.Height >= 100 && bounds.Height <= 10000)))
                 return false;
             seen.Add(profile.Monitors);
         }

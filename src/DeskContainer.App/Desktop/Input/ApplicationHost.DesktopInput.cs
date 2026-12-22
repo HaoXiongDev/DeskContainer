@@ -373,7 +373,7 @@ internal sealed partial class ApplicationHost
         {
             _desktopDragData = data;
             if (data == 0) return;
-            try { InitializeDesktopDragImage(data, anchor, icon, fromDesktop); }
+            try { InitializeDesktopDragImage(data, names, anchor, icon, fromDesktop); }
             catch (Exception error) when (error is System.Runtime.InteropServices.COMException or
                 System.ComponentModel.Win32Exception or InvalidOperationException or NotSupportedException)
             {
@@ -415,31 +415,35 @@ internal sealed partial class ApplicationHost
             RunOperation(() => CommitDesktopDrop(names, anchor, grab, drop, icon), invalidateGroups: drop.Group.HasValue);
     }
 
-    private void InitializeDesktopDragImage(nint data, string anchor, DragIcon icon, bool fromDesktop)
+    private void InitializeDesktopDragImage(nint data, string[] names, string anchor, DragIcon icon, bool fromDesktop)
     {
         if (icon.Cell.Width <= 0 || icon.Bounds.Height <= 0) return;
-        uint dpi = DesktopMonitorAt(icon.Origin.ToLayout()).Dpi;
-        var font = GetItemFont(dpi);
-        var style = fromDesktop
-            ? GroupItemGrid.IconLayoutStyle.Desktop
-            : GroupItemGrid.IconLayoutStyle.ForGroup(value => LayoutScale.ToPixels(value, dpi));
-        int margin = style.CaptionSidePadding;
-        int gap = style.CaptionOffset - style.TopOffset;
-        int shadow = LayoutScale.ToPixels(1, dpi);
-        int lines = _desktopMove is { } move && _desktopSelection.Contains(move.Anchor) ? 4 : 2;
-        var caption = new Win32.Rect(icon.Cell.Left + margin, icon.Bounds.Bottom + gap,
-            Math.Max(1, icon.Cell.Width - 2 * margin), lines * font.LineHeight);
-        var artwork = new Win32.Rect(icon.Cell.Left, icon.Bounds.Top, icon.Cell.Width,
-            caption.Bottom + shadow - icon.Bounds.Top);
-        ShellDragImage.InitializeSource(data, artwork, icon.Origin, (ink, origin) =>
+        var items = new List<DragArtwork>(names.Length);
+        if (fromDesktop && names.Length > 1)
         {
-            if (icon.Visual is { } visual) ink.DrawIcon(visual, Relative(icon.Bounds, origin));
-            ink.DrawText(icon.Visual?.DisplayName ?? Path.GetFileName(anchor), Relative(caption, origin), font.PixelSize, font.Weight,
-                0xFFFFFFFF, centered: true, wrap: true, shadow: shadow, family: font.Family, lineHeight: font.LineHeight);
-        });
+            var selected = names.ToHashSet(DesktopNames);
+            selected.Remove(anchor);
+            foreach (var cell in _desktopSelection.Cells)
+            {
+                if (!selected.Contains(cell.Name)) continue;
+                uint dpi = DesktopMonitorAt(cell.Bounds.Center).Dpi;
+                int size = GetLooseIconMetrics(dpi).Geometry.IconSize;
+                var bounds = GroupItemGrid.IconBounds(cell.Bounds.ToWin32(), size, GroupItemGrid.IconLayoutStyle.Desktop.TopOffset);
+                items.Add(new(cell.Name, FindLooseVisual(cell.Name, size), cell.Bounds.ToWin32(), bounds,
+                    GetItemFont(dpi), dpi, GroupItemGrid.IconLayoutStyle.Desktop, 2));
+            }
+        }
 
-        static Win32.Rect Relative(Win32.Rect rect, Win32.Point origin) =>
-            new(rect.Left - origin.X, rect.Top - origin.Y, rect.Width, rect.Height);
+        // Paint the captured item last, including its expanded label and original grab offset.
+        uint anchorDpi = DesktopMonitorAt(icon.Origin.ToLayout()).Dpi;
+        var style = fromDesktop ? GroupItemGrid.IconLayoutStyle.Desktop :
+            GroupItemGrid.IconLayoutStyle.ForGroup(value => LayoutScale.ToPixels(value, anchorDpi));
+        items.Add(new(anchor, icon.Visual, icon.Cell, icon.Bounds, GetItemFont(anchorDpi), anchorDpi, style,
+            fromDesktop ? 4 : 2));
+        ShellDragImage.InitializeSource(data, DragArtwork.Bounds(items), icon.Origin, (ink, origin) =>
+        {
+            foreach (var item in items) item.Paint(ink, origin);
+        });
     }
 
     public uint? DesktopDropEffect(nint data, uint allowed)

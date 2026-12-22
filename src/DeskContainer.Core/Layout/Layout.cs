@@ -6,7 +6,8 @@ public sealed class DesktopLayout
 {
     public const int DesktopIconSchemaVersion = 2;
     public const int TabSchemaVersion = 3;
-    public const int CurrentSchemaVersion = 4;
+    public const int DisplayMemorySchemaVersion = 4;
+    public const int CurrentSchemaVersion = 5;
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DisplayLayoutMemory? DisplayMemory { get; set; }
     public int SchemaVersion { get; set; } = 1;

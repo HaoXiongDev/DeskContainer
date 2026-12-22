@@ -125,6 +125,8 @@ public sealed class CompositionInk
 
     internal CompositionInk(CanvasDrawingSession drawing) => _drawing = drawing;
 
+    internal void SetScale(float scale) => _drawing.Transform = Matrix3x2.CreateScale(scale);
+
     public static Color ColorOf(uint argb) =>
         Color.FromArgb((byte)(argb >> 24), (byte)(argb >> 16), (byte)(argb >> 8), (byte)argb);
 

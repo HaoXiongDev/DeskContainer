@@ -11,7 +11,7 @@ internal sealed partial class GroupWindow
     private int _tabOffset;
     private GroupWindow? _mergeTarget;
 
-    private GroupTabStrip MeasureTabs(int width) => GroupTabStrip.Measure(width - CollapseControlsWidth, Tabs.Count, _tabOffset, _dpi);
+    private GroupTabStrip MeasureTabs(int width) => GroupTabStrip.Measure(width - CollapseControlsWidth(width), Tabs.Count, _tabOffset, _dpi);
 
     internal bool ContainsTabDropPoint(Win32.Point point) => Bounds.ToLayout().Contains(point.ToLayout());
 

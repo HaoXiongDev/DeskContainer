@@ -33,7 +33,7 @@ public static class GroupPlacement
         group.MonitorId = monitor.Id;
         group.X = (bounds.Left - monitor.WorkArea.Left) / scale;
         group.Y = (bounds.Top - monitor.WorkArea.Top) / scale;
-        group.Width = Math.Max(140, bounds.Width / scale);
+        group.Width = Math.Max(GroupGridLayout.MinimumWidthDip, bounds.Width / scale);
         group.Height = Math.Max(100, bounds.Height / scale);
     }
 

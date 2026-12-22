@@ -1,4 +1,7 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using DeskContainer.App;
+using DeskContainer.Core;
 using DeskContainer.Windows;
 using DeskContainer.Windows.Interop;
 using Xunit;
@@ -7,6 +10,87 @@ namespace DeskContainer.Tests;
 
 public sealed unsafe partial class DesktopShellDropTests
 {
+    [Fact]
+    public void DragFadeUsesVisibleRowsAndPreservesStraightColor()
+    {
+        byte[] pixels = [
+            0, 0, 0, 0,   0, 0, 0, 0,
+            1, 2, 3, 255, 0, 0, 0, 0,
+            1, 2, 3, 255, 0, 0, 0, 0,
+            1, 2, 3, 255, 64, 32, 0, 128,
+            0, 0, 0, 0,   0, 0, 0, 0,
+            1, 2, 3, 255, 1, 2, 3, 255,
+            0, 0, 0, 0,   0, 0, 0, 0];
+        ShellDragImage.PreparePixels(pixels, 2);
+        Assert.Equal(new byte[] { 0, 255, 198, 140, 0, 26, 0 },
+            Enumerable.Range(0, 7).Select(i => pixels[i * 8 + 3]));
+        Assert.Equal(new byte[] { 128, 64, 0, 70 }, pixels[28..32]);
+        Assert.Equal(new byte[] { 1, 2, 3, 26 }, pixels[44..48]);
+    }
+
+    [Fact]
+    public void DragArtworkKeepsRelativePositionsAcrossRowsAndColumns() => RunOnSta(() =>
+    {
+        using var activation = new TestActivationContext();
+        using var ole = new OleApartment();
+        using var workspace = new TestWorkspace();
+        using var visual = DesktopShellItem.LoadVisual(workspace.Root);
+        var font = new DesktopIconFont(96);
+        DragArtwork Item(int x, int y) => new("folder", visual, new(x, y, 80, 96),
+            new(x + 16, y + 2, 48, 48), font, 96, GroupItemGrid.IconLayoutStyle.Desktop, 2);
+        DragArtwork[] items = [Item(-200, 20), Item(-40, 20), Item(-200, 220)];
+        var bounds = DragArtwork.Bounds(items);
+        Assert.Equal(240, bounds.Width);
+        var pixels = CompositionInk.RenderPixels(bounds.Width, bounds.Height, ink =>
+        {
+            foreach (var item in items) item.Paint(ink, new(bounds.Left, bounds.Top));
+        });
+        ShellDragImage.PreparePixels(pixels, bounds.Width);
+        byte MaxAlpha(int x, int y) => Enumerable.Range(y, 48).Max(row =>
+            Enumerable.Range(x, 80).Max(col => pixels[(row * bounds.Width + col) * 4 + 3]));
+        Assert.True(MaxAlpha(0, 0) > MaxAlpha(0, 200));
+        Assert.True(MaxAlpha(0, 200) > 0);
+        Assert.Equal(MaxAlpha(0, 0), MaxAlpha(160, 0));
+        Assert.Equal(0, MaxAlpha(80, 0));
+        Assert.Equal(0, MaxAlpha(160, 200));
+    });
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_desktopLayers")]
+    private static extern ref List<DesktopIconLayer> Layers(ApplicationHost host);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_desktopSelection")]
+    private static extern ref DesktopSelection Selection(ApplicationHost host);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_monitors")]
+    private static extern ref IReadOnlyList<LayoutMonitor> Monitors(ApplicationHost host);
+
+    [Fact]
+    public void InputChildPressPreservesMarqueeBeforeDrag() => RunOnSta(() =>
+    {
+        using var activation = new TestActivationContext();
+        using var workspace = new TestWorkspace();
+        using var host = new ApplicationHost(workspace.LayoutStore);
+        var layer = new DesktopIconLayer(host, new("test", new(0, 0, 240, 120), 96, true));
+        Monitors(host) = [layer.Monitor];
+        Layers(host).Add(layer);
+        nint input = Win32.FindWindowEx(layer.Handle, 0, "DeskContainer.Window", null);
+        Assert.NotEqual(0, input);
+        var selection = Selection(host);
+        selection.SetCells([new("a", new(0, 0, 60, 80)), new("b", new(60, 0, 60, 80))]);
+        selection.Marquee(new(0, 0, 120, 80), new HashSet<string>(), toggle: false);
+        layer.Draw(selection.Cells, selection, null);
+
+        // The global hook can post its notification before the layer receives WM_LBUTTONDOWN.
+        const uint mouseClickMessage = 0x8005;
+        Win32.SendMessage(host.Handle, mouseClickMessage, 0x0201, input);
+        host.DesktopPress(layer, new(30, 24));
+        Assert.Equal("a", selection.Focus);
+        Assert.Equal(["a", "b"], selection.Selected);
+        host.CancelDesktopGesture();
+        Win32.SendMessage(host.Handle, mouseClickMessage, 0x0201, host.Handle);
+        Assert.Empty(selection.Selected);
+    });
+
     [Fact]
     public void BlankDesktopAndShellItemNegotiateTheirOwnEffects() => RunOnSta(VerifyShellDrop);
 

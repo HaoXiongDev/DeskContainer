@@ -27,7 +27,8 @@ internal sealed partial class GroupWindow
     public bool KeepsDepthOrder => _depth.Value > 0 || _depth.Target > 0 || _openness.IsMoving;
     public Win32.Rect RestingBounds => LayoutFootprint(_layoutBounds);
     private int HeaderHeight => Math.Min(_layoutBounds.Height, Scale(GroupGridLayout.HeaderHeight));
-    private int CollapseControlsWidth => _collapseEnabled ? Scale(52) : 0;
+    private int CollapseControlsWidth(int width) =>
+        !_collapseEnabled ? 0 : width >= Scale(140) ? Scale(52) : Tabs.Count > 1 ? 0 : Scale(32);
     private bool Animating => _grid.IsAnimating || _openness.IsMoving || _depth.IsMoving ||
         _ghostProgress.IsMoving || _pocketProgress.IsMoving || _opacity.IsMoving || _hover.IsMoving ||
         _lift.IsMoving || _tab.IsMoving || _snap.IsMoving || ItemMotionActive;
@@ -358,15 +359,20 @@ internal sealed partial class GroupWindow
         if (Tabs.Count > 1) DrawTabs(ink, width, header, palette);
         else
             DrawLabel(ink, Group.Title, GroupTitleBounds(width, header), TitleFontDip, TitleFontWeight, foreground);
-        if (!_collapseEnabled) return;
-        var badge = new Win32.Rect(width - CollapseControlsWidth, (header - Scale(20)) / 2, Scale(40), Scale(20));
+        int controls = CollapseControlsWidth(width);
+        if (controls == 0) return;
+        var badge = new Win32.Rect(width - controls, (header - Scale(20)) / 2,
+            Scale(width < Scale(140) ? 24 : 40), Scale(20));
         ink.Fill(badge, GroupCompositionFrame.Argb(MixColor(palette.Header, palette.Border, 0.52f)), Scale(10));
         DrawLabel(ink, _visibleMembers.Count.ToString(System.Globalization.CultureInfo.InvariantCulture),
             badge, 11, 500, palette.SecondaryText, centered: true);
     }
 
-    private Win32.Rect GroupTitleBounds(int width, int header) =>
-        new(Scale(12), 0, Math.Max(0, width - CollapseControlsWidth - Scale(24)), header);
+    private Win32.Rect GroupTitleBounds(int width, int header)
+    {
+        int padding = Scale(width < Scale(140) ? 8 : 12);
+        return new(padding, 0, Math.Max(0, width - CollapseControlsWidth(width) - 2 * padding), header);
+    }
 
     private bool IsGroupTitleName(Win32.Point point)
     {

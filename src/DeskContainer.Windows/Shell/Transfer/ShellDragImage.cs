@@ -81,8 +81,18 @@ public sealed unsafe partial class ShellDragImage : IDisposable
         int top = Math.Min(artwork.Top, originalPointer.Y);
         int width = Math.Max(artwork.Right, originalPointer.X + 1) - left;
         int height = Math.Max(artwork.Bottom, originalPointer.Y + 1) - top;
-        using var canvas = new CompositionCanvas();
-        canvas.Draw(width, height, ink => paint(ink, new(left, top)));
+        // Bound the temporary bitmap for sparse selections spanning several high-DPI displays.
+        // Scale the hotspot with the artwork so the same icon stays under the pointer.
+        float scale = Math.Min(1f, Math.Min(8192f / Math.Max(width, height),
+            MathF.Sqrt(8_388_608f / width / height)));
+        width = (int)Math.Ceiling(width * scale);
+        height = (int)Math.Ceiling(height * scale);
+        var source = CompositionInk.RenderPixels(width, height, ink =>
+        {
+            if (scale < 1) ink.SetScale(scale);
+            paint(ink, new(left, top));
+        });
+        PreparePixels(source, width);
         var header = new BitmapInfoHeader
         {
             Size = (uint)sizeof(BitmapInfoHeader), Width = width, Height = -height, Planes = 1, BitsPerPixel = 32,
@@ -92,22 +102,13 @@ public sealed unsafe partial class ShellDragImage : IDisposable
         IShellDragSourceHelper2? helper = null;
         try
         {
-            // The Shell applies premultiplication when it makes the drag image.
-            var source = canvas.CopyPixels();
-            var target = new Span<byte>((void*)pixels, source.Length);
-            source.CopyTo(target);
-            for (int i = 0; i < target.Length; i += 4)
-            {
-                int alpha = target[i + 3];
-                if (alpha is 0 or 255) continue;
-                for (int channel = 0; channel < 3; channel++)
-                    target[i + channel] = (byte)Math.Min(255, (target[i + channel] * 255 + alpha / 2) / alpha);
-            }
+            source.CopyTo(new Span<byte>((void*)pixels, source.Length));
             helper = CreateHelper<IShellDragSourceHelper2>();
             Marshal.ThrowExceptionForHR(helper.SetFlags(1)); // DSH_ALLOWDROPDESCRIPTIONTEXT
             var image = new BitmapDragImage
             {
-                Size = new(width, height), Hotspot = new(originalPointer.X - left, originalPointer.Y - top),
+                Size = new(width, height), Hotspot = new((int)((originalPointer.X - left) * scale),
+                    (int)((originalPointer.Y - top) * scale)),
                 Bitmap = bitmap, ColorKey = uint.MaxValue,
             };
             Marshal.ThrowExceptionForHR(helper.InitializeFromBitmap(in image, data));
@@ -118,6 +119,31 @@ public sealed unsafe partial class ShellDragImage : IDisposable
         {
             ComRelease.FinalRelease(helper);
             if (bitmap != 0) Win32.DeleteObject(bitmap);
+        }
+    }
+
+    internal static void PreparePixels(Span<byte> pixels, int width)
+    {
+        // Transparent padding (including the pointer hotspot) must not shorten the fade.
+        int stride = width * 4;
+        int first = 0, last = pixels.Length / stride - 1;
+        while (first <= last && !pixels.Slice(first * stride, stride).ContainsAnyExcept((byte)0)) first++;
+        while (last > first && !pixels.Slice(last * stride, stride).ContainsAnyExcept((byte)0)) last--;
+        int span = Math.Max(1, last - first);
+        for (int y = first; y <= last; y++)
+        {
+            var row = pixels.Slice(y * stride, stride);
+            int opacity = 10 * span - 9 * (y - first);
+            for (int i = 0; i < row.Length; i += 4)
+            {
+                int alpha = row[i + 3];
+                if (alpha == 0) continue;
+                // InitializeFromBitmap premultiplies RGB. Undo Win2D's original alpha before fading.
+                if (alpha != 255)
+                    for (int channel = 0; channel < 3; channel++)
+                        row[i + channel] = (byte)Math.Min(255, (row[i + channel] * 255 + alpha / 2) / alpha);
+                row[i + 3] = (byte)((alpha * opacity + 5 * span) / (10 * span));
+            }
         }
     }
 

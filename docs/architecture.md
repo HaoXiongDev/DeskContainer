@@ -36,6 +36,8 @@ Core 和 Windows 独立编译。App 在 [LayoutCoordinates](../src/DeskContainer
 
 ### 显示器布局记忆
 
+分组网格按窗口可容纳的列数对齐。能放下两列时从左侧内边距起排，只有一列空间时水平居中。手动调整和网格收紧允许最小宽度为 96 DIP，较大的图标会提高下限。当前布局或历史显示配置中有分组宽度小于 140 DIP 时，保存为版本 5，避免旧程序把窄分组误判为损坏数据并回退到备份。
+
 版本 4 按整套显示器配置保存分组布局。匹配时比较每块屏幕的设备 ID、完整像素矩形、有效 DPI 和主屏标记。枚举顺序和任务栏造成的工作区变化不影响匹配。旧布局首次加载时归入当前配置。
 
 当前布局仍由 `Groups` 持有。离开配置时，[DisplayLayoutMemory](../src/DeskContainer.Core/Layout/Groups/DisplayLayoutMemory.cs) 按分组 ID 保存所属屏幕、工作区相对 DIP 矩形和折叠状态。返回时只恢复仍存在的分组。首次使用的配置和新增分组由 [AdaptiveGroupLayout](../src/DeskContainer.Core/Layout/Groups/AdaptiveGroupLayout.cs) 计算初始位置。名称、成员、标签关系和散落图标继续全局共享。
