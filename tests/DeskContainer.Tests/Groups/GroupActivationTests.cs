@@ -10,6 +10,23 @@ public sealed class GroupActivationTests
     private const uint LeftDown = 0x0201, LeftUp = 0x0202, RightDown = 0x0204;
 
     [Fact]
+    public void DesktopAndGroupFileCommandsRespectModifiers()
+    {
+        Assert.Equal(FileCommand.Delete, ApplicationHost.ResolveFileKey(0x2E, false, false));
+        Assert.Equal(FileCommand.DeletePermanently, ApplicationHost.ResolveFileKey(0x2E, false, true));
+        Assert.Equal(FileCommand.Copy, ApplicationHost.ResolveFileKey(0x43, true, false));
+        Assert.Equal(FileCommand.CopyPaths, ApplicationHost.ResolveFileKey(0x43, true, true));
+        Assert.Equal(FileCommand.Cut, ApplicationHost.ResolveFileKey(0x58, true, false));
+        Assert.Equal(FileCommand.Paste, ApplicationHost.ResolveFileKey(0x56, true, false));
+        Assert.Equal(FileCommand.None, ApplicationHost.ResolveFileKey(0x56, false, false));
+        Assert.Equal(FileCommand.Rename, ApplicationHost.ResolveFileKey(0x71, false, false));
+        Assert.Equal(FileCommand.NewFolder, ApplicationHost.ResolveFileKey(0x4E, true, true));
+        Assert.Equal(FileCommand.Properties, ApplicationHost.ResolveFileKey(0x0D, false, false, alt: true));
+        Assert.Equal(FileCommand.Menu, ApplicationHost.ResolveFileKey(0x79, false, true));
+        Assert.Equal(FileCommand.None, ApplicationHost.ResolveFileKey(0x2E, false, false, alt: true));
+    }
+
+    [Fact]
     public void HookTrackedButtonsSurviveAHiddenSystemState()
     {
         var state = new MouseButtonState();

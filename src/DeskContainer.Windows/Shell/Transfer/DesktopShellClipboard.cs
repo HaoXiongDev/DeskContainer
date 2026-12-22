@@ -88,6 +88,19 @@ public sealed unsafe partial class DesktopShellClipboard : IDisposable
         return ShellTransfer.Run(() => transfer.Execute(folder, 0, asShortcut));
     }
 
+    public Task<string[]> PasteWithPathsAsync(string folder)
+    {
+        var transfer = ReadTransfer();
+        if (transfer is null) return Task.FromResult(Array.Empty<string>());
+        return ShellTransfer.Run(() =>
+        {
+            using var results = new FileOperationResults();
+            DesktopShellSession.TransferFiles(transfer.Paths, folder, transfer.Move, 0, results);
+            return results.Paths.Where(path => StringComparer.OrdinalIgnoreCase.Equals(Path.GetDirectoryName(path), folder))
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        });
+    }
+
     private Transfer? ReadTransfer()
     {
         // Use our original STA data object for an in-process paste. Shell may read it synchronously.

@@ -26,6 +26,8 @@ internal interface IGroupWindowActions
     void SaveGroupBounds(GroupWindow group);
     void SaveGroupCollapse(GroupWindow group, bool collapsed) { }
     void GroupPresentationChanged(GroupWindow group, bool opened) { }
+    bool GroupKey(GroupWindow group, int key, bool alt) => false;
+    bool IsDesktopCut(string name) => false;
     void GroupPressed(GroupWindow group) { }
     void RequestGroupAnimation(nint window) { }
     void GroupPointerLeft(GroupWindow group) { }

@@ -74,7 +74,7 @@ internal sealed partial class GroupWindow : IDisposable
         _layoutBounds = bounds;
         UpdateCardGeometry(bounds.Left, bounds.Top, bounds.Width, bounds.Height, 1);
         _visibleMembers = actions.VisibleMembers(Group);
-        _grid = new GroupItemGrid(actions.FindVisual, actions.GetItemGridMetrics(_dpi));
+        _grid = new GroupItemGrid(actions.FindVisual, actions.GetItemGridMetrics(_dpi), actions.IsDesktopCut);
         // WS_EX_TOOLWINDOW only: a press must be able to take the foreground back from an elevated
         // window such as Task Manager, otherwise the pointer capture and key state stay unavailable.
         _window = new DesktopSurfaceWindow(Group.Title, 0x80, bounds, owner, Procedure, AppLog.WindowProcedureFailed);
@@ -159,6 +159,24 @@ internal sealed partial class GroupWindow : IDisposable
     {
         if (ItemAt(screen) is null) return null;
         var cell = _grid.CellAt(ContentPoint(CardPoint(screen)), Client, _visibleMembers.Count, Scale);
+        return LabelBounds(cell);
+    }
+
+    internal Win32.Rect? LabelFor(string name)
+    {
+        var viewport = _grid.Viewport(Client, _visibleMembers.Count, Scale);
+        for (int i = 0; i < _visibleMembers.Count; i++)
+            if (StringComparer.OrdinalIgnoreCase.Equals(name, _visibleMembers[i]))
+            {
+                var cell = _grid.Reveal(viewport, i);
+                if (_grid.Offset != viewport.Offset) Invalidate();
+                return LabelBounds(cell);
+            }
+        return null;
+    }
+
+    private Win32.Rect LabelBounds(Win32.Rect cell)
+    {
         return ContentRectToScreen(new(cell.Left, cell.Top + _grid.Layout.Geometry.IconSize + Scale(4),
             cell.Width, _grid.Layout.Font.LineHeight));
     }
@@ -661,6 +679,11 @@ internal sealed partial class GroupWindow : IDisposable
                 return 0;
             case 0x001F: _titleMenuPressed = false; EndManipulation(true); return 0;
             case 0x0100 when wp == 0x1B && _captured: EndManipulation(true); return 0;
+            case 0x0100:
+            case 0x0104 when wp is 0x0D or 0x79:
+                if (!_captured && !IsCollapsed && Win32.GetForegroundWindow() == Handle &&
+                    _actions.GroupKey(this, (int)wp, message == 0x0104 && (lp & (1 << 29)) != 0)) return 0;
+                break;
             case 0x0113 when wp == SnapGlowTimer:
                 long now = Environment.TickCount64;
                 _horizontalGlow.Sample(now);

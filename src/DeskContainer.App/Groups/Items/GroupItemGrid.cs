@@ -5,7 +5,8 @@ using DeskContainer.Windows;
 namespace DeskContainer.App;
 
 // Paint and hit testing use the same client rectangles, independent of screen position.
-internal sealed class GroupItemGrid(Func<string, DesktopItemVisual?> findVisual, GroupItemGrid.Metrics metrics)
+internal sealed class GroupItemGrid(Func<string, DesktopItemVisual?> findVisual, GroupItemGrid.Metrics metrics,
+    Func<string, bool>? isCut = null)
 {
     private float _offset, _target;
     private Vector2 _fade, _fadeTarget;
@@ -52,6 +53,14 @@ internal sealed class GroupItemGrid(Func<string, DesktopItemVisual?> findVisual,
         var viewport = Viewport(client, count, scale);
         int index = viewport.Hit(point.ToLayout());
         return index < 0 ? default : viewport.CellBounds(index).ToWin32();
+    }
+
+    internal Win32.Rect Reveal(GroupGridViewport viewport, int index)
+    {
+        var cell = viewport.CellBounds(index);
+        int delta = Math.Min(cell.Top - viewport.Clip.Top, Math.Max(0, cell.Bottom - viewport.Clip.Bottom));
+        _offset = _target = Math.Clamp(viewport.Offset + delta, 0, viewport.MaxOffset);
+        return (viewport with { Offset = Offset }).CellBounds(index).ToWin32();
     }
 
     public void Scroll(int wheelDelta, Win32.Rect client, int count, Func<int, int> scale)
@@ -171,7 +180,7 @@ internal sealed class GroupItemGrid(Func<string, DesktopItemVisual?> findVisual,
                 name.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase);
             var area = PaintIcon(ink, cell, Layout, scale, name, findVisual(name),
                 measureHitArea: candidate,
-                opacity: anim?.Opacity ?? 1f,
+                opacity: (anim?.Opacity ?? 1f) * (isCut?.Invoke(name) == true ? 0.5f : 1f),
                 highlight: anim?.Highlight ?? 0u,
                 selection: selected ? (_selectionTheme, dpi) : null,
                 iconScale: anim?.Scale ?? 1f);

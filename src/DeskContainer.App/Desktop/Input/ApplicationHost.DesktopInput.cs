@@ -44,6 +44,7 @@ internal sealed partial class ApplicationHost
     {
         if (_desktopCut.Count == 0) return;
         _desktopCut.Clear();
+        foreach (var group in _groups) group.Invalidate();
         RedrawDesktop();
     }
 
@@ -191,16 +192,10 @@ internal sealed partial class ApplicationHost
 
     public void RequestDesktopRedraw() => Win32.PostMessage(Handle, DesktopFocusMessage, 0, 0);
 
-    public bool DesktopSystemKey(int key, bool alt)
-    {
-        if (key != 0x0D || !alt || !CanEdit) return false;
-        RunDesktopVerb(_desktopSelection.Selected, "properties");
-        return true;
-    }
-
-    public bool DesktopKey(DesktopIconLayer layer, int key)
+    public bool DesktopKey(DesktopIconLayer layer, int key, bool alt = false)
     {
         if (!TakeoverCanInteract || _menuOpen) return false;
+        if (alt) return key == 0x0D && CanEdit && FileKey(layer, null, key, false, false, alt: true);
         if (key == 0x1B)
         {
             if (_desktopPress is not null) CancelDesktopGesture(cancelMarquee: true);
@@ -224,30 +219,7 @@ internal sealed partial class ApplicationHost
             case 0x23: _desktopSelection.NavigateToEdge(last: true, control, shift); break;
             case 0x41 when control: _desktopSelection.All(); break;
             case 0x20: _desktopSelection.ToggleFocus(); break;
-            case 0x43 when control && shift: CopyDesktopPaths(layer); return true;
-            case 0x43 when control: RunDesktopVerb(_desktopSelection.Selected, "copy"); return true;
-            case 0x4E when control && shift: CreateDesktopFolder(layer); return true;
-            case 0x58 when control: RunDesktopVerb(_desktopSelection.Selected, "cut"); return true;
-            case 0x56 when control && !shift: PasteDesktopFiles(); return true;
-            case 0x2E: RunDesktopVerb(_desktopSelection.Selected, "delete", permanent: shift); return true;
-            case 0x71 when CanRenameDesktopBatch(_desktopSelection.Selected):
-                Win32.GetCursorPos(out var renamePoint);
-                RenameDesktopBatch(_desktopSelection.Selected, layer.Handle, renamePoint);
-                return true;
-            case 0x71 when _desktopSelection.Focus is { } rename: RenameDesktopFile(rename); return true;
-            case 0x74: RunOperation(() => RefreshTakeover(reload: true, refreshView: true)); return true;
-            case 0x0D:
-                var names = _desktopSelection.Selected;
-                if (names.Length == 0 && _desktopSelection.Focus is { } open) names = [open];
-                if (names.Length != 0) OpenItems(names, layer.Handle);
-                return true;
-            case 0x5D:
-            case 0x79 when shift:
-                var cell = _desktopSelection.Cells.FirstOrDefault(cell => DesktopNames.Equals(cell.Name, _desktopSelection.Focus));
-                var point = cell.Name is null ? layer.Monitor.WorkArea.Center : cell.Bounds.Center;
-                DesktopContext(layer, point.ToWin32(), keyboard: true);
-                return true;
-            default: return false;
+            default: return FileKey(layer, null, key, control, shift);
         }
         RedrawDesktop();
         return true;
@@ -296,12 +268,11 @@ internal sealed partial class ApplicationHost
     private static ReadOnlyMemory<byte>[] SelectionIds(TakeoverRead read, string[] names) =>
         names.Select(name => read.Items[name].DesktopIdList).ToArray();
 
-    private void RunDesktopVerb(string[] names, string verb, bool permanent = false)
+    private void RunDesktopVerb(string[] names, string verb, nint owner, bool permanent = false)
     {
         if (names.Length == 0) return;
         RunOperation(() =>
         {
-            nint owner = _desktopLayers.FirstOrDefault(layer => layer.Handle == _desktopFocus)?.Handle ?? MenuWindow.Handle;
             var read = _takeoverRead!;
             using var session = OpenCurrentDesktop(read.View);
             var ids = SelectionIds(read, names);

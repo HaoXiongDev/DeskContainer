@@ -28,7 +28,8 @@ public sealed unsafe partial class DesktopShellSession
         finally { ComVtbl.Release(operation); }
     }
 
-    internal static bool TransferFiles(IReadOnlyList<string> paths, string directory, bool move, nint owner)
+    internal static bool TransferFiles(IReadOnlyList<string> paths, string directory, bool move, nint owner,
+        FileOperationResults? results = null)
     {
         var comparer = StringComparer.OrdinalIgnoreCase;
         bool sameDirectory(string path) => comparer.Equals(Path.GetDirectoryName(path), directory);
@@ -42,9 +43,13 @@ public sealed unsafe partial class DesktopShellSession
             bool queued = false;
             foreach (string path in paths)
             {
-                if (move && sameDirectory(path)) continue;
+                if (move && sameDirectory(path))
+                {
+                    results?.Paths.Add(path);
+                    continue;
+                }
                 Check(SHCreateItemFromParsingName(path, 0, in ShellItemId, out nint source), "SHCreateItemFromParsingName");
-                try { Check(queue(operation, source, destination, null, 0), move ? "IFileOperation::MoveItem" : "IFileOperation::CopyItem"); }
+                try { Check(queue(operation, source, destination, null, results?.Pointer ?? 0), move ? "IFileOperation::MoveItem" : "IFileOperation::CopyItem"); }
                 finally { ComVtbl.Release(source); }
                 queued = true;
             }

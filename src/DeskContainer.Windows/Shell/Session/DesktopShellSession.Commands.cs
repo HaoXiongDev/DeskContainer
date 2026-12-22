@@ -251,7 +251,16 @@ public sealed unsafe partial class DesktopShellSession
         finally { ShellPidl.Free(pidl); }
     }
 
-    public static bool CreateFolder(string directory, string name, nint owner)
+    public static bool CreateFolder(string directory, string name, nint owner) =>
+        CreateFolder(directory, name, owner, null);
+
+    public static string? CreateFolderWithPath(string directory, string name, nint owner)
+    {
+        using var results = new FileOperationResults();
+        return CreateFolder(directory, name, owner, results) ? results.Paths.FirstOrDefault() : null;
+    }
+
+    private static bool CreateFolder(string directory, string name, nint owner, FileOperationResults? results)
     {
         Guid itemId = new("43826D1E-E718-42EE-BC55-A1E261C37BFE");
         const uint renameOnCollision = 0x0008, addUndoRecord = 0x20000000, directoryAttribute = 0x10;
@@ -262,7 +271,7 @@ public sealed unsafe partial class DesktopShellSession
             Check(SHCreateItemFromParsingName(directory, 0, in itemId, out folder), "SHCreateItemFromParsingName");
             var create = (delegate* unmanaged[Stdcall]<nint, nint, uint, char*, char*, nint, int>)(*(nint**)operation)[20];
             fixed (char* folderName = name)
-                Check(create(operation, folder, directoryAttribute, folderName, null, 0), "IFileOperation::NewItem");
+                Check(create(operation, folder, directoryAttribute, folderName, null, results?.Pointer ?? 0), "IFileOperation::NewItem");
             return PerformFileOperation(operation);
         }
         finally

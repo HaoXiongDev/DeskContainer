@@ -304,7 +304,7 @@ internal sealed class DesktopIconLayer : IDisposable
                 break;
             case 0x0104 when Win32.GetForegroundWindow() == Handle:
                 if (wp == 0x79 && Win32.GetKeyState(0x10) < 0 && _host.DesktopKey(this, (int)wp)) return 0;
-                if (_host.DesktopSystemKey((int)wp, (lp & (1 << 29)) != 0)) return 0;
+                if ((lp & (1 << 29)) != 0 && _host.DesktopKey(this, (int)wp, alt: true)) return 0;
                 break;
             case 0x001F:
             case 0x0215:

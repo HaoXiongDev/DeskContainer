@@ -293,6 +293,10 @@ public sealed unsafe partial class DesktopShellDropTests
             Assert.True(SpinWait.SpinUntil(() => File.Exists(copy), TimeSpan.FromSeconds(5)));
             Assert.True(File.Exists(source));
 
+            string duplicate = Assert.Single(clipboard.PasteWithPathsAsync(workspace.Root).GetAwaiter().GetResult());
+            Assert.NotEqual(source, duplicate);
+            Assert.Equal("DeskContainer paste test", File.ReadAllText(duplicate));
+
             Assert.True(Paste(shortcut: true));
             Assert.True(SpinWait.SpinUntil(() => Directory.GetFiles(destination, "*.lnk").Length == 1, TimeSpan.FromSeconds(5)));
             File.Delete(copy);
@@ -321,6 +325,11 @@ public sealed unsafe partial class DesktopShellDropTests
         File.WriteAllText(marker, "existing folder");
         Assert.True(DesktopShellSession.CreateFolder(parent, "新建文件夹", 0));
         Assert.Equal(2, Directory.GetDirectories(parent).Length);
+        string? created = DesktopShellSession.CreateFolderWithPath(parent, "新建文件夹", 0);
+        Assert.NotNull(created);
+        Assert.NotEqual(first, created);
+        Assert.True(Directory.Exists(created));
+        Assert.Equal(3, Directory.GetDirectories(parent).Length);
         Assert.Equal("existing folder", File.ReadAllText(marker));
     });
 
