@@ -6,7 +6,9 @@ public sealed class DesktopLayout
 {
     public const int DesktopIconSchemaVersion = 2;
     public const int TabSchemaVersion = 3;
-    public const int CurrentSchemaVersion = TabSchemaVersion;
+    public const int CurrentSchemaVersion = 4;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DisplayLayoutMemory? DisplayMemory { get; set; }
     public int SchemaVersion { get; set; } = 1;
     public List<DesktopGroup> Groups { get; set; } = [];
     public List<DesktopIconPlacement> DesktopIcons { get; set; } = [];

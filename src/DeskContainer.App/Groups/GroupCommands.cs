@@ -162,6 +162,7 @@ internal sealed partial class ApplicationHost
             var next = LayoutStore.Copy(_layout);
             if (GroupTabs.Select(next, tabId))
             {
+                FlushPendingLayoutSave();
                 _store.Save(next);
                 _layout = next;
                 window.UpdateLayout(GroupTabs.Windows(next).Single(item => item.Anchor.Id == window.Anchor.Id));

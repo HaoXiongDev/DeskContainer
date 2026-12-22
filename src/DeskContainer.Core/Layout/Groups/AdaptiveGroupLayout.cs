@@ -9,7 +9,11 @@ public static class AdaptiveGroupLayout
     private sealed record Item(Guid Id, LayoutRect Source, GridPoint Minimum, int ExpandedHeight, bool Collapsed);
 
     public static Dictionary<Guid, LayoutRect> Arrange(IReadOnlyList<GroupPlacementInput> inputs,
-        LayoutMonitor monitor, bool collapseEnabled, int gapDip)
+        LayoutMonitor monitor, bool collapseEnabled, int gapDip) =>
+        Arrange(inputs, monitor, collapseEnabled, gapDip, null);
+
+    internal static Dictionary<Guid, LayoutRect> Arrange(IReadOnlyList<GroupPlacementInput> inputs,
+        LayoutMonitor monitor, bool collapseEnabled, int gapDip, IReadOnlySet<Guid>? inherited)
     {
         var area = monitor.WorkArea;
         var result = new Dictionary<Guid, LayoutRect>();
@@ -23,15 +27,15 @@ public static class AdaptiveGroupLayout
         int Pixels(double dip) => LayoutScale.ToPixels(dip, monitor.Dpi);
 
         // Keep the original title anchor for groups that expand upwards at the bottom edge.
-        if (inputs.All(input => input.Reference == monitor &&
+        if (inherited is null && inputs.All(input => input.Reference == monitor &&
             Pixels(input.Anchor.X) + Math.Max(input.Minimum.X, Pixels(input.Anchor.Width)) <= area.Width &&
             Pixels(input.Anchor.Y) + (collapseEnabled ? header : Math.Max(input.Minimum.Y, Pixels(input.Anchor.Height))) <= area.Height))
             return inputs.ToDictionary(input => input.Anchor.Id, input =>
                 GroupPlacement.RestoreBounds(input.Anchor, monitor, input.Minimum, collapseEnabled));
 
-        foreach (var batch in inputs.GroupBy(input => input.Reference))
+        foreach (var batch in inputs.GroupBy(input => (input.Reference, Inherited: inherited?.Contains(input.Anchor.Id))))
         {
-            var reference = batch.Key;
+            var reference = batch.Key.Reference;
             int width = (int)Math.Round(reference.WorkArea.Width * (double)monitor.Dpi / reference.Dpi);
             int height = (int)Math.Round(reference.WorkArea.Height * (double)monitor.Dpi / reference.Dpi);
             // The app may have been started on a smaller display than the saved layout.

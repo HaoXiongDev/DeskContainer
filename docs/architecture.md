@@ -34,6 +34,12 @@ Core 和 Windows 独立编译。App 在 [LayoutCoordinates](../src/DeskContainer
 
 拖动分区标题或组合窗口的六点手柄时，只有光标真正进入另一个可见分区的静止矩形才显示合并提示：窗口矩形即使已经盖住相邻分区，也保持原始尺寸并继续按边缘吸附对齐。合并态下光标停在目标内或距其边缘 12dp 以内保持目标，移出 12dp 到空白桌面即恢复独立拖动，跨越相邻接缝超过 12dp 则切换到新的目标。松手后两组共用一个窗口，各组保留原有成员和名称。按下和移动消息可能不会送达分组窗口（其他窗口占用鼠标捕获，或高完整性进程如任务管理器拦下输入）；此时全局鼠标钩子接替按下，拖动改由光标轮询驱动，不依赖鼠标捕获。版本 3 布局保存窗口位置所属的分区、标签顺序和活动标签。旧版布局中的分区继续独立显示。Explorer 裁剪仍检查所有分区的成员。 [GroupTabs](../src/DeskContainer.Core/Layout/Groups/GroupTabs.cs) · [GroupPress](../src/DeskContainer.App/Groups/ApplicationHost.GroupPress.cs)
 
+### 显示器布局记忆
+
+版本 4 按整套显示器配置保存分组布局。匹配时比较每块屏幕的设备 ID、完整像素矩形、有效 DPI 和主屏标记。枚举顺序和任务栏造成的工作区变化不影响匹配。旧布局首次加载时归入当前配置。
+
+当前布局仍由 `Groups` 持有。离开配置时，[DisplayLayoutMemory](../src/DeskContainer.Core/Layout/Groups/DisplayLayoutMemory.cs) 按分组 ID 保存所属屏幕、工作区相对 DIP 矩形和折叠状态。返回时只恢复仍存在的分组。首次使用的配置和新增分组由 [AdaptiveGroupLayout](../src/DeskContainer.Core/Layout/Groups/AdaptiveGroupLayout.cs) 计算初始位置。名称、成员、标签关系和散落图标继续全局共享。
+
 ### Shell 拖放、桌面裁剪和恢复
 
 启动后，DeskContainer 枚举 Explorer 桌面并准备合成首帧。恢复进程保存原生可见性并暂时隐藏 Explorer 图标层。分组和散落区共享布局，每个图标由其所属区域绘制。OLE 负责 Shell 拖放，跨区移动提交布局引用。退出时恢复进程归还原生图标层。 [桌面接管与恢复](desktop-icon-takeover.md) · [DesktopTakeoverWatch](../src/DeskContainer.App/Desktop/Takeover/DesktopTakeoverWatch.cs)

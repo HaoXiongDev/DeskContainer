@@ -3,7 +3,10 @@ using System.Runtime.InteropServices;
 
 namespace DeskContainer.Windows;
 
-public sealed record DesktopMonitor(string Id, Win32.Rect WorkArea, uint Dpi, bool Primary);
+public sealed record DesktopMonitor(string Id, Win32.Rect WorkArea, uint Dpi, bool Primary)
+{
+    public Win32.Rect Bounds { get; init; } = WorkArea;
+}
 
 public static unsafe partial class DesktopCoordinates
 {
@@ -87,7 +90,7 @@ public static unsafe partial class DesktopCoordinates
         string id = device;
         if (Win32.EnumDisplayDevices(device, 0, &display, 1) != 0 && display.Id[0] != '\0') id = new string(display.Id);
         if (GetDpiForMonitor(monitor, 0, out uint dpi, out _) < 0) dpi = 96;
-        return new(id, info.Work, dpi, (info.Flags & 1) != 0);
+        return new(id, info.Work, dpi, (info.Flags & 1) != 0) { Bounds = info.Bounds };
     }
 
     internal static nint IconWindow(nint view)

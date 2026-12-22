@@ -44,7 +44,7 @@ internal sealed class LayoutStore
             return new();
         }
         if (layout.SchemaVersion < 1 || layout.Groups is null || layout.Groups.Count > 100 || layout.DesktopIcons is null ||
-            layout.LooseIconSizeDip is < 16 or > 256)
+            layout.LooseIconSizeDip is < 16 or > 256 || layout.DisplayMemory is { } memory && !memory.IsValid())
             throw new InvalidDataException("布局版本或分组数量无效。");
         var ids = new HashSet<Guid>();
         var members = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -78,6 +78,15 @@ internal sealed class LayoutStore
         JsonSerializer.SerializeToUtf8Bytes(layout, LayoutJsonContext.Default.DesktopLayout);
 
     public void Save(DesktopLayout layout) => SaveBytes(SerializeBytes(layout));
+
+    internal void SaveBytesWithRetry(byte[] utf8Json)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            try { SaveBytes(utf8Json); return; }
+            catch (IOException) when (attempt < 3) { Thread.Sleep(100 << attempt); }
+        }
+    }
 
     public void SaveBytes(byte[] utf8Json)
     {

@@ -16,5 +16,5 @@ internal static class LayoutCoordinates
     public static Win32.Point ToWin32(this GridPoint point) => new(point.X, point.Y);
 
     public static LayoutMonitor ToLayout(this DesktopMonitor monitor) =>
-        new(monitor.Id, monitor.WorkArea.ToLayout(), monitor.Dpi, monitor.Primary);
+        new(monitor.Id, monitor.WorkArea.ToLayout(), monitor.Dpi, monitor.Primary) { Bounds = monitor.Bounds.ToLayout() };
 }

@@ -80,7 +80,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
     {
         _layout = _store.Load();
         if (!ReadOnly) ApplyGroupPreferences(_settings);
-        _monitors = DesktopCoordinates.GetMonitors().Select(LayoutCoordinates.ToLayout).ToArray();
+        ActivateDisplays(DesktopCoordinates.GetMonitors().Select(LayoutCoordinates.ToLayout).ToArray());
         RebuildGroups();
         try { _mouseClicks = new MouseClickSubscription(Handle, MouseClickMessage, DesktopForegroundMessage); }
         catch (Win32Exception exception) { AppLog.Write("WARN", "无法注册分组外点击通知。", exception); }
@@ -361,6 +361,33 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         return changed;
     }
 
+    private void ActivateDisplays(LayoutMonitor[] monitors)
+    {
+        if (!DisplayLayoutMemory.ValidMonitors(monitors))
+        {
+            _refreshDisplays = true;
+            if (_monitors.Count == 0) _monitors = monitors;
+            return;
+        }
+
+        if (ReadOnly || _layout.DisplayMemory is { } memory && DisplayLayoutMemory.Matches(memory.Active, monitors))
+        {
+            _monitors = monitors;
+            return;
+        }
+
+        var next = LayoutStore.Copy(_layout);
+        DisplayLayoutMemory.Activate(next, monitors, (window, monitor) => MinimumFor(window.Anchor, window.Tabs, monitor),
+            _settings.EnableCollapse, _settings.GroupSnap.GapDip);
+        _monitors = monitors;
+        _placementReferences.Clear();
+        _layout = next;
+        QueueLayoutSave(next);
+        if (_groups.Count == 0) return;
+        var windows = GroupTabs.Windows(next).ToDictionary(window => window.Anchor.Id);
+        foreach (var group in _groups) group.UpdateLayout(windows[group.Anchor.Id]);
+    }
+
     private void RefreshDisplays(bool forceLayout)
     {
         try
@@ -374,7 +401,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
             {
                 uint previousMaxDpi = _monitors.Count == 0 ? 96 : _monitors.Max(monitor => monitor.Dpi);
                 uint currentMaxDpi = monitors.Length == 0 ? 96 : monitors.Max(monitor => monitor.Dpi);
-                _monitors = monitors;
+                ActivateDisplays(monitors);
                 ArrangeGroups(refreshDisplay: true);
                 if (_takeoverActive)
                 {
@@ -425,6 +452,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         }
         if (changed)
         {
+            FlushPendingLayoutSave();
             _store.Save(next);
             _layout = next;
             if (_groups.Count > 0) ApplyCommittedLayout(next);
@@ -849,7 +877,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                     return;
                 }
             }
-            try { _store.SaveBytes(payload); }
+            try { _store.SaveBytesWithRetry(payload); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
             {
                 _context.Post(_ => SetStatus($"无法保存布局：{error.Message}", notify: true, exception: error), null);

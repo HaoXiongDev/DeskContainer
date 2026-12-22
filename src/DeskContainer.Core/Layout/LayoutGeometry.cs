@@ -32,7 +32,10 @@ public readonly record struct LayoutRect
     }
 }
 
-public sealed record LayoutMonitor(string Id, LayoutRect WorkArea, uint Dpi, bool Primary);
+public sealed record LayoutMonitor(string Id, LayoutRect WorkArea, uint Dpi, bool Primary)
+{
+    public LayoutRect Bounds { get; init; } = WorkArea;
+}
 
 public static class LayoutScale
 {
