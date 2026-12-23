@@ -1,0 +1,140 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <data name="WindowTitle" xml:space="preserve"><value>DeskContainer 設定</value></data>
+  <data name="Search.PlaceholderText" xml:space="preserve"><value>搜尋設定</value></data>
+  <data name="AppearanceNav.Content" xml:space="preserve"><value>外觀</value></data>
+  <data name="LayoutNav.Content" xml:space="preserve"><value>版面配置與吸附</value></data>
+  <data name="GroupsNav.Content" xml:space="preserve"><value>管理群組</value></data>
+  <data name="GeneralNav.Content" xml:space="preserve"><value>一般</value></data>
+  <data name="AppearanceHeading.Text" xml:space="preserve"><value>外觀</value></data>
+  <data name="Preview.Text" xml:space="preserve"><value>群組預覽</value></data>
+  <data name="Workspace.Text" xml:space="preserve"><value>工作區</value></data>
+  <data name="PreviewCount.Text" xml:space="preserve"><value>3 個項目</value></data>
+  <data name="Projects.Text" xml:space="preserve"><value>專案資料</value></data>
+  <data name="Plan.Text" xml:space="preserve"><value>計畫.docx</value></data>
+  <data name="Image.Text" xml:space="preserve"><value>截圖.png</value></data>
+  <data name="Opacity.Text" xml:space="preserve"><value>背景透明度</value></data>
+  <data name="OpacityDescription.Text" xml:space="preserve"><value>調整桌面群組的透明度</value></data>
+  <data name="OpacityControl.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>背景透明度</value></data>
+  <data name="Theme.Text" xml:space="preserve"><value>佈景主題</value></data>
+  <data name="ThemeDescription.Text" xml:space="preserve"><value>設定群組與設定視窗的外觀</value></data>
+  <data name="ThemeControl.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>佈景主題</value></data>
+  <data name="SystemOption.Content" xml:space="preserve"><value>跟隨系統</value></data>
+  <data name="Light.Content" xml:space="preserve"><value>淺色</value></data>
+  <data name="Dark.Content" xml:space="preserve"><value>深色</value></data>
+  <data name="IconStyle.Text" xml:space="preserve"><value>圖示樣式</value></data>
+  <data name="IconDescription.Text" xml:space="preserve"><value>套用至桌面和群組。重繪會加入輕微浮雕效果，質感會加強亮部和陰影。</value></data>
+  <data name="IconStyleControl.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>圖示樣式</value></data>
+  <data name="Native.Content" xml:space="preserve"><value>原生</value></data>
+  <data name="Relief.Content" xml:space="preserve"><value>重繪</value></data>
+  <data name="Material.Content" xml:space="preserve"><value>質感</value></data>
+  <data name="Corner.Text" xml:space="preserve"><value>圓角樣式</value></data>
+  <data name="CornerDescription.Text" xml:space="preserve"><value>設定桌面群組的邊角形狀</value></data>
+  <data name="CornerControl.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>圓角樣式</value></data>
+  <data name="Rounded.Content" xml:space="preserve"><value>圓角</value></data>
+  <data name="Square.Content" xml:space="preserve"><value>直角</value></data>
+  <data name="LayoutHeading.Text" xml:space="preserve"><value>版面配置與吸附</value></data>
+  <data name="Snap.Text" xml:space="preserve"><value>啟用邊緣吸附</value></data>
+  <data name="SnapDescription.Text" xml:space="preserve"><value>拖曳群組時對齊螢幕邊緣或其他群組</value></data>
+  <data name="SnapControl.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>啟用邊緣吸附</value></data>
+  <data name="Glow.Text" xml:space="preserve"><value>顯示吸附光效</value></data>
+  <data name="GlowDescription.Text" xml:space="preserve"><value>在吸附邊緣顯示醒目提示</value></data>
+  <data name="GlowControl.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>顯示吸附光效</value></data>
+  <data name="Distances.Text" xml:space="preserve"><value>間距與吸附距離微調</value></data>
+  <data name="Gap.Text" xml:space="preserve"><value>群組間距</value></data>
+  <data name="GapControl.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>群組間距</value></data>
+  <data name="SnapDistance.Text" xml:space="preserve"><value>吸附距離</value></data>
+  <data name="SnapDistanceControl.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>吸附距離</value></data>
+  <data name="ReleaseDistance.Text" xml:space="preserve"><value>脫離距離</value></data>
+  <data name="ReleaseDistanceControl.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>脫離距離</value></data>
+  <data name="Collapse.Text" xml:space="preserve"><value>摺疊設定</value></data>
+  <data name="DoubleClick.Text" xml:space="preserve"><value>按兩下標題列即可摺疊</value></data>
+  <data name="DoubleClickControl.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>按兩下標題列即可摺疊</value></data>
+  <data name="Speed.Text" xml:space="preserve"><value>摺疊動畫速度</value></data>
+  <data name="SpeedControl.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>摺疊動畫速度</value></data>
+  <data name="Fast.Content" xml:space="preserve"><value>快速</value></data>
+  <data name="Moderate.Content" xml:space="preserve"><value>適中</value></data>
+  <data name="Size.Text" xml:space="preserve"><value>新增群組的預設大小</value></data>
+  <data name="SizeDescription.Text" xml:space="preserve"><value>單位為裝置獨立像素（DIP）</value></data>
+  <data name="Width.Header" xml:space="preserve"><value>寬度</value></data>
+  <data name="Height.Header" xml:space="preserve"><value>高度</value></data>
+  <data name="GroupsHeading.Text" xml:space="preserve"><value>管理群組</value></data>
+  <data name="Rename.Text" xml:space="preserve"><value>重新命名桌面群組</value></data>
+  <data name="Refresh.Content" xml:space="preserve"><value>重新整理</value></data>
+  <data name="GeneralHeading.Text" xml:space="preserve"><value>一般</value></data>
+  <data name="Startup.Text" xml:space="preserve"><value>登入 Windows 時自動啟動</value></data>
+  <data name="StartupControl.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>登入 Windows 時自動啟動</value></data>
+  <data name="Diagnostics.Text" xml:space="preserve"><value>當機診斷</value></data>
+  <data name="DiagnosticsControl.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>當機診斷</value></data>
+  <data name="Config.Text" xml:space="preserve"><value>設定檔資料夾</value></data>
+  <data name="OpenLocation.Content" xml:space="preserve"><value>開啟檔案位置</value></data>
+  <data name="Reset.Text" xml:space="preserve"><value>還原預設設定</value></data>
+  <data name="ResetDescription.Text" xml:space="preserve"><value>保留桌面群組及其名稱</value></data>
+  <data name="ResetButton.Content" xml:space="preserve"><value>還原預設設定</value></data>
+  <data name="DisplayLanguage.Text" xml:space="preserve"><value>設定介面語言</value></data>
+  <data name="LanguageControl.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>設定介面語言</value></data>
+  <data name="LanguageDescription.Text" xml:space="preserve"><value>變更語言後會自動重新開啟設定視窗</value></data>
+  <data name="LanguageKeywords" xml:space="preserve"><value>語言 中文 英文 簡體 繁體 language English</value></data>
+  <data name="OpacityKeywords" xml:space="preserve"><value>透明度 預覽 背景 半透明</value></data>
+  <data name="ThemeKeywords" xml:space="preserve"><value>外觀 淺色 深色 自動 跟隨系統</value></data>
+  <data name="IconStyleKeywords" xml:space="preserve"><value>桌面 群組 原生 重繪 質感 立體 外觀</value></data>
+  <data name="CornerKeywords" xml:space="preserve"><value>圓角 直角 邊框</value></data>
+  <data name="SnapKeywords" xml:space="preserve"><value>吸附 對齊 邊緣 版面配置</value></data>
+  <data name="GlowKeywords" xml:space="preserve"><value>光效 醒目提示 吸附</value></data>
+  <data name="DistancesKeywords" xml:space="preserve"><value>間距 吸附距離 脫離距離 微調</value></data>
+  <data name="CollapseKeywords" xml:space="preserve"><value>摺疊 收合 展開 按兩下 標題列 動畫速度</value></data>
+  <data name="SizeKeywords" xml:space="preserve"><value>尺寸 寬度 高度 預設大小</value></data>
+  <data name="RenameKeywords" xml:space="preserve"><value>群組 名稱 標題 重新命名 管理</value></data>
+  <data name="StartupKeywords" xml:space="preserve"><value>開機 啟動 自動 登入 Windows</value></data>
+  <data name="DiagnosticsKeywords" xml:space="preserve"><value>異常 記錄 傾印 dump WER</value></data>
+  <data name="ConfigKeywords" xml:space="preserve"><value>設定 json 資料夾 路徑 維護</value></data>
+  <data name="ResetKeywords" xml:space="preserve"><value>重設 預設 還原</value></data>
+  <data name="ReadFailed" xml:space="preserve"><value>無法讀取設定</value></data>
+  <data name="SnapSummary" xml:space="preserve"><value>間距 {0} px · 吸附 {1} px · 脫離 {2} px</value></data>
+  <data name="CollapseSummary" xml:space="preserve"><value>已開啟 · 動畫速度 {0}</value></data>
+  <data name="Off" xml:space="preserve"><value>已關閉</value></data>
+  <data name="DumpDescription" xml:space="preserve"><value>在此電腦上為所有使用者保留最近 5 份小型記憶體傾印，可能包含隱私資料。變更需要系統管理員權限。</value></data>
+  <data name="DumpUnavailable" xml:space="preserve"><value>Windows 已有其他傾印設定，或無法讀取設定。</value></data>
+  <data name="DumpLaunchFailed" xml:space="preserve"><value>無法啟動診斷設定程式。</value></data>
+  <data name="DumpUpdateFailed" xml:space="preserve"><value>無法更新 Windows 錯誤報告設定。</value></data>
+  <data name="DumpEnabled" xml:space="preserve"><value>已啟用當機診斷</value></data>
+  <data name="DumpDisabled" xml:space="preserve"><value>已停用當機診斷</value></data>
+  <data name="Cancelled" xml:space="preserve"><value>已取消變更</value></data>
+  <data name="DumpFailed" xml:space="preserve"><value>無法變更當機診斷</value></data>
+  <data name="StartupEnabled" xml:space="preserve"><value>已開啟登入時自動啟動</value></data>
+  <data name="StartupDisabled" xml:space="preserve"><value>已關閉登入時自動啟動</value></data>
+  <data name="StartupRegistered" xml:space="preserve"><value>已透過 Windows 工作排程器註冊目前的可攜版資料夾</value></data>
+  <data name="StartupDescription" xml:space="preserve"><value>登入系統後自動啟動 DeskContainer</value></data>
+  <data name="LegacyStartup" xml:space="preserve"><value>偵測到舊版登錄啟動項目</value></data>
+  <data name="LegacyDescription" xml:space="preserve"><value>建議移轉至 Windows 工作排程器，以便在移動可攜版資料夾後繼續管理啟動設定。</value></data>
+  <data name="Migrate" xml:space="preserve"><value>移轉至工作排程器</value></data>
+  <data name="OtherStartup" xml:space="preserve"><value>登入啟動項目指向其他位置</value></data>
+  <data name="OtherDescription" xml:space="preserve"><value>Windows 登錄的啟動路徑並非目前的可攜版資料夾。</value></data>
+  <data name="UseFolder" xml:space="preserve"><value>切換至目前資料夾</value></data>
+  <data name="RepairTitle" xml:space="preserve"><value>登入工作需要修復</value></data>
+  <data name="RepairDescription" xml:space="preserve"><value>啟動工作已停用，或設定與目前資料夾不符。</value></data>
+  <data name="Repair" xml:space="preserve"><value>立即修復</value></data>
+  <data name="QueryFailed" xml:space="preserve"><value>無法查詢 Windows 登入工作</value></data>
+  <data name="StartupUpdated" xml:space="preserve"><value>已更新啟動項目</value></data>
+  <data name="Located" xml:space="preserve"><value>已在檔案總管中選取設定檔</value></data>
+  <data name="OpenFailed" xml:space="preserve"><value>無法開啟資料夾</value></data>
+  <data name="Restored" xml:space="preserve"><value>已還原所有預設設定</value></data>
+  <data name="Synced" xml:space="preserve"><value>已同步最新桌面群組</value></data>
+  <data name="GroupCount" xml:space="preserve"><value>桌面群組 ({0})</value></data>
+  <data name="GroupsLabel" xml:space="preserve"><value>桌面群組</value></data>
+  <data name="NoGroups" xml:space="preserve"><value>目前沒有桌面群組。</value></data>
+  <data name="GroupsFailed" xml:space="preserve"><value>無法讀取群組</value></data>
+  <data name="ConfirmReset" xml:space="preserve"><value>要還原預設設定嗎？</value></data>
+  <data name="ResetDetails" xml:space="preserve"><value>外觀、版面配置和一般選項（包括語言）將還原為預設值。桌面群組及其名稱會保留。</value></data>
+  <data name="Cancel" xml:space="preserve"><value>取消</value></data>
+  <data name="ItemCount" xml:space="preserve"><value>{0} 個項目</value></data>
+  <data name="RenameLabel" xml:space="preserve"><value>重新命名 {0}</value></data>
+  <data name="Save" xml:space="preserve"><value>儲存</value></data>
+  <data name="MissingName" xml:space="preserve"><value>請輸入群組名稱。</value></data>
+  <data name="Renamed" xml:space="preserve"><value>已重新命名為「{0}」</value></data>
+  <data name="SaveFailed" xml:space="preserve"><value>無法儲存設定</value></data>
+  <data name="OneItem" xml:space="preserve"><value>1 個項目</value></data>
+  <data name="DefaultNotice" xml:space="preserve"><value>這次將使用預設設定。請檢查設定檔。</value></data>
+</root>

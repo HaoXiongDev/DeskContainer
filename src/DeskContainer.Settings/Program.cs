@@ -37,7 +37,7 @@ internal static class Program
         {
             var dispatcher = DispatcherQueue.GetForCurrentThread();
             SynchronizationContext.SetSynchronizationContext(new DispatcherQueueSynchronizationContext(dispatcher));
-            _ = new App(args[0], args[1], owner, parent);
+            _ = new App(args[0], args[1], owner, parent, args is [_, _, _, _, "--general"]);
         });
     }
 

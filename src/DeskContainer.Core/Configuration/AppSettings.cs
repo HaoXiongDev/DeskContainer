@@ -5,6 +5,8 @@ namespace DeskContainer.Core;
 
 public sealed class AppSettings
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SettingsLanguage { get; init; }
     public bool LaunchAtSignIn { get; init; }
     public bool EnableCollapse { get; init; } = true;
     public CollapseAnimationSpeed CollapseAnimationSpeed { get; init; } = CollapseAnimationSpeed.Moderate;
@@ -18,6 +20,7 @@ public sealed class AppSettings
 
     public AppSettings WithGroupTitle(Guid groupId, string title) => new()
     {
+        SettingsLanguage = SettingsLanguage,
         LaunchAtSignIn = LaunchAtSignIn,
         EnableCollapse = EnableCollapse,
         CollapseAnimationSpeed = CollapseAnimationSpeed,

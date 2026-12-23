@@ -464,10 +464,12 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
     {
         if (_settingsProcess is { HasExited: true })
         {
+            bool restart = _settingsProcess.ExitCode == DesktopAppearance.RestartSettingsExitCode;
             _settingsProcess.Dispose();
             CrashDiagnostics.StampDumps();
             _settingsProcess = null;
             SetTransparencyPreview(null);
+            if (restart) OpenSettings(showGeneral: true);
         }
         DateTime writeTime = File.GetLastWriteTimeUtc(Path.Combine(AppContext.BaseDirectory, AppSettingsStore.FileName));
         if (writeTime != _settingsWriteTime)
@@ -775,7 +777,9 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         }
     }
 
-    private void OpenSettings()
+    private void OpenSettings() => OpenSettings(showGeneral: false);
+
+    private void OpenSettings(bool showGeneral)
     {
         if (_settingsProcess is { HasExited: false })
         {
@@ -806,6 +810,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         startInfo.ArgumentList.Add(Path.Combine(_store.DataDirectory, "layout.json"));
         startInfo.ArgumentList.Add(Handle.ToString(System.Globalization.CultureInfo.InvariantCulture));
         startInfo.ArgumentList.Add(Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        if (showGeneral) startInfo.ArgumentList.Add("--general");
         _settingsProcess = Process.Start(startInfo);
     }
 

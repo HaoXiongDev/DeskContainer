@@ -1,0 +1,140 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <data name="WindowTitle" xml:space="preserve"><value>DeskContainer Settings</value></data>
+  <data name="Search.PlaceholderText" xml:space="preserve"><value>Search settings</value></data>
+  <data name="AppearanceNav.Content" xml:space="preserve"><value>Appearance</value></data>
+  <data name="LayoutNav.Content" xml:space="preserve"><value>Layout and snapping</value></data>
+  <data name="GroupsNav.Content" xml:space="preserve"><value>Manage groups</value></data>
+  <data name="GeneralNav.Content" xml:space="preserve"><value>General</value></data>
+  <data name="AppearanceHeading.Text" xml:space="preserve"><value>Appearance</value></data>
+  <data name="Preview.Text" xml:space="preserve"><value>Group preview</value></data>
+  <data name="Workspace.Text" xml:space="preserve"><value>Workspace</value></data>
+  <data name="PreviewCount.Text" xml:space="preserve"><value>3 items</value></data>
+  <data name="Projects.Text" xml:space="preserve"><value>Projects</value></data>
+  <data name="Plan.Text" xml:space="preserve"><value>Plan.docx</value></data>
+  <data name="Image.Text" xml:space="preserve"><value>Shot.png</value></data>
+  <data name="Opacity.Text" xml:space="preserve"><value>Background transparency</value></data>
+  <data name="OpacityDescription.Text" xml:space="preserve"><value>Adjust the transparency of desktop groups</value></data>
+  <data name="OpacityControl.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Background transparency</value></data>
+  <data name="Theme.Text" xml:space="preserve"><value>Theme</value></data>
+  <data name="ThemeDescription.Text" xml:space="preserve"><value>Choose the look of groups and the settings window</value></data>
+  <data name="ThemeControl.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Theme</value></data>
+  <data name="SystemOption.Content" xml:space="preserve"><value>Use system setting</value></data>
+  <data name="Light.Content" xml:space="preserve"><value>Light</value></data>
+  <data name="Dark.Content" xml:space="preserve"><value>Dark</value></data>
+  <data name="IconStyle.Text" xml:space="preserve"><value>Icon style</value></data>
+  <data name="IconDescription.Text" xml:space="preserve"><value>Applies to the desktop and groups. Relief adds subtle depth. Material enhances highlights and shadows.</value></data>
+  <data name="IconStyleControl.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Icon style</value></data>
+  <data name="Native.Content" xml:space="preserve"><value>Original</value></data>
+  <data name="Relief.Content" xml:space="preserve"><value>Relief</value></data>
+  <data name="Material.Content" xml:space="preserve"><value>Material</value></data>
+  <data name="Corner.Text" xml:space="preserve"><value>Corner style</value></data>
+  <data name="CornerDescription.Text" xml:space="preserve"><value>Choose the shape of group corners</value></data>
+  <data name="CornerControl.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Corner style</value></data>
+  <data name="Rounded.Content" xml:space="preserve"><value>Rounded</value></data>
+  <data name="Square.Content" xml:space="preserve"><value>Square</value></data>
+  <data name="LayoutHeading.Text" xml:space="preserve"><value>Layout and snapping</value></data>
+  <data name="Snap.Text" xml:space="preserve"><value>Snap to edges</value></data>
+  <data name="SnapDescription.Text" xml:space="preserve"><value>Align groups with screen edges or other groups as you drag</value></data>
+  <data name="SnapControl.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Snap to edges</value></data>
+  <data name="Glow.Text" xml:space="preserve"><value>Highlight snap edges</value></data>
+  <data name="GlowDescription.Text" xml:space="preserve"><value>Highlight the edge where a group snaps into place</value></data>
+  <data name="GlowControl.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Highlight snap edges</value></data>
+  <data name="Distances.Text" xml:space="preserve"><value>Spacing and snap distances</value></data>
+  <data name="Gap.Text" xml:space="preserve"><value>Group spacing</value></data>
+  <data name="GapControl.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Group spacing</value></data>
+  <data name="SnapDistance.Text" xml:space="preserve"><value>Snap distance</value></data>
+  <data name="SnapDistanceControl.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Snap distance</value></data>
+  <data name="ReleaseDistance.Text" xml:space="preserve"><value>Release distance</value></data>
+  <data name="ReleaseDistanceControl.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Release distance</value></data>
+  <data name="Collapse.Text" xml:space="preserve"><value>Collapse settings</value></data>
+  <data name="DoubleClick.Text" xml:space="preserve"><value>Double-click the title bar to collapse</value></data>
+  <data name="DoubleClickControl.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Double-click the title bar to collapse</value></data>
+  <data name="Speed.Text" xml:space="preserve"><value>Collapse animation speed</value></data>
+  <data name="SpeedControl.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Collapse animation speed</value></data>
+  <data name="Fast.Content" xml:space="preserve"><value>Fast</value></data>
+  <data name="Moderate.Content" xml:space="preserve"><value>Moderate</value></data>
+  <data name="Size.Text" xml:space="preserve"><value>Default size for new groups</value></data>
+  <data name="SizeDescription.Text" xml:space="preserve"><value>Measured in device-independent pixels (DIP)</value></data>
+  <data name="Width.Header" xml:space="preserve"><value>Width</value></data>
+  <data name="Height.Header" xml:space="preserve"><value>Height</value></data>
+  <data name="GroupsHeading.Text" xml:space="preserve"><value>Manage groups</value></data>
+  <data name="Rename.Text" xml:space="preserve"><value>Rename desktop groups</value></data>
+  <data name="Refresh.Content" xml:space="preserve"><value>Refresh</value></data>
+  <data name="GeneralHeading.Text" xml:space="preserve"><value>General</value></data>
+  <data name="Startup.Text" xml:space="preserve"><value>Start automatically when I sign in to Windows</value></data>
+  <data name="StartupControl.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Start automatically when I sign in to Windows</value></data>
+  <data name="Diagnostics.Text" xml:space="preserve"><value>Crash diagnostics</value></data>
+  <data name="DiagnosticsControl.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Crash diagnostics</value></data>
+  <data name="Config.Text" xml:space="preserve"><value>Configuration folder</value></data>
+  <data name="OpenLocation.Content" xml:space="preserve"><value>Open file location</value></data>
+  <data name="Reset.Text" xml:space="preserve"><value>Restore defaults</value></data>
+  <data name="ResetDescription.Text" xml:space="preserve"><value>Keep desktop groups and their names</value></data>
+  <data name="ResetButton.Content" xml:space="preserve"><value>Restore defaults</value></data>
+  <data name="DisplayLanguage.Text" xml:space="preserve"><value>Settings language</value></data>
+  <data name="LanguageControl.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Settings language</value></data>
+  <data name="LanguageDescription.Text" xml:space="preserve"><value>Settings will reopen automatically when the language changes.</value></data>
+  <data name="LanguageKeywords" xml:space="preserve"><value>language display English Chinese simplified traditional 中文</value></data>
+  <data name="OpacityKeywords" xml:space="preserve"><value>transparency preview background opacity</value></data>
+  <data name="ThemeKeywords" xml:space="preserve"><value>appearance light dark automatic system</value></data>
+  <data name="IconStyleKeywords" xml:space="preserve"><value>desktop group original relief material appearance</value></data>
+  <data name="CornerKeywords" xml:space="preserve"><value>rounded square border</value></data>
+  <data name="SnapKeywords" xml:space="preserve"><value>align edges layout snapping</value></data>
+  <data name="GlowKeywords" xml:space="preserve"><value>glow highlight snap</value></data>
+  <data name="DistancesKeywords" xml:space="preserve"><value>gap spacing snap release distance</value></data>
+  <data name="CollapseKeywords" xml:space="preserve"><value>expand double click title bar animation speed</value></data>
+  <data name="SizeKeywords" xml:space="preserve"><value>width height dimensions</value></data>
+  <data name="RenameKeywords" xml:space="preserve"><value>names titles manage</value></data>
+  <data name="StartupKeywords" xml:space="preserve"><value>launch startup login Windows</value></data>
+  <data name="DiagnosticsKeywords" xml:space="preserve"><value>errors logs dumps WER</value></data>
+  <data name="ConfigKeywords" xml:space="preserve"><value>config json path directory</value></data>
+  <data name="ResetKeywords" xml:space="preserve"><value>reset restore defaults</value></data>
+  <data name="ReadFailed" xml:space="preserve"><value>Couldn’t load settings</value></data>
+  <data name="SnapSummary" xml:space="preserve"><value>Gap {0} px · Snap {1} px · Release {2} px</value></data>
+  <data name="CollapseSummary" xml:space="preserve"><value>On · Animation speed: {0}</value></data>
+  <data name="Off" xml:space="preserve"><value>Off</value></data>
+  <data name="DumpDescription" xml:space="preserve"><value>Keep the last 5 small memory dumps on this PC for all users. Dumps may contain private data. Changes require administrator privileges.</value></data>
+  <data name="DumpUnavailable" xml:space="preserve"><value>Windows already has other dump settings, or the settings couldn’t be read.</value></data>
+  <data name="DumpLaunchFailed" xml:space="preserve"><value>Couldn’t start the diagnostics tool.</value></data>
+  <data name="DumpUpdateFailed" xml:space="preserve"><value>Couldn’t update Windows Error Reporting settings.</value></data>
+  <data name="DumpEnabled" xml:space="preserve"><value>Crash diagnostics enabled</value></data>
+  <data name="DumpDisabled" xml:space="preserve"><value>Crash diagnostics disabled</value></data>
+  <data name="Cancelled" xml:space="preserve"><value>Changes canceled</value></data>
+  <data name="DumpFailed" xml:space="preserve"><value>Couldn’t change crash diagnostics</value></data>
+  <data name="StartupEnabled" xml:space="preserve"><value>Start at sign-in enabled</value></data>
+  <data name="StartupDisabled" xml:space="preserve"><value>Start at sign-in disabled</value></data>
+  <data name="StartupRegistered" xml:space="preserve"><value>Windows Task Scheduler starts DeskContainer from this folder</value></data>
+  <data name="StartupDescription" xml:space="preserve"><value>Start DeskContainer when you sign in</value></data>
+  <data name="LegacyStartup" xml:space="preserve"><value>Legacy startup entry found in the registry</value></data>
+  <data name="LegacyDescription" xml:space="preserve"><value>Use Windows Task Scheduler to keep managing startup after moving the portable folder.</value></data>
+  <data name="Migrate" xml:space="preserve"><value>Use Task Scheduler</value></data>
+  <data name="OtherStartup" xml:space="preserve"><value>Startup points to another folder</value></data>
+  <data name="OtherDescription" xml:space="preserve"><value>Windows is set to start DeskContainer from a different folder.</value></data>
+  <data name="UseFolder" xml:space="preserve"><value>Use this folder</value></data>
+  <data name="RepairTitle" xml:space="preserve"><value>The sign-in task needs repair</value></data>
+  <data name="RepairDescription" xml:space="preserve"><value>The startup task is disabled or its settings don’t match this folder.</value></data>
+  <data name="Repair" xml:space="preserve"><value>Repair now</value></data>
+  <data name="QueryFailed" xml:space="preserve"><value>Couldn’t check the Windows sign-in task</value></data>
+  <data name="StartupUpdated" xml:space="preserve"><value>Startup settings updated</value></data>
+  <data name="Located" xml:space="preserve"><value>Configuration file selected in File Explorer</value></data>
+  <data name="OpenFailed" xml:space="preserve"><value>Couldn’t open folder</value></data>
+  <data name="Restored" xml:space="preserve"><value>Default settings restored</value></data>
+  <data name="Synced" xml:space="preserve"><value>Desktop groups refreshed</value></data>
+  <data name="GroupCount" xml:space="preserve"><value>Desktop groups ({0})</value></data>
+  <data name="GroupsLabel" xml:space="preserve"><value>Desktop groups</value></data>
+  <data name="NoGroups" xml:space="preserve"><value>No desktop groups yet.</value></data>
+  <data name="GroupsFailed" xml:space="preserve"><value>Couldn’t load groups</value></data>
+  <data name="ConfirmReset" xml:space="preserve"><value>Restore default settings?</value></data>
+  <data name="ResetDetails" xml:space="preserve"><value>Appearance, layout and general settings, including language, will return to their defaults. Desktop groups and their names will be kept.</value></data>
+  <data name="Cancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="ItemCount" xml:space="preserve"><value>{0} items</value></data>
+  <data name="RenameLabel" xml:space="preserve"><value>Rename {0}</value></data>
+  <data name="Save" xml:space="preserve"><value>Save</value></data>
+  <data name="MissingName" xml:space="preserve"><value>Enter a group name.</value></data>
+  <data name="Renamed" xml:space="preserve"><value>Renamed to “{0}”</value></data>
+  <data name="SaveFailed" xml:space="preserve"><value>Couldn’t save settings</value></data>
+  <data name="OneItem" xml:space="preserve"><value>1 item</value></data>
+  <data name="DefaultNotice" xml:space="preserve"><value>Using default settings for now. Check the configuration file.</value></data>
+</root>

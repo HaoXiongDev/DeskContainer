@@ -8,6 +8,41 @@ namespace DeskContainer.Tests;
 public sealed class AppSettingsTests
 {
     [Theory]
+    [InlineData(null, "zh-CN", "zh-Hans")]
+    [InlineData(null, "zh-SG", "zh-Hans")]
+    [InlineData(null, "zh-Hant-HK", "zh-Hant")]
+    [InlineData(null, "zh-HK", "zh-Hant")]
+    [InlineData(null, "zh-MO", "zh-Hant")]
+    [InlineData(null, "zh-TW", "zh-Hant")]
+    [InlineData(null, "en-GB", "en-US")]
+    [InlineData(null, "ja-JP", "en-US")]
+    [InlineData("zh-Hant", "fr-FR", "zh-Hant")]
+    [InlineData("en-US", "zh-CN", "en-US")]
+    [InlineData("zh-Hans", "zh-TW", "zh-Hans")]
+    [InlineData("unknown", "zh-TW", "zh-Hant")]
+    public void LanguageUsesPreferenceThenWindowsDisplayLanguageThenEnglish(
+        string? preference, string systemLanguage, string expected)
+    {
+        Assert.Equal(expected, SettingsLanguages.Resolve(preference, systemLanguage));
+    }
+
+    [Fact]
+    public void LegacySettingsFollowWindowsAndRenamingPreservesLanguage()
+    {
+        using var workspace = new TestWorkspace();
+        string path = Path.Combine(workspace.Root, AppSettingsStore.FileName);
+        File.WriteAllText(path, "{}");
+        Assert.Null(AppSettingsStore.LoadOrCreate(workspace.Root, out var notice).SettingsLanguage);
+        Assert.Null(notice);
+
+        AppSettingsStore.Update(path, _ => new AppSettings { SettingsLanguage = "zh-Hant" });
+        Assert.Throws<IOException>(() => AppSettingsStore.Update(path, _ => throw new IOException()));
+        AppSettingsStore.Update(path, current => current.WithGroupTitle(Guid.NewGuid(), "Work"));
+        Assert.Equal("zh-Hant", AppSettingsStore.LoadOrCreate(workspace.Root, out notice).SettingsLanguage);
+        Assert.Null(notice);
+    }
+
+    [Theory]
     [InlineData(0, 255)]
     [InlineData(4, 255)]
     [InlineData(60, 114)]

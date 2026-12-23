@@ -4,6 +4,7 @@ namespace DeskContainer.Windows;
 
 public static partial class DesktopAppearance
 {
+    public const int RestartSettingsExitCode = 42;
     public const uint TransparencyPreviewMessage = 0x8006;
     private static bool _darkMenuInitialized;
     private static bool _darkMenuUnavailable;

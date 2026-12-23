@@ -37,6 +37,12 @@ public sealed partial class SettingsWindow : Window
     private bool _dialogOpen;
 
     public SettingsWindow(string configPath, string layoutPath, nint desktopOwner)
+        : this(configPath, layoutPath, desktopOwner,
+            AppSettingsStore.LoadOrCreate(IoPath.GetDirectoryName(configPath)!, out string? notice), notice)
+    {
+    }
+
+    internal SettingsWindow(string configPath, string layoutPath, nint desktopOwner, AppSettings settings, string? notice)
     {
         _configPath = configPath;
         _layoutPath = layoutPath;
@@ -46,29 +52,31 @@ public sealed partial class SettingsWindow : Window
         _transparencySaveTimer = CreateTimer(220, FlushPendingTransparency);
         _snapSaveTimer = CreateTimer(220, FlushPendingSnap);
         _statusHideTimer = CreateTimer(3500, HideStatus);
-        _currentSettings = AppSettingsStore.LoadOrCreate(IoPath.GetDirectoryName(_configPath)!, out string? notice);
+        _currentSettings = settings;
 
         RunSuppressed(InitializeComponent);
+        Title = Strings.Get("WindowTitle");
         RefreshDiagnostics();
         BackgroundTransparency.Maximum = GroupAppearanceSettings.MaximumBackgroundTransparency;
         ConfigPathText.Text = _configPath;
         ToolTipService.SetToolTip(ConfigPathText, _configPath);
         _searchEntries =
         [
-            new("背景透明度", "透明度 预览 背景 半透明", 0, RowOpacity, BackgroundTransparency),
-            new("主题", "主题 外观 浅色 深色 自动 跟随系统", 0, RowTheme, ThemeSelector),
-            new("图标样式", "桌面 分组 原生 重绘 质感 立体 外观", 0, RowIconStyle, IconStyleSelector),
-            new("圆角样式", "圆角 直角 边框", 0, RowCorner, CornerStyleSegmented),
-            new("启用边缘吸附", "吸附 对齐 边缘 布局", 1, RowSnap, SnapEnabled),
-            new("显示吸附光效", "光效 高亮 吸附", 1, GlowRow, GlowEnabled),
-            new("间距与距离微调", "间距 吸附距离 脱离距离 微调", 1, SnapAdvancedExpander, SnapAdvancedExpander),
-            new("折叠设置", "折叠 收起 展开 双击 标题栏 动画速度", 1, CollapseDetailsExpander, CollapseDetailsExpander),
-            new("新建分组默认尺寸", "尺寸 宽度 高度 默认大小", 1, RowSize, GroupWidth),
-            new("桌面分组重命名", "分组 名称 标题 重命名 管理", 2, GroupsCard),
-            new("登录 Windows 时自动启动", "开机 启动 自启 登录 windows", 3, RowAutoStart, LaunchAtSignIn),
-            new("崩溃诊断", "异常 日志 转储 dump WER", 3, RowDiagnostics, CrashEnabled),
-            new("配置文件目录", "配置 json 目录 路径 维护", 3, RowConfig),
-            new("恢复默认设置", "重置 默认 恢复 还原", 3, RowReset),
+            new(Strings.Get("Opacity/Text"), Strings.Get("OpacityKeywords"), 0, RowOpacity, BackgroundTransparency),
+            new(Strings.Get("Theme/Text"), Strings.Get("ThemeKeywords"), 0, RowTheme, ThemeSelector),
+            new(Strings.Get("IconStyle/Text"), Strings.Get("IconStyleKeywords"), 0, RowIconStyle, IconStyleSelector),
+            new(Strings.Get("Corner/Text"), Strings.Get("CornerKeywords"), 0, RowCorner, CornerStyleSegmented),
+            new(Strings.Get("Snap/Text"), Strings.Get("SnapKeywords"), 1, RowSnap, SnapEnabled),
+            new(Strings.Get("Glow/Text"), Strings.Get("GlowKeywords"), 1, GlowRow, GlowEnabled),
+            new(Strings.Get("Distances/Text"), Strings.Get("DistancesKeywords"), 1, SnapAdvancedExpander, SnapAdvancedExpander),
+            new(Strings.Get("Collapse/Text"), Strings.Get("CollapseKeywords"), 1, CollapseDetailsExpander, CollapseDetailsExpander),
+            new(Strings.Get("Size/Text"), Strings.Get("SizeKeywords"), 1, RowSize, GroupWidth),
+            new(Strings.Get("Rename/Text"), Strings.Get("RenameKeywords"), 2, GroupsCard),
+            new(Strings.Get("DisplayLanguage/Text"), Strings.Get("LanguageKeywords"), 3, RowLanguage, LanguageSelector),
+            new(Strings.Get("Startup/Text"), Strings.Get("StartupKeywords"), 3, RowAutoStart, LaunchAtSignIn),
+            new(Strings.Get("Diagnostics/Text"), Strings.Get("DiagnosticsKeywords"), 3, RowDiagnostics, CrashEnabled),
+            new(Strings.Get("Config/Text"), Strings.Get("ConfigKeywords"), 3, RowConfig),
+            new(Strings.Get("Reset/Text"), Strings.Get("ResetKeywords"), 3, RowReset),
         ];
 
         BackgroundTransparency.PointerCaptureLost += (_, _) => FlushPendingTransparency();
@@ -102,7 +110,7 @@ public sealed partial class SettingsWindow : Window
 
         if (notice is not null)
         {
-            ShowStatus("配置读取失败", notice, StatusSeverity.Warning, autoHide: false);
+            ShowStatus(Strings.Get("ReadFailed"), Strings.Get("DefaultNotice"), StatusSeverity.Warning, autoHide: false);
         }
     }
 
@@ -203,6 +211,7 @@ public sealed partial class SettingsWindow : Window
     {
         RunSuppressed(() =>
         {
+            LanguageSelector.SelectedIndex = SettingsLanguages.IndexOf(settings.SettingsLanguage);
             LaunchAtSignIn.IsOn = settings.LaunchAtSignIn;
             SnapEnabled.IsOn = settings.GroupSnap.Enabled;
             GlowEnabled.IsOn = settings.GroupSnap.GlowEnabled;
@@ -236,6 +245,41 @@ public sealed partial class SettingsWindow : Window
         UpdateSnapDependentState();
         UpdateSnapSummary(settings.GroupSnap.GapDip, settings.GroupSnap.SnapDistanceDip, settings.GroupSnap.ReleaseDistanceDip);
         ApplyTheme();
+    }
+
+    internal void ShowGeneral() => Navigation.SelectedItem = Navigation.MenuItems[3];
+
+    private void OnLanguageChanged(object sender, SelectionChangedEventArgs args)
+    {
+        int index = LanguageSelector.SelectedIndex;
+        if (IsSuppressed || index < 0 || index == SettingsLanguages.IndexOf(_currentSettings.SettingsLanguage))
+        {
+            return;
+        }
+
+        if (!TryPersist(current => new AppSettings
+        {
+            SettingsLanguage = SettingsLanguages.At(index),
+            LaunchAtSignIn = current.LaunchAtSignIn,
+            EnableCollapse = current.EnableCollapse,
+            CollapseAnimationSpeed = current.CollapseAnimationSpeed,
+            Appearance = current.Appearance,
+            GroupSnap = current.GroupSnap,
+            NewGroup = current.NewGroup,
+            Groups = current.Groups,
+        }))
+        {
+            RunSuppressed(() => LanguageSelector.SelectedIndex = SettingsLanguages.IndexOf(_currentSettings.SettingsLanguage));
+            return;
+        }
+
+        RestartSettings();
+    }
+
+    private void RestartSettings()
+    {
+        Environment.ExitCode = DesktopAppearance.RestartSettingsExitCode;
+        DispatcherQueue.TryEnqueue(() => Close());
     }
 
     private void OnThemeChanged(object sender, SelectionChangedEventArgs args)
@@ -515,7 +559,7 @@ public sealed partial class SettingsWindow : Window
     }
 
     private void UpdateSnapSummary(int gap, int snapDistance, int releaseDistance) =>
-        SnapSummaryText.Text = $"间距 {gap} px · 吸附 {snapDistance} px · 脱离 {releaseDistance} px";
+        SnapSummaryText.Text = Strings.Format("SnapSummary", gap, snapDistance, releaseDistance);
 
     private void PopulateCollapseSettings(AppSettings settings)
     {
@@ -523,8 +567,8 @@ public sealed partial class SettingsWindow : Window
         CollapseSpeedSegmented.IsEnabled = settings.EnableCollapse;
         CollapseSpeedSegmented.Opacity = settings.EnableCollapse ? 1.0 : 0.48;
         CollapseSpeedSegmented.SelectedIndex = settings.CollapseAnimationSpeed == CollapseAnimationSpeed.Fast ? 0 : 1;
-        string speed = settings.CollapseAnimationSpeed == CollapseAnimationSpeed.Fast ? "快速" : "适中";
-        CollapseSummaryText.Text = settings.EnableCollapse ? $"已开启 · 动画速度 {speed}" : "已关闭";
+        string speed = settings.CollapseAnimationSpeed == CollapseAnimationSpeed.Fast ? Strings.Get("Fast/Content") : Strings.Get("Moderate/Content");
+        CollapseSummaryText.Text = settings.EnableCollapse ? Strings.Format("CollapseSummary", speed) : Strings.Get("Off");
     }
 
     private void OnCollapseEnabledChanged(object? sender, RoutedEventArgs args)
@@ -566,6 +610,7 @@ public sealed partial class SettingsWindow : Window
             Appearance = current.Appearance,
             GroupSnap = current.GroupSnap,
             NewGroup = current.NewGroup,
+            SettingsLanguage = current.SettingsLanguage,
             Groups = current.Groups,
         };
 
@@ -621,8 +666,8 @@ public sealed partial class SettingsWindow : Window
         RunSuppressed(() => CrashEnabled.IsOn = enabled == true);
         CrashEnabled.IsEnabled = enabled.HasValue;
         DiagnosticsDescription.Text = enabled.HasValue
-            ? "为所有用户在本机保存最近 5 份小型转储，可能包含隐私数据。更改需要管理员权限。"
-            : "Windows 已有其他转储配置或无法读取配置。";
+            ? Strings.Get("DumpDescription")
+            : Strings.Get("DumpUnavailable");
         ToolTipService.SetToolTip(CrashEnabled, CrashDiagnostics.Folder);
     }
 
@@ -639,20 +684,20 @@ public sealed partial class SettingsWindow : Window
                 UseShellExecute = true,
                 Verb = "runas",
                 Arguments = enabled ? "--enable-local-dumps" : "--disable-local-dumps",
-            }) ?? throw new InvalidOperationException("无法启动诊断配置程序。");
+            }) ?? throw new InvalidOperationException(Strings.Get("DumpLaunchFailed"));
             await helper.WaitForExitAsync();
             if (helper.ExitCode != 0 || LocalDumps.Enabled != enabled)
-                throw new InvalidOperationException("无法更新 Windows 错误报告配置。");
-            if (enabled) ShowStatus("已启用崩溃诊断", CrashDiagnostics.Folder, StatusSeverity.Success);
-            else ShowHud("已关闭崩溃诊断");
+                throw new InvalidOperationException(Strings.Get("DumpUpdateFailed"));
+            if (enabled) ShowStatus(Strings.Get("DumpEnabled"), CrashDiagnostics.Folder, StatusSeverity.Success);
+            else ShowHud(Strings.Get("DumpDisabled"));
         }
         catch (Win32Exception error) when (error.NativeErrorCode == 1223)
         {
-            ShowHud("已取消更改");
+            ShowHud(Strings.Get("Cancelled"));
         }
         catch (Exception error) when (error is Win32Exception or InvalidOperationException or IOException or UnauthorizedAccessException)
         {
-            ShowStatus("无法更改崩溃诊断", error.Message, StatusSeverity.Error, autoHide: false);
+            ShowStatus(Strings.Get("DumpFailed"), error.Message, StatusSeverity.Error, autoHide: false);
         }
         finally
         {
@@ -686,7 +731,7 @@ public sealed partial class SettingsWindow : Window
 
         if (saved)
         {
-            ShowHud(enabled ? "已开启登录时自动启动" : "已关闭登录时自动启动");
+            ShowHud(enabled ? Strings.Get("StartupEnabled") : Strings.Get("StartupDisabled"));
         }
     }
 
@@ -698,43 +743,43 @@ public sealed partial class SettingsWindow : Window
             switch (registration)
             {
                 case StartupRegistration.CurrentExecutable:
-                    StartupDescription.Text = "已通过 Windows 任务计划程序注册当前便携目录";
+                    StartupDescription.Text = Strings.Get("StartupRegistered");
                     HideStartupStatusBar();
                     break;
                 case StartupRegistration.Missing:
-                    StartupDescription.Text = "登录系统后自动启动 DeskContainer";
+                    StartupDescription.Text = Strings.Get("StartupDescription");
                     HideStartupStatusBar();
                     break;
                 case StartupRegistration.LegacyRegistration:
-                    StartupDescription.Text = "登录系统后自动启动 DeskContainer";
+                    StartupDescription.Text = Strings.Get("StartupDescription");
                     ShowStartupActionBar(
                         StatusSeverity.Informational,
-                        "检测到旧版注册表启动项",
-                        "建议迁移到 Windows 任务计划程序，确保便携目录移动后仍可正常管理。",
-                        "迁移到任务计划");
+                        Strings.Get("LegacyStartup"),
+                        Strings.Get("LegacyDescription"),
+                        Strings.Get("Migrate"));
                     break;
                 case StartupRegistration.OtherExecutable:
-                    StartupDescription.Text = "登录系统后自动启动 DeskContainer";
+                    StartupDescription.Text = Strings.Get("StartupDescription");
                     ShowStartupActionBar(
                         StatusSeverity.Warning,
-                        "登录启动项指向其他位置",
-                        "当前系统注册的启动路径不是此便携目录。",
-                        "切换到当前目录");
+                        Strings.Get("OtherStartup"),
+                        Strings.Get("OtherDescription"),
+                        Strings.Get("UseFolder"));
                     break;
                 case StartupRegistration.NeedsRepair:
-                    StartupDescription.Text = "登录系统后自动启动 DeskContainer";
+                    StartupDescription.Text = Strings.Get("StartupDescription");
                     ShowStartupActionBar(
                         StatusSeverity.Warning,
-                        "登录任务需要修复",
-                        "检测到开机启动任务已停用或配置与当前目录不一致。",
-                        "立即修复");
+                        Strings.Get("RepairTitle"),
+                        Strings.Get("RepairDescription"),
+                        Strings.Get("Repair"));
                     break;
             }
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or SecurityException)
         {
-            StartupDescription.Text = "登录系统后自动启动 DeskContainer";
-            ShowStartupActionBar(StatusSeverity.Error, "无法查询 Windows 登录任务", exception.Message);
+            StartupDescription.Text = Strings.Get("StartupDescription");
+            ShowStartupActionBar(StatusSeverity.Error, Strings.Get("QueryFailed"), exception.Message);
         }
     }
 
@@ -758,7 +803,7 @@ public sealed partial class SettingsWindow : Window
                 (_, _) => SignInStartup.Apply(_startupExecutable, true)))
         {
             RunSuppressed(() => LaunchAtSignIn.IsOn = true);
-            ShowHud("已更新开机启动项");
+            ShowHud(Strings.Get("StartupUpdated"));
         }
 
         RefreshStartupRegistration();
@@ -784,11 +829,11 @@ public sealed partial class SettingsWindow : Window
                 })?.Dispose();
             }
 
-            ShowHud("已在文件资源管理器中定位配置文件");
+            ShowHud(Strings.Get("Located"));
         }
         catch (Exception exception) when (exception is Win32Exception or IOException)
         {
-            ShowStatus("无法打开目录", exception.Message, StatusSeverity.Error, autoHide: false);
+            ShowStatus(Strings.Get("OpenFailed"), exception.Message, StatusSeverity.Error, autoHide: false);
         }
     }
 
@@ -809,6 +854,7 @@ public sealed partial class SettingsWindow : Window
 
             FlushPendingTransparency();
             FlushPendingSnap();
+            bool resetLanguage = _currentSettings.SettingsLanguage is not null;
             if (TryPersist(
                     current => new AppSettings { Groups = new Dictionary<Guid, GroupPreferences>(current.Groups) },
                     (current, updated) => current.LaunchAtSignIn != updated.LaunchAtSignIn
@@ -817,7 +863,8 @@ public sealed partial class SettingsWindow : Window
             {
                 Display(_currentSettings);
                 RefreshStartupRegistration();
-                ShowHud("已恢复所有默认设置");
+                ShowHud(Strings.Get("Restored"));
+                if (resetLanguage) RestartSettings();
             }
         }
         finally
@@ -830,7 +877,7 @@ public sealed partial class SettingsWindow : Window
     {
         CommitPendingGroupEdits();
         LoadGroups(_currentSettings);
-        ShowHud("已同步最新桌面分组");
+        ShowHud(Strings.Get("Synced"));
     }
 
     private void LoadGroups(AppSettings settings)
@@ -840,11 +887,11 @@ public sealed partial class SettingsWindow : Window
             var groups = AppSettingsStore.ReadGroups(_layoutPath);
             _editors.Clear();
             GroupEditors.Children.Clear();
-            GroupsCountHeader.Text = groups.Count > 0 ? $"桌面分组 ({groups.Count})" : "桌面分组";
+            GroupsCountHeader.Text = groups.Count > 0 ? Strings.Format("GroupCount", groups.Count) : Strings.Get("GroupsLabel");
 
             if (groups.Count == 0)
             {
-                GroupEditors.Children.Add(new TextBlock { Text = "暂无桌面分组。", Margin = new Thickness(0, 8, 0, 0) });
+                GroupEditors.Children.Add(new TextBlock { Text = Strings.Get("NoGroups"), Margin = new Thickness(0, 8, 0, 0) });
                 return;
             }
 
@@ -860,7 +907,7 @@ public sealed partial class SettingsWindow : Window
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
         {
-            ShowStatus("无法读取分组", error.Message, StatusSeverity.Warning, autoHide: false);
+            ShowStatus(Strings.Get("GroupsFailed"), error.Message, StatusSeverity.Warning, autoHide: false);
         }
     }
 
@@ -870,10 +917,10 @@ public sealed partial class SettingsWindow : Window
         {
             XamlRoot = RootGrid.XamlRoot,
             RequestedTheme = RootGrid.ActualTheme,
-            Title = "恢复默认设置？",
-            Content = "外观、布局和常规选项将恢复默认值。桌面分组及名称会保留。",
-            PrimaryButtonText = "恢复默认设置",
-            CloseButtonText = "取消",
+            Title = Strings.Get("ConfirmReset"),
+            Content = Strings.Get("ResetDetails"),
+            PrimaryButtonText = Strings.Get("Reset/Text"),
+            CloseButtonText = Strings.Get("Cancel"),
             DefaultButton = ContentDialogButton.Close,
         };
         return await dialog.ShowAsync() == ContentDialogResult.Primary;
@@ -881,11 +928,11 @@ public sealed partial class SettingsWindow : Window
 
     private Border CreateGroupEditorRow(Guid groupId, GroupPreferences original, int itemCount, out GroupEditorRow row)
     {
-        var caption = new TextBlock { Text = $"{itemCount} 项", VerticalAlignment = VerticalAlignment.Center };
+        var caption = new TextBlock { Text = itemCount == 1 ? Strings.Get("OneItem") : Strings.Format("ItemCount", itemCount), VerticalAlignment = VerticalAlignment.Center };
         var input = new TextBox { Text = original.Title, MaxLength = GroupTitleDialog.MaximumLength };
-        AutomationProperties.SetName(input, $"重命名 {original.Title}");
-        var save = new Button { Content = "保存", VerticalAlignment = VerticalAlignment.Center };
-        var error = new TextBlock { Text = "请输入分组名称。", Visibility = Visibility.Collapsed };
+        AutomationProperties.SetName(input, Strings.Format("RenameLabel", original.Title));
+        var save = new Button { Content = Strings.Get("Save"), VerticalAlignment = VerticalAlignment.Center };
+        var error = new TextBlock { Text = Strings.Get("MissingName"), Visibility = Visibility.Collapsed };
         var editor = new GroupEditorRow(input, error, original);
         row = editor;
 
@@ -955,7 +1002,7 @@ public sealed partial class SettingsWindow : Window
             row.Input.Text = trimmed;
             if (showSavedFeedback)
             {
-                ShowHud($"已重命名为「{trimmed}」");
+                ShowHud(Strings.Format("Renamed", trimmed));
             }
 
             return true;
@@ -977,7 +1024,7 @@ public sealed partial class SettingsWindow : Window
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException or SecurityException)
         {
-            ShowStatus("无法保存设置", exception.Message, StatusSeverity.Error, autoHide: false);
+            ShowStatus(Strings.Get("SaveFailed"), exception.Message, StatusSeverity.Error, autoHide: false);
             return false;
         }
     }
@@ -1051,6 +1098,7 @@ public sealed partial class SettingsWindow : Window
             Appearance = current.ResolveAppearance(),
             GroupSnap = current.GroupSnap,
             NewGroup = current.NewGroup,
+            SettingsLanguage = current.SettingsLanguage,
             Groups = current.Groups,
         };
 
@@ -1076,6 +1124,7 @@ public sealed partial class SettingsWindow : Window
             },
             GroupSnap = current.GroupSnap,
             NewGroup = current.NewGroup,
+            SettingsLanguage = current.SettingsLanguage,
             Groups = current.Groups,
         };
     }
@@ -1104,6 +1153,7 @@ public sealed partial class SettingsWindow : Window
                 ReleaseDistanceDip = releaseDistance ?? previous.ReleaseDistanceDip,
             },
             NewGroup = current.NewGroup,
+            SettingsLanguage = current.SettingsLanguage,
             Groups = current.Groups,
         };
     }
@@ -1124,6 +1174,7 @@ public sealed partial class SettingsWindow : Window
                 HeightDip = height ?? previous.HeightDip,
                 CornerStyle = previous.CornerStyle,
             },
+            SettingsLanguage = current.SettingsLanguage,
             Groups = current.Groups,
         };
     }

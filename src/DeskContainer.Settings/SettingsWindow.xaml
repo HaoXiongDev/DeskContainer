@@ -1,4 +1,4 @@
-<Window x:Class="DeskContainer.Settings.SettingsWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="DeskContainer 设置">
+<Window x:Class="DeskContainer.Settings.SettingsWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
   <Grid x:Name="RootGrid" ActualThemeChanged="OnActualThemeChanged">
     <Grid.Resources>
       <ResourceDictionary>
@@ -57,25 +57,25 @@
     </Grid.Resources>
     <NavigationView x:Name="Navigation" IsBackButtonVisible="Collapsed" IsSettingsVisible="False" OpenPaneLength="220" CompactModeThresholdWidth="700" ExpandedModeThresholdWidth="840" SelectionChanged="OnNavigationChanged">
       <NavigationView.AutoSuggestBox>
-        <AutoSuggestBox x:Name="SearchInput" PlaceholderText="搜索设置" QueryIcon="Find" TextChanged="OnSearchTextChanged" QuerySubmitted="OnSearchSubmitted" />
+        <AutoSuggestBox x:Name="SearchInput" x:Uid="Search" QueryIcon="Find" TextChanged="OnSearchTextChanged" QuerySubmitted="OnSearchSubmitted" />
       </NavigationView.AutoSuggestBox>
       <NavigationView.MenuItems>
-        <NavigationViewItem Content="外观" Tag="0">
+        <NavigationViewItem x:Uid="AppearanceNav" Tag="0">
           <NavigationViewItem.Icon>
             <FontIcon Glyph="" />
           </NavigationViewItem.Icon>
         </NavigationViewItem>
-        <NavigationViewItem Content="布局与吸附" Tag="1">
+        <NavigationViewItem x:Uid="LayoutNav" Tag="1">
           <NavigationViewItem.Icon>
             <FontIcon Glyph="" />
           </NavigationViewItem.Icon>
         </NavigationViewItem>
-        <NavigationViewItem Content="分组管理" Tag="2">
+        <NavigationViewItem x:Uid="GroupsNav" Tag="2">
           <NavigationViewItem.Icon>
             <FontIcon Glyph="" />
           </NavigationViewItem.Icon>
         </NavigationViewItem>
-        <NavigationViewItem Content="常规" Tag="3">
+        <NavigationViewItem x:Uid="GeneralNav" Tag="3">
           <NavigationViewItem.Icon>
             <FontIcon Glyph="" />
           </NavigationViewItem.Icon>
@@ -86,10 +86,10 @@
         <ScrollViewer x:Name="ContentScroll" Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
           <Grid MaxWidth="920" Margin="24,24,24,32">
             <StackPanel x:Name="AppearancePage" Spacing="8" Visibility="Collapsed">
-              <TextBlock Text="外观" Style="{StaticResource TitleTextBlockStyle}" Margin="0,0,0,14" />
+              <TextBlock x:Uid="AppearanceHeading" Style="{StaticResource TitleTextBlockStyle}" Margin="0,0,0,14" />
               <Border Style="{StaticResource SettingCard}">
                 <StackPanel Spacing="12">
-                  <TextBlock Text="分组预览" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                  <TextBlock x:Uid="Preview" Style="{StaticResource BodyStrongTextBlockStyle}" />
                   <Grid MinHeight="190">
                     <Border CornerRadius="6" Background="{ThemeResource PreviewWallpaperBase}" />
                     <Border CornerRadius="6" Background="{ThemeResource PreviewWallpaperGlow1}" />
@@ -99,15 +99,15 @@
                       <StackPanel>
                         <Border x:Name="CurrentPreviewHeader" Padding="12,8">
                           <Grid ColumnDefinitions="*,Auto">
-                            <TextBlock x:Name="PreviewTitle" Text="工作区" FontWeight="SemiBold" />
-                            <TextBlock x:Name="PreviewCount" Grid.Column="1" Text="3 项" FontSize="12" />
+                            <TextBlock x:Name="PreviewTitle" x:Uid="Workspace" FontWeight="SemiBold" />
+                            <TextBlock x:Name="PreviewCount" Grid.Column="1" x:Uid="PreviewCount" FontSize="12" />
                           </Grid>
                         </Border>
                         <Border x:Name="CurrentPreviewBody" Padding="16">
                           <StackPanel Orientation="Horizontal" Spacing="22" HorizontalAlignment="Center">
-                            <StackPanel Spacing="5"><SymbolIcon Symbol="Folder" /><TextBlock Text="项目资料" FontSize="12" /></StackPanel>
-                            <StackPanel Spacing="5"><SymbolIcon Symbol="Document" /><TextBlock Text="计划.docx" FontSize="12" /></StackPanel>
-                            <StackPanel Spacing="5"><SymbolIcon Symbol="Pictures" /><TextBlock Text="截图.png" FontSize="12" /></StackPanel>
+                            <StackPanel Spacing="5"><SymbolIcon Symbol="Folder" /><TextBlock x:Uid="Projects" FontSize="12" /></StackPanel>
+                            <StackPanel Spacing="5"><SymbolIcon Symbol="Document" /><TextBlock x:Uid="Plan" FontSize="12" /></StackPanel>
+                            <StackPanel Spacing="5"><SymbolIcon Symbol="Pictures" /><TextBlock x:Uid="Image" FontSize="12" /></StackPanel>
                           </StackPanel>
                         </Border>
                       </StackPanel>
@@ -118,11 +118,11 @@
               <Border x:Name="RowOpacity" Style="{StaticResource SettingCard}">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
                   <StackPanel VerticalAlignment="Center" Spacing="3">
-                    <TextBlock Text="背景透明度" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
-                    <TextBlock Text="调整桌面分组的透明度" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                    <TextBlock x:Uid="Opacity" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                    <TextBlock x:Uid="OpacityDescription" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                   </StackPanel>
                   <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                    <Slider x:Name="BackgroundTransparency" AutomationProperties.Name="背景透明度" Width="132" Maximum="100" StepFrequency="1" ValueChanged="OnTransparencyChanged" />
+                    <Slider x:Name="BackgroundTransparency" x:Uid="OpacityControl" Width="132" Maximum="100" StepFrequency="1" ValueChanged="OnTransparencyChanged" />
                     <TextBlock x:Name="TransparencyValue" Width="50" VerticalAlignment="Center" />
                   </StackPanel>
                 </Grid>
@@ -130,14 +130,14 @@
               <Border x:Name="RowTheme" Style="{StaticResource SettingCard}">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
                   <StackPanel VerticalAlignment="Center" Spacing="3">
-                    <TextBlock Text="主题" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
-                    <TextBlock Text="设置分组和设置窗口的外观" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                    <TextBlock x:Uid="Theme" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                    <TextBlock x:Uid="ThemeDescription" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                   </StackPanel>
                   <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                    <ComboBox x:Name="ThemeSelector" AutomationProperties.Name="主题" MinWidth="128" SelectionChanged="OnThemeChanged">
-                      <ComboBoxItem Content="跟随系统" />
-                      <ComboBoxItem Content="浅色" />
-                      <ComboBoxItem Content="深色" />
+                    <ComboBox x:Name="ThemeSelector" x:Uid="ThemeControl" MinWidth="128" SelectionChanged="OnThemeChanged">
+                      <ComboBoxItem x:Uid="SystemOption" />
+                      <ComboBoxItem x:Uid="Light" />
+                      <ComboBoxItem x:Uid="Dark" />
                     </ComboBox>
                   </StackPanel>
                 </Grid>
@@ -145,59 +145,59 @@
               <Border x:Name="RowIconStyle" Style="{StaticResource SettingCard}">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
                   <StackPanel VerticalAlignment="Center" Spacing="3">
-                    <TextBlock Text="图标样式" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
-                    <TextBlock Text="桌面和分组共用。重绘添加轻微浮雕，质感加强高光和阴影。" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                    <TextBlock x:Uid="IconStyle" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                    <TextBlock x:Uid="IconDescription" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                   </StackPanel>
-                  <ComboBox Grid.Column="1" x:Name="IconStyleSelector" AutomationProperties.Name="图标样式" MinWidth="128" VerticalAlignment="Center" SelectionChanged="OnIconStyleChanged">
-                    <ComboBoxItem Content="原生" />
-                    <ComboBoxItem Content="重绘" />
-                    <ComboBoxItem Content="质感" />
+                  <ComboBox Grid.Column="1" x:Name="IconStyleSelector" x:Uid="IconStyleControl" MinWidth="128" VerticalAlignment="Center" SelectionChanged="OnIconStyleChanged">
+                    <ComboBoxItem x:Uid="Native" />
+                    <ComboBoxItem x:Uid="Relief" />
+                    <ComboBoxItem x:Uid="Material" />
                   </ComboBox>
                 </Grid>
               </Border>
               <Border x:Name="RowCorner" Style="{StaticResource SettingCard}">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
                   <StackPanel VerticalAlignment="Center" Spacing="3">
-                    <TextBlock Text="圆角样式" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
-                    <TextBlock Text="设置桌面分组边角" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                    <TextBlock x:Uid="Corner" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                    <TextBlock x:Uid="CornerDescription" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                   </StackPanel>
                   <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                    <ComboBox x:Name="CornerStyleSegmented" AutomationProperties.Name="圆角样式" MinWidth="128" SelectionChanged="OnCornerStyleChanged">
-                      <ComboBoxItem Content="圆角" />
-                      <ComboBoxItem Content="直角" />
+                    <ComboBox x:Name="CornerStyleSegmented" x:Uid="CornerControl" MinWidth="128" SelectionChanged="OnCornerStyleChanged">
+                      <ComboBoxItem x:Uid="Rounded" />
+                      <ComboBoxItem x:Uid="Square" />
                     </ComboBox>
                   </StackPanel>
                 </Grid>
               </Border>
             </StackPanel>
             <StackPanel x:Name="LayoutPage" Spacing="8" Visibility="Collapsed">
-              <TextBlock Text="布局与吸附" Style="{StaticResource TitleTextBlockStyle}" Margin="0,0,0,14" />
+              <TextBlock x:Uid="LayoutHeading" Style="{StaticResource TitleTextBlockStyle}" Margin="0,0,0,14" />
               <Border x:Name="RowSnap" Style="{StaticResource SettingCard}">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
                   <StackPanel VerticalAlignment="Center" Spacing="3">
-                    <TextBlock Text="启用边缘吸附" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
-                    <TextBlock Text="拖动分组时与屏幕边缘或其他分组对齐" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                    <TextBlock x:Uid="Snap" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                    <TextBlock x:Uid="SnapDescription" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                   </StackPanel>
                   <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                    <ToggleSwitch x:Name="SnapEnabled" AutomationProperties.Name="启用边缘吸附" Toggled="OnSnapEnabledToggled" />
+                    <ToggleSwitch x:Name="SnapEnabled" x:Uid="SnapControl" Toggled="OnSnapEnabledToggled" />
                   </StackPanel>
                 </Grid>
               </Border>
               <Border x:Name="GlowRow" Style="{StaticResource SettingCard}">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
                   <StackPanel VerticalAlignment="Center" Spacing="3">
-                    <TextBlock Text="显示吸附光效" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
-                    <TextBlock Text="在吸附边缘显示高亮" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                    <TextBlock x:Uid="Glow" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                    <TextBlock x:Uid="GlowDescription" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                   </StackPanel>
                   <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                    <ToggleSwitch x:Name="GlowEnabled" AutomationProperties.Name="显示吸附光效" Toggled="OnGlowEnabledToggled" />
+                    <ToggleSwitch x:Name="GlowEnabled" x:Uid="GlowControl" Toggled="OnGlowEnabledToggled" />
                   </StackPanel>
                 </Grid>
               </Border>
               <Expander x:Name="SnapAdvancedExpander" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
                 <Expander.Header>
                   <StackPanel Spacing="3">
-                    <TextBlock Text="间距与距离微调" />
+                    <TextBlock x:Uid="Distances" />
                     <TextBlock x:Name="SnapSummaryText" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" />
                   </StackPanel>
                 </Expander.Header>
@@ -205,10 +205,10 @@
                   <Border Style="{StaticResource SettingCard}">
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
                       <StackPanel VerticalAlignment="Center" Spacing="3">
-                        <TextBlock Text="分组间距" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                        <TextBlock x:Uid="Gap" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
                       </StackPanel>
                       <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                        <Slider x:Name="SnapGap" AutomationProperties.Name="分组间距" Width="132" Maximum="32" StepFrequency="1" ValueChanged="OnSnapSliderChanged" />
+                        <Slider x:Name="SnapGap" x:Uid="GapControl" Width="132" Maximum="32" StepFrequency="1" ValueChanged="OnSnapSliderChanged" />
                         <TextBlock x:Name="SnapGapValue" Width="50" VerticalAlignment="Center" />
                       </StackPanel>
                     </Grid>
@@ -216,10 +216,10 @@
                   <Border Style="{StaticResource SettingCard}">
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
                       <StackPanel VerticalAlignment="Center" Spacing="3">
-                        <TextBlock Text="吸附距离" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                        <TextBlock x:Uid="SnapDistance" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
                       </StackPanel>
                       <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                        <Slider x:Name="SnapDistance" AutomationProperties.Name="吸附距离" Width="132" Maximum="40" StepFrequency="1" ValueChanged="OnSnapSliderChanged" />
+                        <Slider x:Name="SnapDistance" x:Uid="SnapDistanceControl" Width="132" Maximum="40" StepFrequency="1" ValueChanged="OnSnapSliderChanged" />
                         <TextBlock x:Name="SnapDistanceValue" Width="50" VerticalAlignment="Center" />
                       </StackPanel>
                     </Grid>
@@ -227,10 +227,10 @@
                   <Border Style="{StaticResource SettingCard}">
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
                       <StackPanel VerticalAlignment="Center" Spacing="3">
-                        <TextBlock Text="脱离距离" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                        <TextBlock x:Uid="ReleaseDistance" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
                       </StackPanel>
                       <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                        <Slider x:Name="ReleaseDistance" AutomationProperties.Name="脱离距离" Width="132" Maximum="60" StepFrequency="1" ValueChanged="OnSnapSliderChanged" />
+                        <Slider x:Name="ReleaseDistance" x:Uid="ReleaseDistanceControl" Width="132" Maximum="60" StepFrequency="1" ValueChanged="OnSnapSliderChanged" />
                         <TextBlock x:Name="ReleaseDistanceValue" Width="50" VerticalAlignment="Center" />
                       </StackPanel>
                     </Grid>
@@ -240,7 +240,7 @@
               <Expander x:Name="CollapseDetailsExpander" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
                 <Expander.Header>
                   <StackPanel Spacing="3">
-                    <TextBlock Text="折叠设置" />
+                    <TextBlock x:Uid="Collapse" />
                     <TextBlock x:Name="CollapseSummaryText" Style="{StaticResource CaptionTextBlockStyle}" />
                   </StackPanel>
                 </Expander.Header>
@@ -248,22 +248,22 @@
                   <Border Style="{StaticResource SettingCard}">
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
                       <StackPanel VerticalAlignment="Center" Spacing="3">
-                        <TextBlock Text="双击标题栏折叠" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                        <TextBlock x:Uid="DoubleClick" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
                       </StackPanel>
                       <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                        <ToggleSwitch x:Name="CollapseEnabled" AutomationProperties.Name="双击标题栏折叠" Toggled="OnCollapseEnabledChanged" />
+                        <ToggleSwitch x:Name="CollapseEnabled" x:Uid="DoubleClickControl" Toggled="OnCollapseEnabledChanged" />
                       </StackPanel>
                     </Grid>
                   </Border>
                   <Border Style="{StaticResource SettingCard}">
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
                       <StackPanel VerticalAlignment="Center" Spacing="3">
-                        <TextBlock Text="折叠动画速度" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                        <TextBlock x:Uid="Speed" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
                       </StackPanel>
                       <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                        <ComboBox x:Name="CollapseSpeedSegmented" AutomationProperties.Name="折叠动画速度" MinWidth="128" SelectionChanged="OnCollapseSpeedChanged">
-                          <ComboBoxItem Content="快速" />
-                          <ComboBoxItem Content="适中" />
+                        <ComboBox x:Name="CollapseSpeedSegmented" x:Uid="SpeedControl" MinWidth="128" SelectionChanged="OnCollapseSpeedChanged">
+                          <ComboBoxItem x:Uid="Fast" />
+                          <ComboBoxItem x:Uid="Moderate" />
                         </ComboBox>
                       </StackPanel>
                     </Grid>
@@ -273,41 +273,55 @@
               <Border x:Name="RowSize" Style="{StaticResource SettingCard}">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
                   <StackPanel VerticalAlignment="Center" Spacing="3">
-                    <TextBlock Text="新建分组默认尺寸" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
-                    <TextBlock Text="单位为有效像素（DIP）" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                    <TextBlock x:Uid="Size" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                    <TextBlock x:Uid="SizeDescription" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                   </StackPanel>
                   <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                    <NumberBox x:Name="GroupWidth" Header="宽度" Width="102" Minimum="140" Maximum="10000" ValueChanged="OnNewGroupSizeChanged" LostFocus="OnNumberBoxLostFocus" />
-                    <NumberBox x:Name="GroupHeight" Header="高度" Width="102" Minimum="100" Maximum="10000" ValueChanged="OnNewGroupSizeChanged" LostFocus="OnNumberBoxLostFocus" />
+                    <NumberBox x:Name="GroupWidth" x:Uid="Width" Width="102" Minimum="140" Maximum="10000" ValueChanged="OnNewGroupSizeChanged" LostFocus="OnNumberBoxLostFocus" />
+                    <NumberBox x:Name="GroupHeight" x:Uid="Height" Width="102" Minimum="100" Maximum="10000" ValueChanged="OnNewGroupSizeChanged" LostFocus="OnNumberBoxLostFocus" />
                   </StackPanel>
                 </Grid>
               </Border>
             </StackPanel>
             <StackPanel x:Name="GroupsPage" Spacing="8" Visibility="Collapsed">
-              <TextBlock Text="分组管理" Style="{StaticResource TitleTextBlockStyle}" Margin="0,0,0,14" />
+              <TextBlock x:Uid="GroupsHeading" Style="{StaticResource TitleTextBlockStyle}" Margin="0,0,0,14" />
               <Border x:Name="GroupsCard" Style="{StaticResource SettingCard}">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
                   <StackPanel VerticalAlignment="Center" Spacing="3">
-                    <TextBlock Text="桌面分组重命名" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                    <TextBlock x:Uid="Rename" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
                     <TextBlock x:Name="GroupsCountHeader" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                   </StackPanel>
                   <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                    <Button Content="刷新" Click="OnRefreshGroups" />
+                    <Button x:Uid="Refresh" Click="OnRefreshGroups" />
                   </StackPanel>
                 </Grid>
               </Border>
               <StackPanel x:Name="GroupEditors" Spacing="6" />
             </StackPanel>
             <StackPanel x:Name="GeneralPage" Spacing="8" Visibility="Collapsed">
-              <TextBlock Text="常规" Style="{StaticResource TitleTextBlockStyle}" Margin="0,0,0,14" />
+              <TextBlock x:Uid="GeneralHeading" Style="{StaticResource TitleTextBlockStyle}" Margin="0,0,0,14" />
+              <Border x:Name="RowLanguage" Style="{StaticResource SettingCard}">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+                  <StackPanel VerticalAlignment="Center" Spacing="3">
+                    <TextBlock x:Uid="DisplayLanguage" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                    <TextBlock x:Uid="LanguageDescription" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                  </StackPanel>
+                  <ComboBox x:Name="LanguageSelector" x:Uid="LanguageControl" Grid.Column="1" MinWidth="156" VerticalAlignment="Center" SelectionChanged="OnLanguageChanged">
+                    <ComboBoxItem x:Uid="SystemOption" />
+                    <ComboBoxItem Content="简体中文" />
+                    <ComboBoxItem Content="繁體中文" />
+                    <ComboBoxItem Content="English" />
+                  </ComboBox>
+                </Grid>
+              </Border>
               <Border x:Name="RowAutoStart" Style="{StaticResource SettingCard}">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
                   <StackPanel VerticalAlignment="Center" Spacing="3">
-                    <TextBlock Text="登录 Windows 时自动启动" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                    <TextBlock x:Uid="Startup" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
                     <TextBlock x:Name="StartupDescription" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                   </StackPanel>
                   <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                    <ToggleSwitch x:Name="LaunchAtSignIn" AutomationProperties.Name="登录 Windows 时自动启动" Toggled="OnLaunchAtSignInToggled" />
+                    <ToggleSwitch x:Name="LaunchAtSignIn" x:Uid="StartupControl" Toggled="OnLaunchAtSignInToggled" />
                   </StackPanel>
                 </Grid>
               </Border>
@@ -319,31 +333,31 @@
               <Border x:Name="RowDiagnostics" Style="{StaticResource SettingCard}">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
                   <StackPanel VerticalAlignment="Center" Spacing="3">
-                    <TextBlock Text="崩溃诊断" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                    <TextBlock x:Uid="Diagnostics" Style="{StaticResource BodyStrongTextBlockStyle}" />
                     <TextBlock x:Name="DiagnosticsDescription" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                   </StackPanel>
-                  <ToggleSwitch Grid.Column="1" x:Name="CrashEnabled" VerticalAlignment="Center" AutomationProperties.Name="崩溃诊断" Toggled="OnCrashToggled" />
+                  <ToggleSwitch Grid.Column="1" x:Name="CrashEnabled" VerticalAlignment="Center" x:Uid="DiagnosticsControl" Toggled="OnCrashToggled" />
                 </Grid>
               </Border>
               <Border x:Name="RowConfig" Style="{StaticResource SettingCard}">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
                   <StackPanel VerticalAlignment="Center" Spacing="3">
-                    <TextBlock Text="配置文件目录" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                    <TextBlock x:Uid="Config" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
                     <TextBlock x:Name="ConfigPathText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                   </StackPanel>
                   <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                    <Button Content="打开文件位置" Click="OnOpenConfigFolder" />
+                    <Button x:Uid="OpenLocation" Click="OnOpenConfigFolder" />
                   </StackPanel>
                 </Grid>
               </Border>
               <Border x:Name="RowReset" Style="{StaticResource SettingCard}">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
                   <StackPanel VerticalAlignment="Center" Spacing="3">
-                    <TextBlock Text="恢复默认设置" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
-                    <TextBlock Text="保留桌面分组和分组名称" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                    <TextBlock x:Uid="Reset" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                    <TextBlock x:Uid="ResetDescription" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                   </StackPanel>
                   <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                    <Button Content="恢复默认设置" Click="OnResetRequested" />
+                    <Button x:Uid="ResetButton" Click="OnResetRequested" />
                   </StackPanel>
                 </Grid>
               </Border>
