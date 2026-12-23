@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -6,20 +7,31 @@ namespace DeskContainer.Windows;
 
 public sealed class NativeWindow : IDisposable
 {
-    private static readonly Dictionary<nint, NativeWindow> Windows = [];
+    private static readonly ConcurrentDictionary<nint, NativeWindow> Windows = new();
+    private static readonly Lock RegistrationLock = new();
     private static bool _registered;
     private readonly Func<uint, nuint, nint, nint?> _procedure;
     private readonly Action<Exception> _reportFailure;
     public static nint ApplicationIcon { get; } = LoadApplicationIcon();
     public nint Handle { get; }
 
-    public unsafe NativeWindow(string title, uint style, uint extendedStyle, Win32.Rect bounds,
+    public NativeWindow(string title, uint style, uint extendedStyle, Win32.Rect bounds,
         nint owner, Func<uint, nuint, nint, nint?> procedure, Action<Exception> reportFailure)
     {
         _procedure = procedure;
         _reportFailure = reportFailure;
-        if (!_registered)
+        EnsureWindowClassRegistered();
+        Handle = Win32.CreateWindowEx(extendedStyle, "DeskContainer.Window", title, style,
+            bounds.Left, bounds.Top, bounds.Width, bounds.Height, owner, 0, Win32.GetModuleHandle(null), 0);
+        if (Handle == 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
+        Windows[Handle] = this;
+    }
+
+    private static unsafe void EnsureWindowClassRegistered()
+    {
+        lock (RegistrationLock)
         {
+            if (_registered) return;
             fixed (char* name = "DeskContainer.Window")
             {
                 var cls = new Win32.WindowClass
@@ -32,10 +44,6 @@ public sealed class NativeWindow : IDisposable
             }
             _registered = true;
         }
-        Handle = Win32.CreateWindowEx(extendedStyle, "DeskContainer.Window", title, style,
-            bounds.Left, bounds.Top, bounds.Width, bounds.Height, owner, 0, Win32.GetModuleHandle(null), 0);
-        if (Handle == 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
-        Windows.Add(Handle, this);
     }
 
     private static nint LoadApplicationIcon()
@@ -93,13 +101,14 @@ public sealed class NativeWindow : IDisposable
     public void Dispose()
     {
         Win32.DestroyWindow(Handle);
-        Windows.Remove(Handle);
+        // Another thread may already own a recycled HWND after DestroyWindow returns.
+        Windows.TryRemove(new KeyValuePair<nint, NativeWindow>(Handle, this));
     }
 }
 
 public sealed class WindowSynchronizationContext(nint window, uint dispatchMessage) : SynchronizationContext
 {
-    private readonly System.Collections.Concurrent.ConcurrentQueue<(SendOrPostCallback Callback, object? State)> _pending = new();
+    private readonly ConcurrentQueue<(SendOrPostCallback Callback, object? State)> _pending = new();
     public override void Post(SendOrPostCallback callback, object? state)
     {
         _pending.Enqueue((callback, state));
