@@ -45,6 +45,7 @@ public sealed unsafe partial class DesktopShellMenu : IDisposable
     internal static readonly Guid InterfaceId = typeof(IShellContextMenu).GUID;
     private readonly IShellContextMenu _context;
     private readonly bool _background;
+    public bool UsesDesktopView => _background && _createBitmapSource is not null;
 
     internal DesktopShellMenu(nint context, bool background, Func<DesktopShellMenu?>? createBitmapSource = null)
     {
@@ -154,6 +155,46 @@ public sealed unsafe partial class DesktopShellMenu : IDisposable
         return false;
     }
 
+    public bool IsPaste(nint menu, uint command)
+    {
+        if (string.Equals(ReadVerb(command), "paste", StringComparison.OrdinalIgnoreCase)) return true;
+        for (int i = 0; i < GetMenuItemCount(menu); i++)
+            if (GetMenuItemID(menu, i) == command)
+                return NormalizedLabel(menu, i) is "Paste" or "粘贴" or "貼上";
+        return false;
+    }
+
+    public bool TryInvokeUndo(nint owner)
+    {
+        if (!UsesDesktopView) return false;
+        nint menu = Win32.CreatePopupMenu();
+        if (menu == 0) return false;
+        try
+        {
+            Populate(menu);
+            uint command = FindUndo(menu);
+            if (command == 0) return false;
+            InvokeCore(owner, (nint)(command - First), (nint)(command - First), null);
+            return true;
+        }
+        finally { Win32.DestroyMenu(menu); }
+    }
+
+    internal uint FindUndo(nint menu)
+    {
+        // The desktop view can omit canonical verbs. Match the Shell accelerator, never a fixed ID.
+        for (int i = 0; i < GetMenuItemCount(menu); i++)
+        {
+            uint id = GetMenuItemID(menu, i);
+            if (id is < First or > Last) continue;
+            if (!Label(menu, i).EndsWith("\tCtrl+Z", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(ReadVerb(id), "undo", StringComparison.OrdinalIgnoreCase)) continue;
+            var info = new MenuItemInfo { Size = (uint)sizeof(MenuItemInfo), Mask = 1 }; // MIIM_STATE
+            if (GetMenuItemInfo(menu, (uint)i, 1, ref info) != 0 && (info.State & 3) == 0) return id;
+        }
+        return 0;
+    }
+
     public void RemoveLayoutCommands(nint menu)
     {
         for (int i = GetMenuItemCount(menu) - 1; i >= 0; i--)
@@ -199,11 +240,14 @@ public sealed unsafe partial class DesktopShellMenu : IDisposable
         return false;
     }
 
-    private static string NormalizedLabel(nint menu, int index)
+    private static string NormalizedLabel(nint menu, int index) =>
+        Label(menu, index).Replace("&", "").Split('(', '\t')[0].Trim();
+
+    private static string Label(nint menu, int index)
     {
         char* text = stackalloc char[256];
         int copied = GetMenuString(menu, (uint)index, text, 256, 0x400);
-        return new string(text, 0, copied).Replace("&", "").Split('(', '\t')[0].Trim();
+        return new string(text, 0, copied);
     }
 
     public void Dispose()

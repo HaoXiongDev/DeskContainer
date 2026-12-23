@@ -221,6 +221,14 @@ public sealed partial class GroupTabInteractionTests
 
         actions.ClientAnimationsEnabled = true;
         second.ConfigureCollapse(true, CollapseAnimationSpeed.Moderate);
+        // WM_NCHITTEST must follow the same corner radius as the visible card, even with collapse enabled.
+        nint corner = (second.Bounds.Top << 16) | (second.Bounds.Left & 0xffff);
+        foreach (var style in new[] { GroupCornerStyle.Square, GroupCornerStyle.Small, GroupCornerStyle.Square })
+        {
+            second.SetAppearance(new() { CornerStyle = style }, true);
+            Win32.SendMessage(second.Handle, 0x000F, 0, 0); // Paint the hidden test window.
+            Assert.Equal(style == GroupCornerStyle.Square ? 1 : -1, Win32.SendMessage(second.Handle, 0x0084, 0, corner));
+        }
         var blankHeader = new Win32.Point(Scale(220), Scale(20));
         Mouse(second, 0x0201, blankHeader);
         Mouse(second, 0x0202, blankHeader);

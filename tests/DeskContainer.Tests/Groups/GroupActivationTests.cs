@@ -18,6 +18,9 @@ public sealed class GroupActivationTests
         Assert.Equal(FileCommand.CopyPaths, ApplicationHost.ResolveFileKey(0x43, true, true));
         Assert.Equal(FileCommand.Cut, ApplicationHost.ResolveFileKey(0x58, true, false));
         Assert.Equal(FileCommand.Paste, ApplicationHost.ResolveFileKey(0x56, true, false));
+        Assert.Equal(FileCommand.Undo, ApplicationHost.ResolveFileKey(0x5A, true, false));
+        Assert.Equal(FileCommand.None, ApplicationHost.ResolveFileKey(0x5A, true, true));
+        Assert.Equal(FileCommand.None, ApplicationHost.ResolveFileKey(0x5A, false, false));
         Assert.Equal(FileCommand.None, ApplicationHost.ResolveFileKey(0x56, false, false));
         Assert.Equal(FileCommand.Rename, ApplicationHost.ResolveFileKey(0x71, false, false));
         Assert.Equal(FileCommand.NewFolder, ApplicationHost.ResolveFileKey(0x4E, true, true));

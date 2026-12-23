@@ -48,6 +48,8 @@ Core 和 Windows 独立编译。App 在 [LayoutCoordinates](../src/DeskContainer
 
 主 STA 处理窗口和 OLE 消息。独立 Shell STA 创建、使用和释放主进程的 Shell 会话，负责枚举、图标提取和系统打开操作。恢复进程在自己的 STA 持有独立会话。 [ShellDispatcher](../src/DeskContainer.App/Desktop/ShellDispatcher.cs) · [Program](../src/DeskContainer.App/Program.cs)
 
+Explorer 的桌面快照是图标来源。DeskContainer 保存图标的位置和分组引用，已有桌面图标跨区域移动只更新布局。桌面粘贴和创建快捷方式由目标文件夹的 Shell `IDropTarget` 接收 OLE 数据对象，菜单也向目标查询可用操作。需要确认文件移动结果或获取分组粘贴后的实际路径时，使用 Shell `IFileOperation`。虚拟文件的内容始终由 Shell 向数据源请求，分组仅用文件名元数据匹配新增桌面项。无法确认归属时保留在散落区。
+
 ### 分组渲染
 
 桌面和分组由 Microsoft.UI.Composition 的视觉树绘制。Win32 顶层窗口管理栈序、输入和裁切，禁用输入的 ContentIsland 子窗口承载视觉树。Win2D 绘制图标、文字和拖放图像，散落图标逐项缓存绘制内容。隐藏 Explorer 图标之前等待合成提交完成。Shell 项目、文件操作和拖放仍使用 Shell COM 与 OLE。 [桌面窗口](../src/DeskContainer.Windows/Rendering/DesktopSurfaceWindow.cs) · [分组绘制](../src/DeskContainer.App/Groups/Window/GroupCompositionFrame.cs)

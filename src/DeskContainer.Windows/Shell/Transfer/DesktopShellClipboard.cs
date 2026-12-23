@@ -7,7 +7,10 @@ public sealed unsafe partial class DesktopShellClipboard : IDisposable
 {
     private static readonly ushort PreferredEffect = (ushort)RegisterClipboardFormat("Preferred DropEffect");
     private static readonly uint ShellIdList = RegisterClipboardFormat("Shell IDList Array");
+    private static readonly ushort Descriptor = (ushort)RegisterClipboardFormat("FileGroupDescriptorW");
+
     private nint _owned;
+    private uint _ownedEffect;
     public bool IsCurrent => _owned != 0 && OleIsCurrentClipboard(_owned) == 0;
     public static bool HasFilePaths => IsClipboardFormatAvailable(15) != 0 || IsClipboardFormatAvailable(ShellIdList) != 0;
 
@@ -49,6 +52,7 @@ public sealed unsafe partial class DesktopShellClipboard : IDisposable
             ComVtbl.QueryInterface(data, new Guid("0000010E-0000-0000-C000-000000000046"), out nint owned);
             ComVtbl.Release(_owned);
             _owned = owned;
+            _ownedEffect = cut ? Move : Copy;
         }
         finally { if (memory != 0) GlobalFree(memory); }
     }
@@ -77,55 +81,152 @@ public sealed unsafe partial class DesktopShellClipboard : IDisposable
         finally { if (memory != 0) GlobalFree(memory); }
     }
 
-    public bool PasteFiles(string folder, nint owner, bool asShortcut = false) =>
-        ReadTransfer()?.Execute(folder, owner, asShortcut) == true;
+    public static (bool Paste, bool Shortcut) DesktopPasteOptions()
+    {
+        if (OpenData(out nint data) < 0 || data == 0) return default;
+        try
+        {
+            var target = DesktopDropTarget.ResolveShellTarget(0, null);
+            try
+            {
+                return (Accepts(ReadPreferredEffect(data)), Accepts(Link));
+
+                bool Accepts(uint effect)
+                {
+                    uint allowed = effect;
+                    int hr = target.DragEnter(data, PasteKeys(effect), default, ref allowed);
+                    if (hr < 0) return false;
+                    target.DragLeave();
+                    return (allowed & effect) != 0;
+                }
+            }
+            finally { ComRelease.FinalRelease(target); }
+        }
+        catch (DesktopShellException) { return default; }
+        finally { ComVtbl.Release(data); }
+    }
+
+    private static int OpenData(out nint data)
+    {
+        // Clipboard listeners can hold it briefly after a copy.
+        const int cannotOpen = unchecked((int)0x800401D0);
+        int hr = OleGetClipboard(out data);
+        for (int attempt = 0; hr == cannotOpen && attempt < 4; attempt++)
+        {
+            Thread.Sleep(5 << attempt);
+            hr = OleGetClipboard(out data);
+        }
+        return hr;
+    }
+
+    public bool PasteFiles(string folder, nint owner, bool asShortcut = false)
+    {
+        uint sequence = GetClipboardSequenceNumber();
+        return Paste(folder, owner, RequestedEffect(asShortcut), sequence, null);
+    }
+
+    private uint RequestedEffect(bool asShortcut) => asShortcut ? Link : IsCurrent ? _ownedEffect : 0;
 
     public Task<bool> PasteFilesAsync(string folder, bool asShortcut = false)
     {
-        // Never pass an STA clipboard interface or a desktop-layer HWND to the worker.
-        var transfer = ReadTransfer();
-        if (transfer is null) return Task.FromResult(false);
-        return ShellTransfer.Run(() => transfer.Execute(folder, 0, asShortcut));
+        uint sequence = GetClipboardSequenceNumber();
+        uint effect = RequestedEffect(asShortcut);
+        return ShellTransfer.Run(() => Paste(folder, 0, effect, sequence, null));
     }
 
     public Task<string[]> PasteWithPathsAsync(string folder)
     {
-        var transfer = ReadTransfer();
-        if (transfer is null) return Task.FromResult(Array.Empty<string>());
+        uint sequence = GetClipboardSequenceNumber();
+        uint effect = RequestedEffect(false);
         return ShellTransfer.Run(() =>
         {
-            using var results = new FileOperationResults();
-            DesktopShellSession.TransferFiles(transfer.Paths, folder, transfer.Move, 0, results);
-            return results.Paths.Where(path => StringComparer.OrdinalIgnoreCase.Equals(Path.GetDirectoryName(path), folder))
-                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            var placed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            Paste(folder, 0, effect, sequence, placed);
+            return placed.ToArray();
         });
     }
 
-    private Transfer? ReadTransfer()
+    private const uint Copy = 1, Move = 2, Link = 4;
+
+    // A Shell drop target expects the initiating mouse button and the requested modifier.
+    private static uint PasteKeys(uint effect) => effect switch
     {
-        // Use our original STA data object for an in-process paste. Shell may read it synchronously.
-        if (IsCurrent) return ReadTransfer(_owned);
-        Check(OleGetClipboard(out nint data), "OleGetClipboard");
-        if (data == 0) return null;
-        try { return ReadTransfer(data); }
+        Move => 0x05, // Shift + left button
+        Link => 0x0D, // Ctrl + Shift + left button
+        _ => 0x09, // Ctrl + left button
+    };
+
+    private static bool Paste(string folder, nint owner, uint effect, uint sequence, HashSet<string>? placed)
+    {
+        // Resolve the clipboard on the receiving STA. Never pass a raw COM pointer between apartments.
+        if (sequence != GetClipboardSequenceNumber()) return false;
+        Check(OpenData(out nint data), "OleGetClipboard");
+        if (data == 0) return false;
+        try
+        {
+            if (sequence != GetClipboardSequenceNumber()) return false;
+            if (effect == 0) effect = ReadPreferredEffect(data);
+            if (placed is not null || effect == Move)
+            {
+                // IFileOperation confirms moves and reports final names for group membership.
+                string[] paths = FileDropTarget.ReadPaths(data).Where(Path.IsPathFullyQualified)
+                    .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                if (paths.Length != 0 && effect != Link)
+                {
+                    if (placed is null) return DesktopShellSession.TransferFiles(paths, folder, true, owner);
+                    using var results = new FileOperationResults();
+                    bool completed = DesktopShellSession.TransferFiles(paths, folder, effect == Move, owner, results);
+                    placed.UnionWith(results.Paths.Where(path =>
+                        StringComparer.OrdinalIgnoreCase.Equals(Path.GetDirectoryName(path), folder)));
+                    return completed;
+                }
+                if (placed is not null) CollectNewNames(data, folder, placed);
+            }
+
+            var (result, performed) = ShellTransfer.DropIntoFolder(data, owner, folder, PasteKeys(effect), default, effect);
+            if (result != unchecked((int)0x800704C7)) Check(result, "IDropTarget::Drop");
+            bool accepted = result >= 0 && (performed & effect) != 0;
+            if (placed is not null) placed.RemoveWhere(path => !accepted || !Path.Exists(path));
+            return accepted;
+        }
         finally { ComVtbl.Release(data); }
     }
 
-    private static Transfer? ReadTransfer(nint data)
+    // IDropTarget has no per-item callbacks. Only group new, unambiguous top-level names.
+    private static void CollectNewNames(nint data, string folder, HashSet<string> candidates)
     {
-        string[] paths = FileDropTarget.ReadPaths(data).Where(Path.IsPathFullyQualified)
-            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        return paths.Length == 0 ? null : new Transfer(paths, ReadPreferredEffect(data) == 2);
-    }
-
-    private sealed record Transfer(string[] Paths, bool Move)
-    {
-        public bool Execute(string folder, nint owner, bool asShortcut)
+        var format = new Format { Id = Descriptor, Aspect = 1, Index = -1, Media = 1 };
+        Medium medium = default;
+        var getData = (delegate* unmanaged[Stdcall]<nint, Format*, Medium*, int>)(*(nint**)data)[3];
+        if (getData(data, &format, &medium) < 0) return;
+        try
         {
-            if (!asShortcut) return DesktopShellSession.TransferFiles(Paths, folder, Move, owner);
-            foreach (string path in Paths) DesktopShellSession.CreateShortcut(folder, path);
-            return true;
+            if (medium.Type != 1) return;
+            nuint size = GlobalSize(medium.Handle);
+            if (size < sizeof(uint) || size > int.MaxValue) return;
+            nint memory = GlobalLock(medium.Handle);
+            if (memory == 0) return;
+            try
+            {
+                // FILEGROUPDESCRIPTORW contains a count followed by fixed-size FILEDESCRIPTORW entries.
+                const int stride = 592, nameOffset = 72;
+                uint count = *(uint*)memory;
+                if (count > (size - sizeof(uint)) / stride) return;
+                char[] invalid = Path.GetInvalidFileNameChars();
+                for (int i = 0; i < count; i++)
+                {
+                    var name = new ReadOnlySpan<char>((void*)(memory + sizeof(uint) + i * stride + nameOffset), 260);
+                    int end = name.IndexOf('\0');
+                    if (end <= 0) continue;
+                    name = name[..end];
+                    if (name.IndexOfAny(invalid) >= 0 || name[^1] is '.' or ' ') continue;
+                    string path = Path.Combine(folder, name.ToString());
+                    if (!Path.Exists(path)) candidates.Add(path);
+                }
+            }
+            finally { GlobalUnlock(medium.Handle); }
         }
+        finally { ReleaseStgMedium(ref medium); }
     }
 
     [LibraryImport("user32.dll")]
@@ -142,7 +243,7 @@ public sealed unsafe partial class DesktopShellClipboard : IDisposable
             if (medium.Type != 1 || GlobalSize(medium.Handle) < sizeof(uint)) return 1;
             nint memory = GlobalLock(medium.Handle);
             if (memory == 0) return 1;
-            try { return (*(uint*)memory & 2) != 0 ? 2u : 1u; }
+            try { return (*(uint*)memory & 7) switch { Move => Move, Link => Link, _ => Copy }; }
             finally { GlobalUnlock(medium.Handle); }
         }
         finally { ReleaseStgMedium(ref medium); }

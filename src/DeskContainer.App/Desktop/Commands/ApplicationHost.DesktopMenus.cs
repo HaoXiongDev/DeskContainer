@@ -54,9 +54,7 @@ internal sealed partial class ApplicationHost
             nint owner = MenuWindow.Handle;
             Win32.SetWindowPos(owner, 0, point.X, point.Y, 0, 0, 0x215); // Keep the popup owner on the cursor monitor.
             var ids = SelectionIds(_takeoverRead!, names);
-            shellMenu = names.Length == 0
-                ? DesktopShellSession.TryCreateLocalBackgroundMenu(owner)
-                : DesktopShellSession.TryCreateCachedSelectionMenu(ids, owner);
+            if (names.Length != 0) shellMenu = DesktopShellSession.TryCreateCachedSelectionMenu(ids, owner);
             if (shellMenu is null)
             {
                 using var session = OpenCurrentDesktop(view);
@@ -79,6 +77,9 @@ internal sealed partial class ApplicationHost
             Win32.PostMessage(owner, 0, 0, 0);
             if (command == 0 || _resetShell || !TakeoverCanInteract) return;
             if (actions.TryGetValue(command, out var action)) local = action;
+            else if (names.Length == 0 && _desktopCut.Count != 0 && _desktopClipboard.IsCurrent &&
+                shellMenu.IsPaste(menu, command))
+                local = () => PasteDesktopFiles();
             else if (names.Length == 1 && shellMenu.IsRename(menu, command))
                 local = () => RenameDesktopFile(names[0], point, renameAnchor, source);
             else
@@ -123,7 +124,7 @@ internal sealed partial class ApplicationHost
         uint id = 0x7000;
         uint position = 0;
         int iconSize = _layout.LooseIconSizeDip ?? _nativeDesktopMetrics.IconSizeDip;
-        AddSubmenu("查看", new (string, Action, bool)[]
+        AddSubmenu("查看(&V)", new (string, Action, bool)[]
         {
             ("大图标", () => ResizeLooseIcons(96), iconSize == 96),
             ("中等图标", () => ResizeLooseIcons(48), iconSize == 48),
@@ -132,7 +133,7 @@ internal sealed partial class ApplicationHost
             ("对齐到网格", AlignDesktop, _layout.AlignLooseIcons),
             ("显示桌面图标", ToggleLooseDesktopIcons, !_layout.HideLooseIcons),
         });
-        AddSubmenu("排序方式", new (string, Action, bool)[]
+        AddSubmenu("排序方式(&O)", new (string, Action, bool)[]
         {
             ("名称", () => ArrangeDesktop(LooseDisplayName, StringComparer.CurrentCultureIgnoreCase), false),
             ("项目类型", () => ArrangeDesktop(cell => (Directory.Exists(cell.Name) ? 0 : 1,
@@ -141,15 +142,20 @@ internal sealed partial class ApplicationHost
             ("修改日期", () => ArrangeDesktop(cell => ReadSortFileInfo(cell.Name, file => file.LastWriteTimeUtc, DateTime.MinValue)), false),
         });
         actions.Add(id, () => RunOperation(() => RefreshTakeover(reload: true, refreshView: true)));
-        Win32.InsertMenu(menu, position++, 0x400, id++, "刷新桌面图标");
-        if (DesktopShellClipboard.HasFilePaths)
+        Win32.InsertMenu(menu, position++, 0x400, id++, "刷新(&E)");
+        Win32.InsertMenu(menu, position++, 0xC00, 0, null);
+        if (!shellMenu.UsesDesktopView)
         {
-            actions.Add(id, () => PasteDesktopFiles());
-            Win32.InsertMenu(menu, position++, 0x400, id++, "粘贴");
-            actions.Add(id, () => PasteDesktopFiles(asShortcut: true));
-            Win32.InsertMenu(menu, position++, 0x400, id, "粘贴快捷方式");
+            var options = DesktopShellClipboard.DesktopPasteOptions();
+            if (options.Paste) actions.Add(id, () => PasteDesktopFiles());
+            Win32.InsertMenu(menu, position++, options.Paste ? 0x400u : 0x401u, id++, "粘贴(&P)");
+            if (options.Shortcut)
+            {
+                actions.Add(id, () => PasteDesktopFiles(asShortcut: true));
+                Win32.InsertMenu(menu, position++, 0x400, id, "粘贴快捷方式(&S)");
+            }
+            Win32.InsertMenu(menu, position, 0xC00, 0, null);
         }
-        Win32.InsertMenu(menu, position, 0xC00, 0, null);
         return actions;
 
         void AddSubmenu(string caption, IEnumerable<(string Label, Action Action, bool Checked)> items)

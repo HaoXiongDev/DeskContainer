@@ -351,6 +351,29 @@ public sealed unsafe partial class DesktopShellDropTests
         Assert.Null(DesktopShellSession.TryCreateCachedSelectionMenu([], window.Handle));
     });
 
+    [Fact]
+    public void LayoutMenuKeepsShellPasteAndOnlyRecognizesEnabledUndo() => RunOnSta(() =>
+    {
+        using var ole = new OleApartment();
+        using var shell = DesktopShellSession.TryCreateLocalBackgroundMenu(0);
+        Assert.NotNull(shell);
+        nint menu = Win32.CreatePopupMenu();
+        Assert.NotEqual(0, menu);
+        try
+        {
+            Win32.AppendMenu(menu, 0, 41, "刷新(&E)");
+            Win32.AppendMenu(menu, 0x800, 0, null);
+            Win32.AppendMenu(menu, 1, 42, "粘贴(&P)");
+            Win32.AppendMenu(menu, 1, 43, "撤消 复制(&U)\tCtrl+Z");
+            shell.RemoveLayoutCommands(menu);
+            Assert.True(shell.IsPaste(menu, 42));
+            Assert.Equal(0u, shell.FindUndo(menu));
+            Win32.AppendMenu(menu, 0, 44, "撤消 重命名(&U)\tCtrl+Z");
+            Assert.Equal(44u, shell.FindUndo(menu));
+        }
+        finally { Win32.DestroyMenu(menu); }
+    });
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -368,18 +391,25 @@ public sealed unsafe partial class DesktopShellDropTests
         try
         {
             bool Paste(bool shortcut = false) => background
-                ? clipboard.PasteFilesAsync(destination, shortcut).GetAwaiter().GetResult()
+                ? ShellTransfer.Wait(clipboard.PasteFilesAsync(destination, shortcut))
                 : clipboard.PasteFiles(destination, owner.Handle, shortcut);
 
             clipboard.Set(data, cut: false);
+            Assert.Equal((true, true), DesktopShellClipboard.DesktopPasteOptions());
             Assert.True(Paste());
             string copy = Path.Combine(destination, Path.GetFileName(source));
             Assert.True(SpinWait.SpinUntil(() => File.Exists(copy), TimeSpan.FromSeconds(5)));
             Assert.True(File.Exists(source));
 
-            string duplicate = Assert.Single(clipboard.PasteWithPathsAsync(workspace.Root).GetAwaiter().GetResult());
+            string duplicate = Assert.Single(ShellTransfer.Wait(clipboard.PasteWithPathsAsync(workspace.Root)));
             Assert.NotEqual(source, duplicate);
             Assert.Equal("DeskContainer paste test", File.ReadAllText(duplicate));
+
+            Assert.True(ShellTransfer.Wait(clipboard.PasteFilesAsync(workspace.Root)));
+            Assert.True(SpinWait.SpinUntil(() => Directory.GetFiles(workspace.Root, "*.txt").Length == 3,
+                TimeSpan.FromSeconds(5)));
+            Assert.All(Directory.GetFiles(workspace.Root, "*.txt"),
+                file => Assert.Equal("DeskContainer paste test", File.ReadAllText(file)));
 
             Assert.True(Paste(shortcut: true));
             Assert.True(SpinWait.SpinUntil(() => Directory.GetFiles(destination, "*.lnk").Length == 1, TimeSpan.FromSeconds(5)));
@@ -511,6 +541,84 @@ public sealed unsafe partial class DesktopShellDropTests
         }
         finally { ComVtbl.Release(data); }
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void VirtualFilePasteUsesShellWithoutSourcePaths(bool intoGroup) => RunOnSta(() =>
+    {
+        using var ole = new OleApartment();
+        using var workspace = new TestWorkspace();
+        Guid iid = new("0000010E-0000-0000-C000-000000000046");
+        Marshal.ThrowExceptionForHR(SHCreateDataObject(0, 0, null, 0, in iid, out nint data));
+        try
+        {
+            const string name = "远程文件-test.txt";
+            var contents = "remote content"u8;
+            // FILEGROUPDESCRIPTORW with one FILEDESCRIPTORW, FD_FILESIZE.
+            var descriptor = new byte[4 + 592];
+            BitConverter.TryWriteBytes(descriptor.AsSpan(), 1);
+            BitConverter.TryWriteBytes(descriptor.AsSpan(4), 0x40);
+            BitConverter.TryWriteBytes(descriptor.AsSpan(4 + 68), contents.Length);
+            System.Text.Encoding.Unicode.GetBytes(name, descriptor.AsSpan(4 + 72));
+            SetFormat(data, "FileGroupDescriptorW", -1, descriptor);
+            var format = new DataFormat { Id = (ushort)RegisterClipboardFormat("FileContents"), Aspect = 1, Index = 0, Type = 4 };
+            fixed (byte* bytes = contents)
+            {
+                var medium = new DataMedium { Type = 4, Handle = SHCreateMemStream(bytes, (uint)contents.Length) };
+                Assert.NotEqual(0, medium.Handle);
+                var set = (delegate* unmanaged[Stdcall]<nint, DataFormat*, DataMedium*, int, int>)(*(nint**)data)[7];
+                int hr = set(data, &format, &medium, 1);
+                if (hr < 0) ReleaseStgMedium(ref medium);
+                Marshal.ThrowExceptionForHR(hr);
+            }
+            Assert.Empty(FileDropTarget.ReadPaths(data));
+            using var clipboard = new DesktopShellClipboard();
+            Marshal.ThrowExceptionForHR(OleGetClipboard(out nint previous));
+            try
+            {
+                Marshal.ThrowExceptionForHR(OleSetClipboard(data));
+                Assert.Equal((true, false), DesktopShellClipboard.DesktopPasteOptions());
+                Assert.False(DesktopShellClipboard.HasFilePaths);
+                Assert.False(ShellTransfer.Wait(clipboard.PasteFilesAsync(workspace.Root, asShortcut: true)));
+                string path = Path.Combine(workspace.Root, name);
+                if (intoGroup)
+                    Assert.Equal(path, Assert.Single(ShellTransfer.Wait(clipboard.PasteWithPathsAsync(workspace.Root))));
+                else
+                    Assert.True(ShellTransfer.Wait(clipboard.PasteFilesAsync(workspace.Root)));
+                Assert.Equal("remote content", File.ReadAllText(path));
+            }
+            finally
+            {
+                if (OleIsCurrentClipboard(data) == 0) OleSetClipboard(previous);
+                ComVtbl.Release(previous);
+            }
+        }
+        finally { ComVtbl.Release(data); }
+    });
+
+    private static void SetFormat(nint data, string name, int index, ReadOnlySpan<byte> bytes)
+    {
+        var format = new DataFormat { Id = (ushort)RegisterClipboardFormat(name), Aspect = 1, Index = index, Type = 1 };
+        nint memory = GlobalAlloc(2, (nuint)bytes.Length);
+        try
+        {
+            nint pointer = GlobalLock(memory);
+            Assert.NotEqual(0, pointer);
+            try { bytes.CopyTo(new Span<byte>((void*)pointer, bytes.Length)); }
+            finally { GlobalUnlock(memory); }
+            var medium = new DataMedium { Type = 1, Handle = memory };
+            var set = (delegate* unmanaged[Stdcall]<nint, DataFormat*, DataMedium*, int, int>)(*(nint**)data)[7];
+            Marshal.ThrowExceptionForHR(set(data, &format, &medium, 1));
+            memory = 0;
+        }
+        finally { if (memory != 0) GlobalFree(memory); }
+    }
+
+    [LibraryImport("ole32.dll")] private static partial int OleIsCurrentClipboard(nint data);
+    [LibraryImport("shlwapi.dll")] private static partial nint SHCreateMemStream(byte* bytes, uint size);
+    [LibraryImport("kernel32.dll")] private static partial nint GlobalAlloc(uint flags, nuint bytes);
+    [LibraryImport("kernel32.dll")] private static partial nint GlobalFree(nint memory);
 
     private static nint CreateDataObject(string directory, string file)
     {

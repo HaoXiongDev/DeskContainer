@@ -4,7 +4,7 @@ namespace DeskContainer.App;
 
 internal enum FileCommand
 {
-    None, CopyPaths, Copy, Cut, Paste, NewFolder, Delete, DeletePermanently, Rename, Refresh, Open, Properties, Menu
+    None, CopyPaths, Copy, Cut, Paste, Undo, NewFolder, Delete, DeletePermanently, Rename, Refresh, Open, Properties, Menu
 }
 
 internal sealed partial class ApplicationHost
@@ -17,6 +17,7 @@ internal sealed partial class ApplicationHost
         0x43 when control => FileCommand.Copy,
         0x58 when control => FileCommand.Cut,
         0x56 when control && !shift => FileCommand.Paste,
+        0x5A when control && !shift => FileCommand.Undo,
         0x4E when control && shift => FileCommand.NewFolder,
         0x2E => shift ? FileCommand.DeletePermanently : FileCommand.Delete,
         0x71 => FileCommand.Rename,
@@ -56,6 +57,15 @@ internal sealed partial class ApplicationHost
                 RunDesktopVerb(names, "delete", owner, permanent: command == FileCommand.DeletePermanently);
                 break;
             case FileCommand.Paste: PasteDesktopFiles(target: group?.Group.Id); break;
+            case FileCommand.Undo:
+                RunOperation(() =>
+                {
+                    using var session = OpenCurrentDesktop(_takeoverRead!.View);
+                    using var menu = session.CreateMenu([], MenuWindow.Handle);
+                    if (menu.TryInvokeUndo(MenuWindow.Handle)) ScheduleTransferRefresh();
+                    return Task.CompletedTask;
+                });
+                break;
             case FileCommand.NewFolder:
                 if (group is null) CreateDesktopFolder(layer!);
                 else CreateGroupFolder(group);

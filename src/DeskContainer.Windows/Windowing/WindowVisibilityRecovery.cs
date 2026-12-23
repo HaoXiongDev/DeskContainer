@@ -22,7 +22,7 @@ public readonly record struct WindowVisibilityState(
         {
             using var process = Process.GetProcessById((int)processId);
             DateTime startTime = process.StartTime.ToUniversalTime();
-            int sessionId = process.SessionId;
+            if (NativeMethods.ProcessIdToSessionId(processId, out int sessionId) == 0) return null;
             bool visible = (Win32.GetWindowLong(window, -16) & 0x10000000) != 0; // GWL_STYLE, WS_VISIBLE
             if (process.HasExited || NativeMethods.GetWindowThreadProcessId(window, out uint currentOwner) != threadId ||
                 currentOwner != processId)

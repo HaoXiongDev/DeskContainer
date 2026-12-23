@@ -295,8 +295,7 @@ internal sealed partial class GroupWindow
         uint title = MixColor(palette.Header, _light ? 0xC5BDB3u : 0x2B2926u, raised);
         uint outline = MixColor(palette.Border, 0xA8C7FAu, Math.Max(raised, 0.12f * hover) * 0.55f);
         int outlineAlpha = (int)(210 + 45 * lift);
-        float inputRadius = Math.Max(_collapseEnabled ? Scale(4) : 0,
-            Scale(GroupAppearanceSettings.GetCornerRadiusDip(_appearance.CornerStyle)));
+        float inputRadius = Scale(GroupAppearanceSettings.GetCornerRadiusDip(_appearance.CornerStyle));
         float radius = inputRadius + (Scale(24) - inputRadius) * ghost;
         long tickMs = Environment.TickCount64;
         uint bodyColor = GroupCompositionFrame.Argb(body, (int)Math.Round(bodyAlpha + (204 - bodyAlpha) * raised));

@@ -29,14 +29,17 @@ public sealed unsafe partial class DesktopShellSession
         var iid = DesktopShellMenu.InterfaceId;
         if (names.Count == 0)
         {
-            if (TryCreateLocalBackgroundMenu(owner) is { } local) return local;
+            // Explorer's live view supplies the current Paste state and the system undo history.
             // IShellView::GetItemObject(SVGIO_BACKGROUND).
             var getItem = (delegate* unmanaged[Stdcall]<nint, uint, Guid*, nint*, int>)(*(nint**)_shellView)[15];
             int hr = getItem(_shellView, 0, &iid, &pointer);
             if (hr < 0 || pointer == 0)
-                throw new DesktopShellException("IShellView::GetItemObject", hr < 0 ? hr : NativeMethods.E_NOINTERFACE);
+                return TryCreateLocalBackgroundMenu(owner) ??
+                    throw new DesktopShellException("IShellView::GetItemObject", hr < 0 ? hr : NativeMethods.E_NOINTERFACE);
+            try { return new DesktopShellMenu(pointer, background: true, () => TryCreateLocalBackgroundMenu(owner)); }
+            finally { ComVtbl.Release(pointer); }
         }
-        else pointer = GetSelectionObject(names, owner, iid, local: true, expectedIds);
+        pointer = GetSelectionObject(names, owner, iid, local: true, expectedIds);
 
         try { return new DesktopShellMenu(pointer, names.Count == 0); }
         finally { ComVtbl.Release(pointer); }
@@ -49,7 +52,7 @@ public sealed unsafe partial class DesktopShellSession
         try
         {
             Guid iid = DesktopShellMenu.InterfaceId;
-            // A popup HMENU belongs to our process. Use a local Shell menu to populate it.
+            // Local extensions supply bitmap handles usable in this process.
             var createViewObject = (delegate* unmanaged[Stdcall]<nint, nint, Guid*, nint*, int>)(*(nint**)folder)[8];
             return createViewObject(folder, owner, &iid, &localMenu) >= 0 && localMenu != 0
                 ? new DesktopShellMenu(localMenu, background: true) : null;

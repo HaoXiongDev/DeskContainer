@@ -442,16 +442,16 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
 
     private void ApplyGroupPreferences(AppSettings settings)
     {
-        var next = LayoutStore.Copy(_layout);
-        bool changed = false;
-        foreach (var group in next.Groups)
+        DesktopLayout? next = null;
+        for (int index = 0; index < _layout.Groups.Count; index++)
         {
+            var group = _layout.Groups[index];
             if (!settings.Groups.TryGetValue(group.Id, out var preferences) ||
                 group.Title == preferences.Title) continue;
-            group.Title = preferences.Title;
-            changed = true;
+            next ??= LayoutStore.Copy(_layout);
+            next.Groups[index].Title = preferences.Title;
         }
-        if (changed)
+        if (next is not null)
         {
             FlushPendingLayoutSave();
             _store.Save(next);

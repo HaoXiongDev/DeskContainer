@@ -64,35 +64,14 @@ public sealed unsafe partial class DesktopShellSession
 
     internal static void CreateShortcut(string directory, string path)
     {
-        Guid shortcutClass = new("00021401-0000-0000-C000-000000000046");
-        Guid shortcutId = new("000214F9-0000-0000-C000-000000000046");
-        Guid persistId = new("0000010B-0000-0000-C000-000000000046");
-        Check(NativeMethods.CoCreateInstance(in shortcutClass, 0, 1, in shortcutId, out nint link), "IShellLinkW");
-        nint persist = 0;
-        string temporary = Path.Combine(directory, $".DeskContainer-{Guid.NewGuid():N}.lnk");
+        nint data = GetItemObject(path, 0, DataObjectId);
         try
         {
-            var setPath = (delegate* unmanaged[Stdcall]<nint, char*, int>)(*(nint**)link)[20];
-            fixed (char* target = path) Check(setPath(link, target), "IShellLinkW::SetPath");
-            Check(ComVtbl.QueryInterface(link, persistId, out persist), "IPersistFile");
-            var save = (delegate* unmanaged[Stdcall]<nint, char*, int, int>)(*(nint**)persist)[6];
-            fixed (char* output = temporary) Check(save(persist, output, 0), "IPersistFile::Save");
-
-            string name = Directory.Exists(path) ? Path.GetFileName(path) : Path.GetFileNameWithoutExtension(path);
-            for (int number = 1; ; number++)
-            {
-                string suffix = number == 1 ? "" : $" ({number})";
-                string destination = Path.Combine(directory, $"{name} - 快捷方式{suffix}.lnk");
-                // Move without overwrite protects against another process creating the chosen name.
-                try { File.Move(temporary, destination); return; }
-                catch (IOException) when (File.Exists(destination) || Directory.Exists(destination)) { }
-            }
+            const uint link = 4, controlShiftLeftButton = 0x0D;
+            var (hr, effect) = ShellTransfer.DropIntoFolder(data, 0, directory, controlShiftLeftButton, default, link);
+            Check(hr, "IDropTarget::Drop");
+            if ((effect & link) == 0) throw new InvalidOperationException("Windows 未接受创建快捷方式的请求。");
         }
-        finally
-        {
-            ComVtbl.Release(persist);
-            ComVtbl.Release(link);
-            if (File.Exists(temporary)) File.Delete(temporary);
-        }
+        finally { ComVtbl.Release(data); }
     }
 }

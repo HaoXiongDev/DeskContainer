@@ -385,7 +385,8 @@ public sealed partial class SettingsWindow : Window
         var palette = GroupPalette.ForTheme(light);
         byte bodyAlpha = (byte)GroupAppearanceSettings.GetBackgroundAlpha(percent);
         byte headerAlpha = (byte)GroupAppearanceSettings.GetTitleBarAlpha(percent);
-        int radius = CornerStyleSegmented.SelectedIndex == 0 ? 12 : 2;
+        int radius = GroupAppearanceSettings.GetCornerRadiusDip(
+            CornerStyleSegmented.SelectedIndex == 0 ? GroupCornerStyle.Small : GroupCornerStyle.Square);
         CurrentPreview.CornerRadius = new CornerRadius(radius);
         CurrentPreviewHeader.CornerRadius = new CornerRadius(radius, radius, 0, 0);
         CurrentPreviewBody.CornerRadius = new CornerRadius(0, 0, radius, radius);

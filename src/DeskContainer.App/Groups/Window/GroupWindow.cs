@@ -96,10 +96,13 @@ internal sealed partial class GroupWindow : IDisposable
 
     public void SetAppearance(GroupAppearanceSettings appearance, bool light)
     {
+        // Corner changes only update the composition clip, outline and hit geometry.
+        _foregroundDirty |= _light != light || _appearance.IconStyle != appearance.IconStyle ||
+            _appearance.BackgroundTransparency != appearance.BackgroundTransparency;
         _appearance = appearance;
         _light = light;
         _compositionFrame?.RefreshAccent();
-        Invalidate();
+        Win32.InvalidateRect(Handle, 0, 0);
     }
 
     public void SetTransparencyPreview(int? transparency)

@@ -56,25 +56,28 @@ internal static partial class ShellTransfer
     {
         var resolve = (delegate* unmanaged[Stdcall]<nint, in Guid, out nint, int>)(*(nint**)reference)[3];
         Marshal.ThrowExceptionForHR(resolve(reference, in DataObject, out nint data));
+        try { return DropIntoFolder(data, 0, null, keys, point, allowed); }
+        finally { ComVtbl.Release(data); }
+    }
+
+    internal static (int Result, uint Effect) DropIntoFolder(nint data, nint owner, string? folder,
+        uint keys, Win32.Point point, uint allowed)
+    {
+        var target = DesktopDropTarget.ResolveShellTarget(owner, folder);
         try
         {
-            var target = DesktopDropTarget.ResolveShellTarget(0, null);
-            try
+            uint effect = allowed;
+            int result = target.DragEnter(data, keys, point, ref effect);
+            if (result < 0 || effect == 0)
             {
-                uint effect = allowed;
-                int result = target.DragEnter(data, keys, point, ref effect);
-                if (result < 0 || effect == 0)
-                {
-                    target.DragLeave();
-                    return (result, 0);
-                }
-                effect = allowed;
-                result = target.Drop(data, keys, point, ref effect);
-                return (result, effect);
+                target.DragLeave();
+                return (result, 0);
             }
-            finally { ComRelease.FinalRelease(target); }
+            effect = allowed;
+            result = target.Drop(data, keys, point, ref effect);
+            return (result, effect);
         }
-        finally { ComVtbl.Release(data); }
+        finally { ComRelease.FinalRelease(target); }
     }
 
     [LibraryImport("combase.dll")]

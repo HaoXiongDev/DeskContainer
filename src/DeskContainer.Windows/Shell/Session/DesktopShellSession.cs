@@ -306,7 +306,7 @@ public sealed partial class DesktopShellSession : IDisposable
             using var process = Process.GetProcessById((int)processId);
             if (!string.Equals(process.ProcessName, "explorer", StringComparison.OrdinalIgnoreCase)) return null;
             DateTime startTime = process.StartTime.ToUniversalTime();
-            int sessionId = process.SessionId;
+            if (NativeMethods.ProcessIdToSessionId(processId, out int sessionId) == 0) return null;
             nint icons = Win32.FindWindowEx(view, 0, "SysListView32", null);
             bool viewVisible = Win32.IsWindowVisible(view) != 0;
             bool iconsVisible = Win32.IsWindowVisible(icons) != 0;
