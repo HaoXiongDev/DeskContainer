@@ -145,13 +145,17 @@ public sealed class DesktopIconInteractionTests
         {
             try
             {
+                using var activation = new TestActivationContext();
                 using var ole = new OleApartment();
                 string windowsDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
                 string explorer = Path.Combine(windowsDir, "explorer.exe");
                 string notepad = Path.Combine(Environment.SystemDirectory, "notepad.exe");
                 using var loader = new DesktopShellItem.DesktopIconLoader(48, showShortcutArrow: false);
                 using var first = loader.Load(explorer);
+                var lists = loader.GetImageLists();
+                Assert.NotEmpty(lists);
                 using var second = loader.Load(notepad);
+                Assert.Same(lists, loader.GetImageLists());
                 Assert.False(first.IsInvalid);
                 Assert.False(second.IsInvalid);
             }

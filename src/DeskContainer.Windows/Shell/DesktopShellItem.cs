@@ -26,7 +26,8 @@ public static unsafe partial class DesktopShellItem
 {
     private static readonly Guid ImageListId = new("46EB5926-582E-4017-9FDF-E8998DAA0950");
     private const uint OverlayFlags = 0x020 | 0x040; // SHGFI_ADDOVERLAYS | SHGFI_OVERLAYINDEX
-    private const uint FileVisualFlags = 0x008 | 0x100 | 0x200 | 0x400 | OverlayFlags;
+    private const uint ItemInfoFlags = 0x008 | 0x200 | 0x400; // PIDL, display name and type name
+    private const uint IconFlag = 0x100, SystemIconIndex = 0x4000;
     private const int ImageIndexMask = 0x00FFFFFF;
     private static readonly Lazy<int> ShortcutOverlay = new(() => SHGetIconOverlayIndex(0, 0x0FFFFFFE)); // IDO_SHGIOI_LINK
 
@@ -128,24 +129,37 @@ public static unsafe partial class DesktopShellItem
         if (hr < 0) throw new DesktopShellException("SHParseDisplayName", hr);
         try
         {
-            if (GetFileInfo(pidl, 0, out var info, (uint)sizeof(FileInfo), FileVisualFlags) == 0 || info.Icon == 0)
-                throw new InvalidOperationException("无法获取桌面项目图标。" + parsingName);
-            string displayName = new(info.DisplayName);
-            string typeName = new(info.TypeName);
-            nint fallback = info.Icon;
+            // The system image list is borrowed. Only the HICON returned in SHFILEINFO is ours.
+            bool indexed = GetFileInfo(pidl, 0, out var info, (uint)sizeof(FileInfo),
+                ItemInfoFlags | SystemIconIndex | IconFlag | OverlayFlags) != 0;
             try
             {
-                int overlay = (int)((uint)info.IconIndex >> 24);
-                bool omitShortcut = !showShortcutArrow && overlay != 0 && overlay == ShortcutOverlay.Value;
-                nint icon = loadIcon(omitShortcut ? info.IconIndex & ImageIndexMask : info.IconIndex);
-                if (icon != 0) return new(displayName, icon, typeName);
-                if (omitShortcut && GetFileInfo(pidl, 0, out var withoutOverlay, (uint)sizeof(FileInfo),
-                    FileVisualFlags & ~OverlayFlags) != 0 && withoutOverlay.Icon != 0)
-                    return new(displayName, withoutOverlay.Icon, typeName);
-                fallback = 0;
-                return new(displayName, info.Icon, typeName);
+                if (indexed)
+                {
+                    int overlay = (int)((uint)info.IconIndex >> 24);
+                    bool omitShortcut = !showShortcutArrow && overlay != 0 && overlay == ShortcutOverlay.Value;
+                    nint icon = loadIcon(omitShortcut ? info.IconIndex & ImageIndexMask : info.IconIndex);
+                    if (icon != 0) return new(new string(info.DisplayName), icon, new string(info.TypeName));
+                    if (!omitShortcut && info.Icon != 0)
+                    {
+                        var visual = new DesktopItemVisual(new string(info.DisplayName), info.Icon, new string(info.TypeName));
+                        info.Icon = 0;
+                        return visual;
+                    }
+                }
             }
-            finally { if (fallback != 0) Win32.DestroyIcon(fallback); }
+            finally { if (info.Icon != 0) Win32.DestroyIcon(info.Icon); }
+
+            // An overlay provider can fail even when the item's base image is available.
+            if (!indexed && GetFileInfo(pidl, 0, out var basic, (uint)sizeof(FileInfo), ItemInfoFlags | SystemIconIndex) != 0)
+            {
+                nint icon = loadIcon(basic.IconIndex);
+                if (icon != 0) return new(new string(basic.DisplayName), icon, new string(basic.TypeName));
+            }
+            if (GetFileInfo(pidl, 0, out var plain, (uint)sizeof(FileInfo), ItemInfoFlags | IconFlag) != 0 && plain.Icon != 0)
+                return new(new string(plain.DisplayName), plain.Icon, new string(plain.TypeName));
+            if (plain.Icon != 0) Win32.DestroyIcon(plain.Icon);
+            throw new InvalidOperationException($"无法获取桌面项目图标。{parsingName}（系统图像列表及普通图标均不可用）");
         }
         finally { NativeMethods.CoTaskMemFree(pidl); }
     }
