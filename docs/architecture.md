@@ -54,10 +54,9 @@ Explorer 的桌面快照是图标来源。DeskContainer 保存图标的位置和
 
 桌面和分组由 Microsoft.UI.Composition 的视觉树绘制。Win32 顶层窗口管理栈序、输入和裁切，禁用输入的 ContentIsland 子窗口承载视觉树。Win2D 绘制图标、文字和拖放图像，散落图标逐项缓存绘制内容。隐藏 Explorer 图标之前等待合成提交完成。Shell 项目、文件操作和拖放仍使用 Shell COM 与 OLE。 [桌面窗口](../src/DeskContainer.Windows/Rendering/DesktopSurfaceWindow.cs) · [分组绘制](../src/DeskContainer.App/Groups/Window/GroupCompositionFrame.cs)
 
-## 数据、兼容与验证
+## 数据与兼容性
 
-- App 将布局保存到 `%LOCALAPPDATA%\DeskContainer\layout.json`。布局包含版本、分组 ID、显示器、DIP 矩形和有序成员引用。文件通过同目录临时文件提交，保留有效备份及高版本只读保护。旧版实体移入记录继续随布局保存。 [LayoutStore](../src/DeskContainer.App/Infrastructure/LayoutStore.cs) · [旧版分区存储](copy-based-zone-storage.md)
+- App 将布局保存到 `%LOCALAPPDATA%\DeskContainer\layout.json`。布局包含版本、分组 ID、显示器、DIP 矩形和有序成员引用。文件通过同目录临时文件提交，保留有效备份及高版本只读保护。旧版实体移入记录继续随布局保存。 [LayoutStore](../src/DeskContainer.App/Infrastructure/LayoutStore.cs)
 - 主程序与设置程序通过 `AppSettingsStore` 共享便携目录中的 `DeskContainer.config.json`。配置更新在命名互斥量下读取、修改并替换文件。布局、配置和恢复记录使用源生成 JSON。 [AppSettingsStore](../src/DeskContainer.Core/Configuration/AppSettings.cs) · [DesktopIconClip](../src/DeskContainer.Windows/Shell/Desktop/DesktopIconClip.cs)
 - `launchAtSignIn` 默认关闭。在设置的「常规」页开启后，设置程序通过 Windows 任务计划程序为当前用户注册无延迟的「登录时」触发器，并迁移旧版注册表启动项。登录启动复用分组恢复流程，遇到尚未就绪的 Explorer 时自动重试。移动便携目录后，可在新目录打开设置，在「常规」页重新注册启动项。 [SignInStartup](../src/DeskContainer.Windows/SystemServices/SignInStartup.cs)
 - 旧配置中的 Dock 和桌面模式开关字段会在读取时忽略。用户保存设置后，配置文件按当前模型写入。
-- Release 构建与测试覆盖配置和旧布局兼容、分组吸附与网格和裁剪区域恢复。完整便携版包含主程序和独立设置程序。系统版本矩阵及发布方式见 [发布与打包](publishing.md)。

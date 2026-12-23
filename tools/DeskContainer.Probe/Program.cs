@@ -109,7 +109,7 @@ internal static class Program
         if (item is null)
         {
             Console.Error.WriteLine($"Test item not found in the desktop view: {options.Item}");
-            Console.Error.WriteLine("Create the dedicated test shortcut first (see docs/stage1-shell-interop.md).");
+            Console.Error.WriteLine("Create a dedicated .lnk shortcut on the desktop and use its path as the test item.");
             return ExitUsageOrPrecondition;
         }
 
