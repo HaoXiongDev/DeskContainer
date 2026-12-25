@@ -164,6 +164,8 @@ public sealed class AppSettingsTests
         Assert.Null(notice);
         Assert.Equal(12, settings.GroupSnap.GapDip);
         Assert.Equal(10, settings.GroupSnap.SnapDistanceDip);
+        Assert.True(settings.GroupSnap.ScreenEdgeEnabled);
+        Assert.True(settings.GroupSnap.KeepScreenGap);
         Assert.Equal(520, settings.NewGroup.WidthDip);
         Assert.Equal(340, settings.NewGroup.HeightDip);
         Assert.Equal(GroupCornerStyle.Rounded, settings.NewGroup.CornerStyle);
@@ -307,7 +309,7 @@ public sealed class AppSettingsTests
 
         var settings = new AppSettings
         {
-            GroupSnap = new GroupSnapSettings { GlowEnabled = false },
+            GroupSnap = new GroupSnapSettings { GlowEnabled = false, ScreenEdgeEnabled = false, KeepScreenGap = false },
             NewGroup = new NewGroupSettings { CornerStyle = GroupCornerStyle.Small },
         };
         AppSettingsStore.Save(path, settings);
@@ -315,6 +317,8 @@ public sealed class AppSettingsTests
         var actual = AppSettingsStore.LoadOrCreate(workspace.Root, out string? notice);
         Assert.Null(notice);
         Assert.False(actual.GroupSnap.GlowEnabled);
+        Assert.False(actual.GroupSnap.ScreenEdgeEnabled);
+        Assert.False(actual.GroupSnap.KeepScreenGap);
         Assert.Equal(GroupCornerStyle.Small, actual.NewGroup.CornerStyle);
     }
 

@@ -4,8 +4,9 @@ namespace DeskContainer.Core;
 public sealed class GroupSnap(IReadOnlyList<LayoutRect> neighbors, IReadOnlyList<LayoutMonitor> monitors, GroupSnapSettings settings)
 {
     private LayoutMonitor? _monitor;
-    private int? _snappedX;
-    private int? _snappedY;
+    private const int WorkAreaIndex = -1;
+    private Candidate? _snappedX;
+    private Candidate? _snappedY;
     private ResizeAlignment? _resizeX;
     private ResizeAlignment? _resizeY;
     private bool _resizing;
@@ -34,7 +35,22 @@ public sealed class GroupSnap(IReadOnlyList<LayoutRect> neighbors, IReadOnlyList
             Consider(ref vertical, index, GlowSide.Top, bounds.Top - neighbor.Bottom, left, right);
             Consider(ref vertical, index, GlowSide.Bottom, neighbor.Top - bounds.Bottom, left, right);
         }
+        var screenX = _resizing ? _resizeX?.Edge : _snappedX;
+        var screenY = _resizing ? _resizeY?.Edge : _snappedY;
+        if (screenX is { ScreenSide: { } x } sx)
+            horizontal = ScreenGlow(x, bounds.Top, bounds.Bottom, sx.Position);
+        if (screenY is { ScreenSide: { } y } sy)
+            vertical = ScreenGlow(y, bounds.Left, bounds.Right, sy.Position);
         return (horizontal, vertical);
+
+        SnapGlow ScreenGlow(GlowSide side, int start, int end, int target)
+        {
+            int current = _resizing ? PositionOf(bounds, side)
+                : side is GlowSide.Left or GlowSide.Right ? bounds.Left : bounds.Top;
+            int deviation = Math.Abs(current - target);
+            int intensity = 100 - 16 * Math.Min(deviation, release) / Math.Max(1, release);
+            return new(WorkAreaIndex, new(side, start, end, intensity, Snapped: deviation == 0));
+        }
 
         void Consider(ref SnapGlow? best, int index, GlowSide side, int separation, int start, int end)
         {
@@ -48,10 +64,10 @@ public sealed class GroupSnap(IReadOnlyList<LayoutRect> neighbors, IReadOnlyList
             // with the lock even when the visible edge still overlaps its neighbor slightly.
             bool locked = !_resizing && side switch
             {
-                GlowSide.Left => _snappedX == neighbors[index].Right + gap,
-                GlowSide.Right => _snappedX == neighbors[index].Left - gap - bounds.Width,
-                GlowSide.Top => _snappedY == neighbors[index].Bottom + gap,
-                _ => _snappedY == neighbors[index].Top - gap - bounds.Height,
+                GlowSide.Left => _snappedX?.Position == neighbors[index].Right + gap,
+                GlowSide.Right => _snappedX?.Position == neighbors[index].Left - gap - bounds.Width,
+                GlowSide.Top => _snappedY?.Position == neighbors[index].Bottom + gap,
+                _ => _snappedY?.Position == neighbors[index].Top - gap - bounds.Height,
             };
             int range = locked || resizeAligned ? release : distance;
             if (deviation > range) return;
@@ -84,8 +100,8 @@ public sealed class GroupSnap(IReadOnlyList<LayoutRect> neighbors, IReadOnlyList
         int distance = Scale(settings.SnapDistanceDip, monitor.Dpi);
         int release = Scale(settings.ReleaseDistanceDip, monitor.Dpi);
         var workArea = monitor.WorkArea;
-        var horizontal = FindCandidate(bounds, workArea, horizontal: true, gap, distance, release, _snappedX);
-        var vertical = FindCandidate(bounds, workArea, horizontal: false, gap, distance, release, _snappedY);
+        var horizontal = FindCandidate(bounds, workArea, horizontal: true, gap, distance, release, _snappedX?.Position);
+        var vertical = FindCandidate(bounds, workArea, horizontal: false, gap, distance, release, _snappedY?.Position);
 
         // A correction on one axis can remove the overlap needed on the other axis.
         if (horizontal is { } x && vertical is { } y)
@@ -94,9 +110,9 @@ public sealed class GroupSnap(IReadOnlyList<LayoutRect> neighbors, IReadOnlyList
             else if (!y.IsNear(x.Position, x.Position + bounds.Width, gap, release)) vertical = null;
         }
 
-        _snappedX = horizontal?.Position;
-        _snappedY = vertical?.Position;
-        return new(_snappedX ?? bounds.Left, _snappedY ?? bounds.Top, bounds.Width, bounds.Height);
+        _snappedX = horizontal;
+        _snappedY = vertical;
+        return new(horizontal?.Position ?? bounds.Left, vertical?.Position ?? bounds.Top, bounds.Width, bounds.Height);
     }
 
     public LayoutRect ApplyResize(LayoutRect bounds, GlowSide? horizontalSide, GlowSide? verticalSide,
@@ -151,18 +167,21 @@ public sealed class GroupSnap(IReadOnlyList<LayoutRect> neighbors, IReadOnlyList
 
         ResizeAlignment? best = null;
         int bestOffset = int.MaxValue;
-        for (int index = 0; index < neighbors.Count; index++)
+        int first = settings.ScreenEdgeEnabled ? WorkAreaIndex : 0;
+        for (int index = first; index < neighbors.Count; index++)
         {
-            var neighbor = neighbors[index];
+            bool screen = index == WorkAreaIndex;
+            var neighbor = screen ? workArea : neighbors[index];
             if (!workArea.Contains(neighbor.Center))
                 continue;
             int alignment = PositionOf(neighbor, side);
+            if (screen && settings.KeepScreenGap) alignment += leading ? gap : -gap;
             bool retained = locked is { } previous && previous.NeighborIndex == index && previous.Side == side;
             int tolerance = retained ? release : distance;
             int offset = Math.Abs(alignment - position);
             if (alignment < minimum || alignment > maximum || offset > tolerance) continue;
             var edge = new Candidate(alignment, horizontal ? neighbor.Top : neighbor.Left,
-                horizontal ? neighbor.Bottom : neighbor.Right, Adjacent: false);
+                horizontal ? neighbor.Bottom : neighbor.Right, Adjacent: screen, ScreenSide: screen ? side : null);
             if (!edge.IsNear(otherStart, otherEnd, gap, tolerance)) continue;
             var candidate = new ResizeAlignment(index, side, edge, tolerance);
             if (retained) return candidate;
@@ -202,10 +221,17 @@ public sealed class GroupSnap(IReadOnlyList<LayoutRect> neighbors, IReadOnlyList
         int workEnd = horizontal ? workArea.Right : workArea.Bottom;
         int otherWorkStart = horizontal ? workArea.Top : workArea.Left;
         int otherWorkEnd = horizontal ? workArea.Bottom : workArea.Right;
-        if (otherStart < otherWorkStart || otherEnd > otherWorkEnd) return null;
-
         Candidate? best = null;
         int bestDistance = int.MaxValue;
+        // A corner can overshoot both edges before the axes are corrected together.
+        if (settings.ScreenEdgeEnabled)
+        {
+            int inset = settings.KeepScreenGap ? gap : 0;
+            Consider(new(workStart + inset, otherWorkStart, otherWorkEnd, true, horizontal ? GlowSide.Left : GlowSide.Top));
+            Consider(new(workEnd - inset - size, otherWorkStart, otherWorkEnd, true, horizontal ? GlowSide.Right : GlowSide.Bottom));
+        }
+        if (otherStart < otherWorkStart || otherEnd > otherWorkEnd) return best;
+
         foreach (var neighbor in neighbors)
         {
             if (!workArea.Contains(neighbor.Center))
@@ -240,7 +266,8 @@ public sealed class GroupSnap(IReadOnlyList<LayoutRect> neighbors, IReadOnlyList
 
     private static int Scale(int value, uint dpi) => LayoutScale.ToPixels(value, dpi);
 
-    private readonly record struct Candidate(int Position, int NeighborStart, int NeighborEnd, bool Adjacent)
+    private readonly record struct Candidate(int Position, int NeighborStart, int NeighborEnd, bool Adjacent,
+        GlowSide? ScreenSide = null)
     {
         public bool IsNear(int start, int end, int gap, int tolerance)
         {

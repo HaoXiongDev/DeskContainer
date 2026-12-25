@@ -137,4 +137,9 @@
   <data name="SaveFailed" xml:space="preserve"><value>Couldn’t save settings</value></data>
   <data name="OneItem" xml:space="preserve"><value>1 item</value></data>
   <data name="DefaultNotice" xml:space="preserve"><value>Using default settings for now. Check the configuration file.</value></data>
+  <data name="ScreenEdge.Text" xml:space="preserve"><value>Snap to screen edges</value></data>
+  <data name="ScreenGap.Text" xml:space="preserve"><value>Screen edge snap mode</value></data>
+  <data name="ScreenGapDescription.Text" xml:space="preserve"><value>Keep gap uses the same spacing as the gap between groups.</value></data>
+  <data name="KeepGap" xml:space="preserve"><value>Keep gap</value></data>
+  <data name="ZeroGap" xml:space="preserve"><value>No gap</value></data>
 </root>

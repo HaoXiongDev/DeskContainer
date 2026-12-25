@@ -563,7 +563,8 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
     {
         long now = Environment.TickCount64;
         int neighbor = 0;
-        EdgeGlow? sourceHorizontal = null, sourceVertical = null;
+        // Work area edges only light up the moving window.
+        EdgeGlow? sourceHorizontal = horizontal?.Edge, sourceVertical = vertical?.Edge;
         foreach (var group in _groups)
         {
             if (group == source) continue;

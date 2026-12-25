@@ -48,6 +48,8 @@ internal enum SettingId
     IconStyle,
     Corner,
     Snap,
+    ScreenEdge,
+    ScreenGap,
     Glow,
     Distances,
     Collapse,
@@ -133,6 +135,8 @@ internal sealed record LayoutPageProps(
     Action<bool> OnSnapExpandedChanged,
     Action<bool> OnCollapseExpandedChanged,
     Action<bool> OnSnapEnabledChanged,
+    Action<bool> OnScreenEdgeChanged,
+    Action<bool> OnKeepScreenGapChanged,
     Action<bool> OnGlowEnabledChanged,
     Action<int, int, int> OnSnapNumbersChanging,
     Action OnSnapNumbersCommit,
@@ -181,6 +185,8 @@ internal static class SettingsHelpers
         new(SettingId.IconStyle, Strings.Get("IconStyle/Text"), Strings.Get("IconStyleKeywords"), AppearancePageIndex),
         new(SettingId.Corner, Strings.Get("Corner/Text"), Strings.Get("CornerKeywords"), AppearancePageIndex),
         new(SettingId.Snap, Strings.Get("Snap/Text"), Strings.Get("SnapKeywords"), LayoutPageIndex),
+        new(SettingId.ScreenEdge, Strings.Get("ScreenEdge/Text"), Strings.Get("SnapKeywords"), LayoutPageIndex),
+        new(SettingId.ScreenGap, Strings.Get("ScreenGap/Text"), Strings.Get("KeepGap") + " " + Strings.Get("ZeroGap"), LayoutPageIndex),
         new(SettingId.Glow, Strings.Get("Glow/Text"), Strings.Get("GlowKeywords"), LayoutPageIndex),
         new(SettingId.Distances, Strings.Get("Distances/Text"), Strings.Get("DistancesKeywords"), LayoutPageIndex),
         new(SettingId.Collapse, Strings.Get("Collapse/Text"), Strings.Get("CollapseKeywords"), LayoutPageIndex),
@@ -303,7 +309,9 @@ internal static class SettingsHelpers
         bool? glowEnabled = null,
         int? gap = null,
         int? snapDistance = null,
-        int? releaseDistance = null)
+        int? releaseDistance = null,
+        bool? screenEdgeEnabled = null,
+        bool? keepScreenGap = null)
     {
         var previous = current.GroupSnap;
         return new AppSettings
@@ -317,6 +325,8 @@ internal static class SettingsHelpers
             {
                 Enabled = enabled ?? previous.Enabled,
                 GlowEnabled = glowEnabled ?? previous.GlowEnabled,
+                ScreenEdgeEnabled = screenEdgeEnabled ?? previous.ScreenEdgeEnabled,
+                KeepScreenGap = keepScreenGap ?? previous.KeepScreenGap,
                 GapDip = gap ?? previous.GapDip,
                 SnapDistanceDip = snapDistance ?? previous.SnapDistanceDip,
                 ReleaseDistanceDip = releaseDistance ?? previous.ReleaseDistanceDip,

@@ -92,12 +92,64 @@ public sealed class GroupSnapTests
     [Fact]
     public void DistantAndOffscreenEdgesDoNotAttractTheWindow()
     {
-        var snap = new GroupSnap([new(100, 100, 200, 180), new(600, 100, 192, 180)], [Primary], new());
+        var snap = new GroupSnap([new(100, 100, 200, 180), new(600, 100, 192, 180)], [Primary],
+            new() { ScreenEdgeEnabled = false });
         var distant = new LayoutRect(309, 400, 160, 140);
         var nearScreenEdge = new LayoutRect(793, 140, 205, 140);
 
         Assert.Equal(distant, snap.Apply(distant));
         Assert.Equal(nearScreenEdge, snap.Apply(nearScreenEdge));
+        Assert.Equal(306, snap.Apply(new(311, 105, 160, 140)).Left);
+    }
+
+    [Theory]
+    [InlineData(true, 6)]
+    [InlineData(false, 0)]
+    public void WorkAreaCornersSnapAndLightBothEdges(bool keepGap, int inset)
+    {
+        var snap = new GroupSnap([], [Primary], new() { KeepScreenGap = keepGap });
+        var raw = new LayoutRect(-2, -2, 200, 140);
+        Assert.Equal(new LayoutRect(inset, inset, 200, 140), snap.Apply(raw));
+        var glow = snap.GetGlow(raw);
+        Assert.Equal(GlowSide.Left, glow.Horizontal?.Edge.Side);
+        Assert.Equal(GlowSide.Top, glow.Vertical?.Edge.Side);
+        Assert.Equal(new LayoutRect(800 - inset, 660 - inset, 200, 140), snap.Apply(new(795, 655, 200, 140)));
+    }
+
+    [Fact]
+    public void ScreenEdgesScaleAndReleaseOnTheDestinationMonitor()
+    {
+        var second = new LayoutMonitor("secondary", new(-1200, 40, 1200, 900), 144, false);
+        var snap = new GroupSnap([], [Primary, second], new() { GapDip = 8 });
+        Assert.Equal(-1188, snap.Apply(new(-1173, 67, 200, 140)).Left);
+        Assert.Equal(52, snap.Apply(new(-1164, 76, 200, 140)).Top);
+        var released = new LayoutRect(-1163, 77, 200, 140);
+        Assert.Equal(released, snap.Apply(released));
+        Assert.Equal(default, snap.GetGlow(released));
+        Assert.Equal(8, snap.Apply(new(16, 200, 200, 140)).Left);
+    }
+
+    [Theory]
+    [InlineData(true, 994, 794)]
+    [InlineData(false, 1000, 800)]
+    public void ScreenResizeKeepsOppositeCornerAndMinimumSize(bool keepGap, int right, int bottom)
+    {
+        var snap = new GroupSnap([], [Primary], new() { KeepScreenGap = keepGap });
+        var resized = snap.ApplyResize(new(500, 400, 495, 395), GlowSide.Right, GlowSide.Bottom, 140, 100);
+        Assert.Equal(new LayoutRect(500, 400, right - 500, bottom - 400), resized);
+        Assert.Equal(GlowSide.Right, snap.GetGlow(resized).Horizontal?.Edge.Side);
+        var small = new LayoutRect(-1, 200, 140, 100);
+        Assert.Equal(small, snap.ApplyResize(small, GlowSide.Left, null, 140, 100));
+    }
+
+    [Fact]
+    public void DisabledMasterSwitchAlsoDisablesScreenEdges()
+    {
+        var snap = new GroupSnap([], [Primary], new() { Enabled = false });
+        var raw = new LayoutRect(2, 2, 160, 140);
+        Assert.Equal(raw, snap.Apply(raw));
+        Assert.Equal(raw, snap.ApplyResize(raw, GlowSide.Left, GlowSide.Top, 100, 100));
+        Assert.Equal(default, snap.GetGlow(raw));
     }
 
     [Fact]

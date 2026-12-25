@@ -371,6 +371,10 @@ internal sealed class LayoutPage : Component<LayoutPageProps>
 
         var snapRowRef = this.UseElementRef<FrameworkElement>();
         var snapToggleRef = this.UseElementRef<Control>();
+        var screenRowRef = this.UseElementRef<FrameworkElement>();
+        var screenToggleRef = this.UseElementRef<Control>();
+        var modeRowRef = this.UseElementRef<FrameworkElement>();
+        var modeComboRef = this.UseElementRef<Control>();
         var glowRowRef = this.UseElementRef<FrameworkElement>();
         var glowToggleRef = this.UseElementRef<Control>();
         var distancesExpanderRef = this.UseElementRef<FrameworkElement>();
@@ -459,6 +463,8 @@ internal sealed class LayoutPage : Component<LayoutPageProps>
         UseEffect(() => SettingsUi.ScheduleFocus(props.FocusRequest, id => id switch
         {
             SettingId.Snap => (snapRowRef.Current, snapToggleRef.Current),
+            SettingId.ScreenEdge => (screenRowRef.Current, screenToggleRef.Current),
+            SettingId.ScreenGap => (modeRowRef.Current, modeComboRef.Current),
             SettingId.Glow => (glowRowRef.Current, glowToggleRef.Current),
             SettingId.Distances => (distancesExpanderRef.Current, distancesExpanderRef.Current as Control),
             SettingId.Collapse => (collapseExpanderRef.Current, collapseExpanderRef.Current as Control),
@@ -476,6 +482,23 @@ internal sealed class LayoutPage : Component<LayoutPageProps>
         var snapToggle = ToggleSwitch(snap.Enabled, props.OnSnapEnabledChanged)
             .AutomationName(Strings.Get("Snap/Text"))
             .Ref(snapToggleRef);
+
+        bool screenEnabled = snap.Enabled && snap.ScreenEdgeEnabled;
+        var screenToggle = ToggleSwitch(snap.ScreenEdgeEnabled, props.OnScreenEdgeChanged)
+            .IsEnabled(snap.Enabled)
+            .AutomationName(Strings.Get("ScreenEdge/Text"))
+            .Ref(screenToggleRef);
+        var screenMode = ComboBox(
+            [Strings.Get("KeepGap"), Strings.Get("ZeroGap")],
+            snap.KeepScreenGap ? 0 : 1,
+            index =>
+            {
+                if (index is 0 or 1) props.OnKeepScreenGapChanged(index == 0);
+            })
+            .MinWidth(160)
+            .IsEnabled(screenEnabled)
+            .AutomationName(Strings.Get("ScreenGap/Text"))
+            .Ref(modeComboRef);
 
         var glowToggle = ToggleSwitch(snap.GlowEnabled, props.OnGlowEnabledChanged)
             .IsEnabled(snap.Enabled)
@@ -616,6 +639,10 @@ internal sealed class LayoutPage : Component<LayoutPageProps>
         return VStack(8,
             SettingsUi.PageHeading(Strings.Get("LayoutHeading/Text")),
             SettingsUi.SettingRow(Strings.Get("Snap/Text"), Strings.Get("SnapDescription/Text"), snapToggle, snapRowRef),
+            SettingsUi.SettingRow(Strings.Get("ScreenEdge/Text"), null, screenToggle, screenRowRef,
+                opacity: snap.Enabled ? 1.0 : 0.48),
+            SettingsUi.SettingRow(Strings.Get("ScreenGap/Text"), Strings.Get("ScreenGapDescription/Text"), screenMode, modeRowRef,
+                opacity: screenEnabled ? 1.0 : 0.48),
             SettingsUi.SettingRow(
                 Strings.Get("Glow/Text"),
                 Strings.Get("GlowDescription/Text"),

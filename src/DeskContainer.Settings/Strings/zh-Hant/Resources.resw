@@ -137,4 +137,9 @@
   <data name="SaveFailed" xml:space="preserve"><value>無法儲存設定</value></data>
   <data name="OneItem" xml:space="preserve"><value>1 個項目</value></data>
   <data name="DefaultNotice" xml:space="preserve"><value>這次將使用預設設定。請檢查設定檔。</value></data>
+  <data name="ScreenEdge.Text" xml:space="preserve"><value>螢幕邊緣吸附</value></data>
+  <data name="ScreenGap.Text" xml:space="preserve"><value>螢幕邊緣吸附模式</value></data>
+  <data name="ScreenGapDescription.Text" xml:space="preserve"><value>保留間距時，螢幕邊距與群組間距相同</value></data>
+  <data name="KeepGap" xml:space="preserve"><value>保留間距吸附</value></data>
+  <data name="ZeroGap" xml:space="preserve"><value>零間距吸附</value></data>
 </root>

@@ -661,6 +661,16 @@ internal sealed class SettingsApp : Component
                             _ = TryPersist(current => SettingsHelpers.WithGroupSnap(current, enabled: enabled));
                         }
                     },
+                    OnScreenEdgeChanged: enabled =>
+                    {
+                        if (enabled != settingsRef.Current.GroupSnap.ScreenEdgeEnabled)
+                            _ = TryPersist(current => SettingsHelpers.WithGroupSnap(current, screenEdgeEnabled: enabled));
+                    },
+                    OnKeepScreenGapChanged: keep =>
+                    {
+                        if (keep != settingsRef.Current.GroupSnap.KeepScreenGap)
+                            _ = TryPersist(current => SettingsHelpers.WithGroupSnap(current, keepScreenGap: keep));
+                    },
                     OnGlowEnabledChanged: enabled =>
                     {
                         if (enabled != settingsRef.Current.GroupSnap.GlowEnabled)

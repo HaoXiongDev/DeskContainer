@@ -81,6 +81,8 @@ internal sealed class SettingsGroupEntry
 
 public sealed class GroupSnapSettings
 {
+    public bool ScreenEdgeEnabled { get; init; } = true;
+    public bool KeepScreenGap { get; init; } = true;
     public bool Enabled { get; init; } = true;
     public bool GlowEnabled { get; init; } = true;
     public int GapDip { get; init; } = 6;
