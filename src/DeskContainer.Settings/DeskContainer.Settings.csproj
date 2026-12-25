@@ -16,6 +16,7 @@
     <WindowsPackageType>None</WindowsPackageType>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <WindowsAppSdkDeploymentManagerInitialize>false</WindowsAppSdkDeploymentManagerInitialize>
+    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>..\DeskContainer.App\resources\icons\DeskContainer.ico</ApplicationIcon>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -24,11 +25,9 @@
   <ItemGroup>
     <Content Include="$(ApplicationIcon)" Link="DeskContainer.ico"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <PackageReference Include="Microsoft.UI.Reactor" Version="0.1.0-preview.19" />
     <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.0" />
-    <PackageReference Include="Microsoft.WindowsAppSDK.Runtime" Version="2.7.0" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.4654" PrivateAssets="all" />
-    <PackageReference Include="Microsoft.Windows.SDK.BuildTools.MSIX" Version="1.7.260930100" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools.MSIX" Version="1.7.251221100" PrivateAssets="all" />
     <ProjectReference Include="..\DeskContainer.Core\DeskContainer.Core.csproj" />
     <ProjectReference Include="..\DeskContainer.Windows\DeskContainer.Windows.csproj" />
   </ItemGroup>

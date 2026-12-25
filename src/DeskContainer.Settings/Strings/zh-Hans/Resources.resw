@@ -140,6 +140,6 @@
   <data name="ScreenEdge.Text" xml:space="preserve"><value>屏幕边缘吸附</value></data>
   <data name="ScreenGap.Text" xml:space="preserve"><value>屏幕边缘吸附模式</value></data>
   <data name="ScreenGapDescription.Text" xml:space="preserve"><value>保留间距时，屏幕边距与分组间距相同</value></data>
-  <data name="KeepGap" xml:space="preserve"><value>保留间距吸附</value></data>
-  <data name="ZeroGap" xml:space="preserve"><value>零间距吸附</value></data>
+  <data name="KeepGap.Content" xml:space="preserve"><value>保留间距吸附</value></data>
+  <data name="ZeroGap.Content" xml:space="preserve"><value>零间距吸附</value></data>
 </root>

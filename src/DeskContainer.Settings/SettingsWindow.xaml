@@ -1,0 +1,388 @@
+<Window x:Class="DeskContainer.Settings.SettingsWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Grid x:Name="RootGrid" ActualThemeChanged="OnActualThemeChanged">
+    <Grid.Resources>
+      <ResourceDictionary>
+        <ResourceDictionary.ThemeDictionaries>
+          <ResourceDictionary x:Key="Dark">
+            <LinearGradientBrush x:Key="PreviewWallpaperBase" StartPoint="0,0" EndPoint="1,1">
+              <GradientStop Color="#0E1324" Offset="0" />
+              <GradientStop Color="#171E36" Offset="1" />
+            </LinearGradientBrush>
+            <RadialGradientBrush x:Key="PreviewWallpaperGlow1" Center=".22,.28" GradientOrigin=".22,.28" RadiusX=".55" RadiusY=".55">
+              <GradientStop Color="#853880FF" Offset="0" />
+              <GradientStop Color="#003880FF" Offset="1" />
+            </RadialGradientBrush>
+            <RadialGradientBrush x:Key="PreviewWallpaperGlow2" Center=".80,.72" GradientOrigin=".80,.72" RadiusX=".55" RadiusY=".55">
+              <GradientStop Color="#6B9B59FF" Offset="0" />
+              <GradientStop Color="#009B59FF" Offset="1" />
+            </RadialGradientBrush>
+            <RadialGradientBrush x:Key="PreviewWallpaperGlow3" Center=".68,.18" GradientOrigin=".68,.18" RadiusX=".45" RadiusY=".45">
+              <GradientStop Color="#402DD4BF" Offset="0" />
+              <GradientStop Color="#002DD4BF" Offset="1" />
+            </RadialGradientBrush>
+          </ResourceDictionary>
+          <ResourceDictionary x:Key="Light">
+            <LinearGradientBrush x:Key="PreviewWallpaperBase" StartPoint="0,0" EndPoint="1,1">
+              <GradientStop Color="#DBEAFE" Offset="0" />
+              <GradientStop Color="#EFF6FF" Offset="1" />
+            </LinearGradientBrush>
+            <RadialGradientBrush x:Key="PreviewWallpaperGlow1" Center=".22,.28" GradientOrigin=".22,.28" RadiusX=".55" RadiusY=".55">
+              <GradientStop Color="#CC7DB9FF" Offset="0" />
+              <GradientStop Color="#007DB9FF" Offset="1" />
+            </RadialGradientBrush>
+            <RadialGradientBrush x:Key="PreviewWallpaperGlow2" Center=".80,.72" GradientOrigin=".80,.72" RadiusX=".55" RadiusY=".55">
+              <GradientStop Color="#A6C4AFFF" Offset="0" />
+              <GradientStop Color="#00C4AFFF" Offset="1" />
+            </RadialGradientBrush>
+            <RadialGradientBrush x:Key="PreviewWallpaperGlow3" Center=".70,.20" GradientOrigin=".70,.20" RadiusX=".48" RadiusY=".48">
+              <GradientStop Color="#998CE6FA" Offset="0" />
+              <GradientStop Color="#008CE6FA" Offset="1" />
+            </RadialGradientBrush>
+          </ResourceDictionary>
+          <ResourceDictionary x:Key="HighContrast">
+            <SolidColorBrush x:Key="PreviewWallpaperBase" Color="{ThemeResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="PreviewWallpaperGlow1" Color="Transparent" />
+            <SolidColorBrush x:Key="PreviewWallpaperGlow2" Color="Transparent" />
+            <SolidColorBrush x:Key="PreviewWallpaperGlow3" Color="Transparent" />
+          </ResourceDictionary>
+        </ResourceDictionary.ThemeDictionaries>
+        <Style x:Key="SettingCard" TargetType="Border">
+          <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+          <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+          <Setter Property="BorderThickness" Value="1" />
+          <Setter Property="CornerRadius" Value="6" />
+          <Setter Property="Padding" Value="16,12" />
+        </Style>
+      </ResourceDictionary>
+    </Grid.Resources>
+    <NavigationView x:Name="Navigation" IsBackButtonVisible="Collapsed" IsSettingsVisible="False" OpenPaneLength="220" CompactModeThresholdWidth="700" ExpandedModeThresholdWidth="840" SelectionChanged="OnNavigationChanged">
+      <NavigationView.AutoSuggestBox>
+        <AutoSuggestBox x:Name="SearchInput" x:Uid="Search" QueryIcon="Find" TextChanged="OnSearchTextChanged" QuerySubmitted="OnSearchSubmitted" />
+      </NavigationView.AutoSuggestBox>
+      <NavigationView.MenuItems>
+        <NavigationViewItem x:Uid="AppearanceNav" Tag="0">
+          <NavigationViewItem.Icon>
+            <FontIcon Glyph="" />
+          </NavigationViewItem.Icon>
+        </NavigationViewItem>
+        <NavigationViewItem x:Uid="LayoutNav" Tag="1">
+          <NavigationViewItem.Icon>
+            <FontIcon Glyph="" />
+          </NavigationViewItem.Icon>
+        </NavigationViewItem>
+        <NavigationViewItem x:Uid="GroupsNav" Tag="2">
+          <NavigationViewItem.Icon>
+            <FontIcon Glyph="" />
+          </NavigationViewItem.Icon>
+        </NavigationViewItem>
+        <NavigationViewItem x:Uid="GeneralNav" Tag="3">
+          <NavigationViewItem.Icon>
+            <FontIcon Glyph="" />
+          </NavigationViewItem.Icon>
+        </NavigationViewItem>
+      </NavigationView.MenuItems>
+      <Grid RowDefinitions="Auto,*">
+        <InfoBar x:Name="StatusBanner" Margin="24,8,24,0" />
+        <ScrollViewer x:Name="ContentScroll" Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
+          <Grid MaxWidth="920" Margin="24,24,24,32">
+            <StackPanel x:Name="AppearancePage" Spacing="8" Visibility="Collapsed">
+              <TextBlock x:Uid="AppearanceHeading" Style="{StaticResource TitleTextBlockStyle}" Margin="0,0,0,14" />
+              <Border Style="{StaticResource SettingCard}">
+                <StackPanel Spacing="12">
+                  <TextBlock x:Uid="Preview" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                  <Grid MinHeight="190">
+                    <Border CornerRadius="6" Background="{ThemeResource PreviewWallpaperBase}" />
+                    <Border CornerRadius="6" Background="{ThemeResource PreviewWallpaperGlow1}" />
+                    <Border CornerRadius="6" Background="{ThemeResource PreviewWallpaperGlow2}" />
+                    <Border CornerRadius="6" Background="{ThemeResource PreviewWallpaperGlow3}" />
+                    <Border x:Name="CurrentPreview" Width="276" HorizontalAlignment="Center" VerticalAlignment="Center" BorderThickness="1">
+                      <StackPanel>
+                        <Border x:Name="CurrentPreviewHeader" Padding="12,8">
+                          <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock x:Name="PreviewTitle" x:Uid="Workspace" FontWeight="SemiBold" />
+                            <TextBlock x:Name="PreviewCount" Grid.Column="1" x:Uid="PreviewCount" FontSize="12" />
+                          </Grid>
+                        </Border>
+                        <Border x:Name="CurrentPreviewBody" Padding="16">
+                          <StackPanel Orientation="Horizontal" Spacing="22" HorizontalAlignment="Center">
+                            <StackPanel Spacing="5"><SymbolIcon Symbol="Folder" /><TextBlock x:Uid="Projects" FontSize="12" /></StackPanel>
+                            <StackPanel Spacing="5"><SymbolIcon Symbol="Document" /><TextBlock x:Uid="Plan" FontSize="12" /></StackPanel>
+                            <StackPanel Spacing="5"><SymbolIcon Symbol="Pictures" /><TextBlock x:Uid="Image" FontSize="12" /></StackPanel>
+                          </StackPanel>
+                        </Border>
+                      </StackPanel>
+                    </Border>
+                  </Grid>
+                </StackPanel>
+              </Border>
+              <Border x:Name="RowOpacity" Style="{StaticResource SettingCard}">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+                  <StackPanel VerticalAlignment="Center" Spacing="3">
+                    <TextBlock x:Uid="Opacity" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                    <TextBlock x:Uid="OpacityDescription" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <Slider x:Name="BackgroundTransparency" x:Uid="OpacityControl" Width="132" Maximum="100" StepFrequency="1" ValueChanged="OnTransparencyChanged" />
+                    <TextBlock x:Name="TransparencyValue" Width="50" VerticalAlignment="Center" />
+                  </StackPanel>
+                </Grid>
+              </Border>
+              <Border x:Name="RowTheme" Style="{StaticResource SettingCard}">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+                  <StackPanel VerticalAlignment="Center" Spacing="3">
+                    <TextBlock x:Uid="Theme" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                    <TextBlock x:Uid="ThemeDescription" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <ComboBox x:Name="ThemeSelector" x:Uid="ThemeControl" MinWidth="128" SelectionChanged="OnThemeChanged">
+                      <ComboBoxItem x:Uid="SystemOption" />
+                      <ComboBoxItem x:Uid="Light" />
+                      <ComboBoxItem x:Uid="Dark" />
+                    </ComboBox>
+                  </StackPanel>
+                </Grid>
+              </Border>
+              <Border x:Name="RowIconStyle" Style="{StaticResource SettingCard}">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+                  <StackPanel VerticalAlignment="Center" Spacing="3">
+                    <TextBlock x:Uid="IconStyle" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                    <TextBlock x:Uid="IconDescription" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                  </StackPanel>
+                  <ComboBox Grid.Column="1" x:Name="IconStyleSelector" x:Uid="IconStyleControl" MinWidth="128" VerticalAlignment="Center" SelectionChanged="OnIconStyleChanged">
+                    <ComboBoxItem x:Uid="Native" />
+                    <ComboBoxItem x:Uid="Relief" />
+                    <ComboBoxItem x:Uid="Material" />
+                  </ComboBox>
+                </Grid>
+              </Border>
+              <Border x:Name="RowCorner" Style="{StaticResource SettingCard}">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+                  <StackPanel VerticalAlignment="Center" Spacing="3">
+                    <TextBlock x:Uid="Corner" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                    <TextBlock x:Uid="CornerDescription" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <ComboBox x:Name="CornerStyleSegmented" x:Uid="CornerControl" MinWidth="128" SelectionChanged="OnCornerStyleChanged">
+                      <ComboBoxItem x:Uid="Rounded" />
+                      <ComboBoxItem x:Uid="Square" />
+                    </ComboBox>
+                  </StackPanel>
+                </Grid>
+              </Border>
+            </StackPanel>
+            <StackPanel x:Name="LayoutPage" Spacing="8" Visibility="Collapsed">
+              <TextBlock x:Uid="LayoutHeading" Style="{StaticResource TitleTextBlockStyle}" Margin="0,0,0,14" />
+              <Border x:Name="RowSnap" Style="{StaticResource SettingCard}">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+                  <StackPanel VerticalAlignment="Center" Spacing="3">
+                    <TextBlock x:Uid="Snap" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                    <TextBlock x:Uid="SnapDescription" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <ToggleSwitch x:Name="SnapEnabled" x:Uid="SnapControl" Toggled="OnSnapEnabledToggled" />
+                  </StackPanel>
+                </Grid>
+              </Border>
+              <Border x:Name="ScreenEdgeRow" Style="{StaticResource SettingCard}">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+                  <TextBlock x:Name="ScreenEdgeLabel" x:Uid="ScreenEdge" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                  <ToggleSwitch Grid.Column="1" x:Name="ScreenEdgeEnabled" AutomationProperties.LabeledBy="{Binding ElementName=ScreenEdgeLabel}" Toggled="OnScreenEdgeToggled" />
+                </Grid>
+              </Border>
+              <Border x:Name="ScreenGapRow" Style="{StaticResource SettingCard}">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+                  <StackPanel VerticalAlignment="Center" Spacing="3">
+                    <TextBlock x:Name="ScreenGapLabel" x:Uid="ScreenGap" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                    <TextBlock x:Uid="ScreenGapDescription" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                  </StackPanel>
+                  <ComboBox Grid.Column="1" x:Name="ScreenGapMode" MinWidth="160" AutomationProperties.LabeledBy="{Binding ElementName=ScreenGapLabel}" SelectionChanged="OnScreenGapChanged">
+                    <ComboBoxItem x:Uid="KeepGap" />
+                    <ComboBoxItem x:Uid="ZeroGap" />
+                  </ComboBox>
+                </Grid>
+              </Border>
+              <Border x:Name="GlowRow" Style="{StaticResource SettingCard}">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+                  <StackPanel VerticalAlignment="Center" Spacing="3">
+                    <TextBlock x:Uid="Glow" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                    <TextBlock x:Uid="GlowDescription" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <ToggleSwitch x:Name="GlowEnabled" x:Uid="GlowControl" Toggled="OnGlowEnabledToggled" />
+                  </StackPanel>
+                </Grid>
+              </Border>
+              <Expander x:Name="SnapAdvancedExpander" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                <Expander.Header>
+                  <StackPanel Spacing="3">
+                    <TextBlock x:Uid="Distances" />
+                    <TextBlock x:Name="SnapSummaryText" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" />
+                  </StackPanel>
+                </Expander.Header>
+                <StackPanel Spacing="6">
+                  <Border Style="{StaticResource SettingCard}">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+                      <StackPanel VerticalAlignment="Center" Spacing="3">
+                        <TextBlock x:Uid="Gap" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                      </StackPanel>
+                      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                        <Slider x:Name="SnapGap" x:Uid="GapControl" Width="132" Maximum="32" StepFrequency="1" ValueChanged="OnSnapSliderChanged" />
+                        <TextBlock x:Name="SnapGapValue" Width="50" VerticalAlignment="Center" />
+                      </StackPanel>
+                    </Grid>
+                  </Border>
+                  <Border Style="{StaticResource SettingCard}">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+                      <StackPanel VerticalAlignment="Center" Spacing="3">
+                        <TextBlock x:Uid="SnapDistance" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                      </StackPanel>
+                      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                        <Slider x:Name="SnapDistance" x:Uid="SnapDistanceControl" Width="132" Maximum="40" StepFrequency="1" ValueChanged="OnSnapSliderChanged" />
+                        <TextBlock x:Name="SnapDistanceValue" Width="50" VerticalAlignment="Center" />
+                      </StackPanel>
+                    </Grid>
+                  </Border>
+                  <Border Style="{StaticResource SettingCard}">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+                      <StackPanel VerticalAlignment="Center" Spacing="3">
+                        <TextBlock x:Uid="ReleaseDistance" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                      </StackPanel>
+                      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                        <Slider x:Name="ReleaseDistance" x:Uid="ReleaseDistanceControl" Width="132" Maximum="60" StepFrequency="1" ValueChanged="OnSnapSliderChanged" />
+                        <TextBlock x:Name="ReleaseDistanceValue" Width="50" VerticalAlignment="Center" />
+                      </StackPanel>
+                    </Grid>
+                  </Border>
+                </StackPanel>
+              </Expander>
+              <Expander x:Name="CollapseDetailsExpander" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                <Expander.Header>
+                  <StackPanel Spacing="3">
+                    <TextBlock x:Uid="Collapse" />
+                    <TextBlock x:Name="CollapseSummaryText" Style="{StaticResource CaptionTextBlockStyle}" />
+                  </StackPanel>
+                </Expander.Header>
+                <StackPanel Spacing="6">
+                  <Border Style="{StaticResource SettingCard}">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+                      <StackPanel VerticalAlignment="Center" Spacing="3">
+                        <TextBlock x:Uid="DoubleClick" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                      </StackPanel>
+                      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                        <ToggleSwitch x:Name="CollapseEnabled" x:Uid="DoubleClickControl" Toggled="OnCollapseEnabledChanged" />
+                      </StackPanel>
+                    </Grid>
+                  </Border>
+                  <Border Style="{StaticResource SettingCard}">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+                      <StackPanel VerticalAlignment="Center" Spacing="3">
+                        <TextBlock x:Uid="Speed" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                      </StackPanel>
+                      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                        <ComboBox x:Name="CollapseSpeedSegmented" x:Uid="SpeedControl" MinWidth="128" SelectionChanged="OnCollapseSpeedChanged">
+                          <ComboBoxItem x:Uid="Fast" />
+                          <ComboBoxItem x:Uid="Moderate" />
+                        </ComboBox>
+                      </StackPanel>
+                    </Grid>
+                  </Border>
+                </StackPanel>
+              </Expander>
+              <Border x:Name="RowSize" Style="{StaticResource SettingCard}">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+                  <StackPanel VerticalAlignment="Center" Spacing="3">
+                    <TextBlock x:Uid="Size" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                    <TextBlock x:Uid="SizeDescription" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <NumberBox x:Name="GroupWidth" x:Uid="Width" Width="102" Minimum="140" Maximum="10000" ValueChanged="OnNewGroupSizeChanged" LostFocus="OnNumberBoxLostFocus" />
+                    <NumberBox x:Name="GroupHeight" x:Uid="Height" Width="102" Minimum="100" Maximum="10000" ValueChanged="OnNewGroupSizeChanged" LostFocus="OnNumberBoxLostFocus" />
+                  </StackPanel>
+                </Grid>
+              </Border>
+            </StackPanel>
+            <StackPanel x:Name="GroupsPage" Spacing="8" Visibility="Collapsed">
+              <TextBlock x:Uid="GroupsHeading" Style="{StaticResource TitleTextBlockStyle}" Margin="0,0,0,14" />
+              <Border x:Name="GroupsCard" Style="{StaticResource SettingCard}">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+                  <StackPanel VerticalAlignment="Center" Spacing="3">
+                    <TextBlock x:Uid="Rename" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                    <TextBlock x:Name="GroupsCountHeader" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <Button x:Uid="Refresh" Click="OnRefreshGroups" />
+                  </StackPanel>
+                </Grid>
+              </Border>
+              <StackPanel x:Name="GroupEditors" Spacing="6" />
+            </StackPanel>
+            <StackPanel x:Name="GeneralPage" Spacing="8" Visibility="Collapsed">
+              <TextBlock x:Uid="GeneralHeading" Style="{StaticResource TitleTextBlockStyle}" Margin="0,0,0,14" />
+              <Border x:Name="RowLanguage" Style="{StaticResource SettingCard}">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+                  <StackPanel VerticalAlignment="Center" Spacing="3">
+                    <TextBlock x:Uid="DisplayLanguage" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                    <TextBlock x:Uid="LanguageDescription" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                  </StackPanel>
+                  <ComboBox x:Name="LanguageSelector" x:Uid="LanguageControl" Grid.Column="1" MinWidth="156" VerticalAlignment="Center" SelectionChanged="OnLanguageChanged">
+                    <ComboBoxItem x:Uid="SystemOption" />
+                    <ComboBoxItem Content="简体中文" />
+                    <ComboBoxItem Content="繁體中文" />
+                    <ComboBoxItem Content="English" />
+                  </ComboBox>
+                </Grid>
+              </Border>
+              <Border x:Name="RowAutoStart" Style="{StaticResource SettingCard}">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+                  <StackPanel VerticalAlignment="Center" Spacing="3">
+                    <TextBlock x:Uid="Startup" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                    <TextBlock x:Name="StartupDescription" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <ToggleSwitch x:Name="LaunchAtSignIn" x:Uid="StartupControl" Toggled="OnLaunchAtSignInToggled" />
+                  </StackPanel>
+                </Grid>
+              </Border>
+              <InfoBar x:Name="StartupStatusBar" IsClosable="False">
+                <InfoBar.ActionButton>
+                  <Button x:Name="StartupAction" Click="OnRepairStartupRegistration" />
+                </InfoBar.ActionButton>
+              </InfoBar>
+              <Border x:Name="RowDiagnostics" Style="{StaticResource SettingCard}">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+                  <StackPanel VerticalAlignment="Center" Spacing="3">
+                    <TextBlock x:Uid="Diagnostics" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                    <TextBlock x:Name="DiagnosticsDescription" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                  </StackPanel>
+                  <ToggleSwitch Grid.Column="1" x:Name="CrashEnabled" VerticalAlignment="Center" x:Uid="DiagnosticsControl" Toggled="OnCrashToggled" />
+                </Grid>
+              </Border>
+              <Border x:Name="RowConfig" Style="{StaticResource SettingCard}">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+                  <StackPanel VerticalAlignment="Center" Spacing="3">
+                    <TextBlock x:Uid="Config" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                    <TextBlock x:Name="ConfigPathText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <Button x:Uid="OpenLocation" Click="OnOpenConfigFolder" />
+                  </StackPanel>
+                </Grid>
+              </Border>
+              <Border x:Name="RowReset" Style="{StaticResource SettingCard}">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+                  <StackPanel VerticalAlignment="Center" Spacing="3">
+                    <TextBlock x:Uid="Reset" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                    <TextBlock x:Uid="ResetDescription" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <Button x:Uid="ResetButton" Click="OnResetRequested" />
+                  </StackPanel>
+                </Grid>
+              </Border>
+            </StackPanel>
+          </Grid>
+        </ScrollViewer>
+      </Grid>
+    </NavigationView>
+  </Grid>
+</Window>

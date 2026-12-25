@@ -140,6 +140,6 @@
   <data name="ScreenEdge.Text" xml:space="preserve"><value>Snap to screen edges</value></data>
   <data name="ScreenGap.Text" xml:space="preserve"><value>Screen edge snap mode</value></data>
   <data name="ScreenGapDescription.Text" xml:space="preserve"><value>Keep gap uses the same spacing as the gap between groups.</value></data>
-  <data name="KeepGap" xml:space="preserve"><value>Keep gap</value></data>
-  <data name="ZeroGap" xml:space="preserve"><value>No gap</value></data>
+  <data name="KeepGap.Content" xml:space="preserve"><value>Keep gap</value></data>
+  <data name="ZeroGap.Content" xml:space="preserve"><value>No gap</value></data>
 </root>
