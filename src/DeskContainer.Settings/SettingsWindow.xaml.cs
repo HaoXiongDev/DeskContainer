@@ -202,6 +202,8 @@ public sealed partial class SettingsWindow : Window
 
     private void OnWindowClosed(object sender, WindowEventArgs args)
     {
+        // Hide before WinUI releases the content so the empty window cannot flash white.
+        AppWindow.Hide();
         _statusHideTimer.Stop();
         FlushPendingTransparency();
         FlushPendingSnap();
