@@ -12,6 +12,8 @@ flowchart LR
     App --> Windows["Windows · 原生适配"]
     Settings["Settings · 设置界面"] --> Core
     Settings --> Windows
+    App -.-> Guardian["Guardian · 桌面恢复"]
+    Guardian --> OS
     Windows --> OS["Win32 与 Explorer Shell"]
 ```
 
@@ -19,7 +21,8 @@ flowchart LR
 | --- | --- | --- |
 | **Core** | 定义分组、配置和布局的数据模型。计算窗口位置、显示器工作区内的恢复位置、网格、碰撞、吸附、图标排序及裁剪区域。像素混合和文字阴影使用数组与数值。 | [Layout](../src/DeskContainer.Core/Layout) · [Rendering](../src/DeskContainer.Core/Rendering) · [Configuration](../src/DeskContainer.Core/Configuration) |
 | **Windows** | 封装 HWND、窗口消息、Z 顺序、显示器和系统外观。管理 Shell COM、桌面快照、OLE 拖放、Explorer 绘制区域的应用和恢复，以及 GDI 位图资源。 | [Windowing](../src/DeskContainer.Windows/Windowing) · [Shell](../src/DeskContainer.Windows/Shell) · [Rendering](../src/DeskContainer.Windows/Rendering) · [Interop](../src/DeskContainer.Windows/Interop) |
-| **App** | 启动单实例托盘进程及 UI 消息循环，创建和管理分组窗口。把原生输入转换成 Core 能消费的数据，提交布局，调用 Windows 更新桌面和窗口。负责输入状态、吸附动效、设置刷新、Explorer 重连及恢复子进程。 | [Host](../src/DeskContainer.App/Host) · [Groups](../src/DeskContainer.App/Groups) · [Desktop](../src/DeskContainer.App/Desktop) · [Infrastructure](../src/DeskContainer.App/Infrastructure) |
+| **App** | 启动单实例托盘进程及 UI 消息循环，创建和管理分组窗口。把原生输入转换成 Core 能消费的数据，提交布局，调用 Windows 更新桌面和窗口。负责输入状态、吸附动效、设置刷新、Explorer 重连及守护进程的启动与监测。 | [Host](../src/DeskContainer.App/Host) · [Groups](../src/DeskContainer.App/Groups) · [Desktop](../src/DeskContainer.App/Desktop) · [Infrastructure](../src/DeskContainer.App/Infrastructure) |
+| **Guardian** | 等待主程序退出或发出归还信号，核对 Explorer 窗口身份后恢复图标。 | [Guardian](../src/DeskContainer.Guardian) |
 | **Settings** | 展示并编辑外观、吸附、分组名称和新建分组默认值。复用 Core 的配置模型、验证和存储，通过 Windows 提供的窗口消息做透明度预览。 | [SettingsWindow.xaml](../src/DeskContainer.Settings/SettingsWindow.xaml) · [SettingsWindow.xaml.cs](../src/DeskContainer.Settings/SettingsWindow.xaml.cs) |
 
 Core 和 Windows 独立编译。App 在 [LayoutCoordinates](../src/DeskContainer.App/Infrastructure/LayoutCoordinates.cs) 转换布局坐标与 Win32 类型。Core 的公开能力以输入数据、计算结果和少量随一次交互保存的状态为契约，例如 `GroupSnap` 保存吸附与脱离状态。`IGroupWindowActions` 负责把分组窗口的事件交给应用宿主。 [GroupSnap](../src/DeskContainer.Core/Layout/Groups/GroupSnap.cs) · [IGroupWindowActions](../src/DeskContainer.App/Groups/Window/IGroupWindowActions.cs)
@@ -52,9 +55,9 @@ Core 的 ShelfStore 管理主动暂存、剪贴板多选、去重和历史容量
 
 ### Shell 拖放、桌面裁剪和恢复
 
-启动后，DeskContainer 枚举 Explorer 桌面并准备合成首帧。恢复进程保存原生可见性并暂时隐藏 Explorer 图标层。分组和散落区共享布局，每个图标由其所属区域绘制。OLE 负责 Shell 拖放，跨区移动提交布局引用。退出时恢复进程归还原生图标层。 [桌面接管与恢复](desktop-icon-takeover.md) · [DesktopTakeoverWatch](../src/DeskContainer.App/Desktop/Takeover/DesktopTakeoverWatch.cs)
+启动后，DeskContainer 枚举 Explorer 桌面并准备合成首帧。Guardian 就绪后，主程序保存原生可见性并暂时隐藏 Explorer 图标层。分组和散落区共享布局，每个图标由其所属区域绘制。OLE 负责 Shell 拖放，跨区移动提交布局引用。退出时恢复进程归还原生图标层。 [桌面接管与恢复](desktop-icon-takeover.md) · [DesktopTakeoverWatch](../src/DeskContainer.App/Desktop/Takeover/DesktopTakeoverWatch.cs)
 
-主 STA 处理窗口和 OLE 消息。独立 Shell STA 创建、使用和释放主进程的 Shell 会话，负责枚举、图标提取和系统打开操作。恢复进程在自己的 STA 持有独立会话。 [ShellDispatcher](../src/DeskContainer.App/Desktop/ShellDispatcher.cs) · [Program](../src/DeskContainer.App/Program.cs)
+主 STA 处理窗口和 OLE 消息。独立 Shell STA 创建、使用和释放主进程的 Shell 会话，负责枚举、图标提取和系统打开操作。[Guardian](../src/DeskContainer.Guardian/Program.cs) 只等待进程退出或归还信号，使用共享的 Win32 窗口恢复代码，不创建 Shell 会话。 [ShellDispatcher](../src/DeskContainer.App/Desktop/ShellDispatcher.cs) · [Program](../src/DeskContainer.App/Program.cs)
 
 Explorer 的桌面快照是图标来源。DeskContainer 保存图标的位置和分组引用，已有桌面图标跨区域移动只更新布局。桌面粘贴和创建快捷方式由目标文件夹的 Shell `IDropTarget` 接收 OLE 数据对象，菜单也向目标查询可用操作。需要确认文件移动结果或获取分组粘贴后的实际路径时，使用 Shell `IFileOperation`。虚拟文件的内容始终由 Shell 向数据源请求，分组仅用文件名元数据匹配新增桌面项。无法确认归属时保留在散落区。
 

@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>DeskGuardian</AssemblyName>
+    <RootNamespace>DeskContainer.Guardian</RootNamespace>
+    <ApplicationIcon>resources\icons\DeskGuardian.ico</ApplicationIcon>
+    <TargetFramework>net11.0-windows</TargetFramework>
+    <PublishAot>true</PublishAot>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == '' and '$(Platform)' == 'ARM64'">win-arm64</RuntimeIdentifier>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <DisableRuntimeMarshalling>true</DisableRuntimeMarshalling>
+  </PropertyGroup>
+
+  <!-- Share the recovery format and native calls without pulling in WinUI, Win2D or Shell COM. -->
+  <ItemGroup>
+    <Compile Include="..\DeskContainer.Windows\Windowing\WindowVisibilityRecovery.cs" Link="Windows\WindowVisibilityRecovery.cs" />
+    <Compile Include="..\DeskContainer.Windows\Interop\*.Visibility.cs" Link="Windows\%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <Target Name="GetGuardianFiles" Returns="@(_GuardianFiles)">
+    <ItemGroup>
+      <_GuardianFiles Include="$(TargetDir)$(AssemblyName).*" />
+    </ItemGroup>
+  </Target>
+</Project>

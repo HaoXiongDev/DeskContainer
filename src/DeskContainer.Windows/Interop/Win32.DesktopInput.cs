@@ -5,7 +5,6 @@ namespace DeskContainer.Windows;
 public static unsafe partial class Win32
 {
     [LibraryImport("user32.dll")] public static partial nint GetShellWindow();
-    [LibraryImport("user32.dll", EntryPoint = "GetWindowLongW")] internal static partial int GetWindowLong(nint window, int index);
     [LibraryImport("user32.dll")] public static partial nint GetForegroundWindow();
     [LibraryImport("user32.dll")] public static partial nint SetFocus(nint window);
     [LibraryImport("user32.dll")] public static partial short GetKeyState(int key);
@@ -30,14 +29,5 @@ public static unsafe partial class Win32
     {
         var tracking = new MouseTracking { Size = (uint)sizeof(MouseTracking), Flags = 2, Window = window };
         return TrackMouseEvent(ref tracking) != 0;
-    }
-    [LibraryImport("user32.dll", EntryPoint = "GetClassNameW")]
-    private static partial int GetClassName(nint window, char* name, int count);
-
-    public static bool HasClass(nint window, ReadOnlySpan<char> name)
-    {
-        char* buffer = stackalloc char[256];
-        int count = GetClassName(window, buffer, 256);
-        return count != 0 && new ReadOnlySpan<char>(buffer, count).SequenceEqual(name);
     }
 }

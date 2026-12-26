@@ -56,7 +56,7 @@ jobs:
           }
           ./tools/Publish-DeskContainer.ps1 @publishArgs
 
-          foreach ($entry in 'DeskContainer.exe', 'Settings/DeskContainer.Settings.exe') {
+          foreach ($entry in 'DeskContainer.exe', 'DeskGuardian.exe', 'Settings/DeskContainer.Settings.exe') {
               $path = Join-Path $output $entry
               $stream = [System.IO.File]::OpenRead($path)
               try {

@@ -35,5 +35,17 @@
   <ItemGroup>
     <ProjectReference Include="..\DeskContainer.Core\DeskContainer.Core.csproj" />
     <ProjectReference Include="..\DeskContainer.Windows\DeskContainer.Windows.csproj" />
+    <ProjectReference Include="..\DeskContainer.Guardian\DeskContainer.Guardian.csproj" ReferenceOutputAssembly="false" />
+    <Compile Include="..\DeskContainer.Guardian\GuardianProtocol.cs" Link="Desktop\Takeover\GuardianProtocol.cs" />
   </ItemGroup>
+
+  <Target Name="CopyGuardian" AfterTargets="Build" BeforeTargets="StageDeskContainerOutput"
+          Condition="'$(DesignTimeBuild)' != 'true' and '$(_IsPublishing)' != 'true'">
+    <MSBuild Projects="..\DeskContainer.Guardian\DeskContainer.Guardian.csproj" Targets="GetGuardianFiles"
+             Properties="Configuration=$(Configuration);Platform=$(Platform);RuntimeIdentifier=$(RuntimeIdentifier)">
+      <Output TaskParameter="TargetOutputs" ItemName="_GuardianFiles" />
+    </MSBuild>
+    <Error Condition="'@(_GuardianFiles)' == ''" Text="找不到 DeskContainer.Guardian 构建输出。" />
+    <Copy SourceFiles="@(_GuardianFiles)" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" />
+  </Target>
 </Project>

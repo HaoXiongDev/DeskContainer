@@ -6,6 +6,8 @@ DeskContainer 使用 .NET 11 Native AOT、Win32 和 Windows Shell COM。`Core` �
 
 项目级技能位于 `.agents/skills/`，按任务选用。[.NET 技能许可](.agents/skills/LICENSE.dotnet-skills) · [WinUI 与 WinApp CLI 技能许可](.agents/skills/LICENSE.winappcli-skills)
 
+当前环境中 WinApp CLI（`winapp`）可用时，优先使用它执行其支持的 Windows 开发和测试任务，尤其是 UI 自动化测试，以缩短测试时间。若工具不可用或不支持当前任务，则使用其他适合的工具。
+
 | 改动 | 技能 |
 | --- | --- |
 | C# 语言、API 用法和专项技能选择 | `csharp-expert` |

@@ -194,10 +194,14 @@ internal sealed partial class ApplicationHost
     private void TickTakeover(bool fromNotification = false)
     {
         if (!_takeoverRequested || _closing || _closeRequested) return;
-        if (_takeoverActive && (_takeoverWatch is null || _takeoverWatch.HasExited ||
-            _takeoverRead is { } read && Win32.IsWindow(read.View.IconWindow) == 0))
+        if (_takeoverActive && _takeoverWatch?.Maintain() != true)
         {
             PauseTakeover();
+            if (_takeoverWatch is { HasExited: true } stopped)
+            {
+                stopped.RecoverAfterExit();
+                RetryDesktopConnection(new InvalidOperationException("桌面图标守护进程意外退出。"));
+            }
             foreach (var layer in _desktopLayers) layer.Hide();
             _resetShell = true;
         }
@@ -227,17 +231,14 @@ internal sealed partial class ApplicationHost
         int generation = _takeoverGeneration;
         if (refreshView)
         {
-            var activeIconWindow = _takeoverActive && !_looseIconsSuppressed && _takeoverRead is { } activeRead
-                ? activeRead.View.IconWindow
-                : 0;
             await _shell.Invoke(session =>
             {
                 session.RefreshView();
-                if (activeIconWindow != 0 && Win32.IsWindowVisible(activeIconWindow) != 0)
-                    Win32.ShowWindow(activeIconWindow, 0);
                 return true;
             });
             if (generation != _takeoverGeneration || _closing) return;
+            if (_takeoverActive && _takeoverWatch?.Maintain() != true)
+                throw new InvalidOperationException("桌面图标守护已中断。");
             _ignoreGenericRefreshUntil = Environment.TickCount64 + 600;
             Win32.KillTimer(Handle, DesktopChangeTimer);
             _desktopNeedsFullRead = false;
@@ -259,7 +260,8 @@ internal sealed partial class ApplicationHost
 
         var previous = _takeoverRead;
         bool changedView = previous is null || !SameView(read.View, previous.View);
-        if (changedView || _takeoverWatch is { HasExited: true })
+        if (changedView || _takeoverWatch is { HasExited: true } ||
+            (_looseIconsSuppressed && read.View.IconWindowVisible))
         {
             _takeoverActive = false;
             await ReleaseTakeoverWatch();

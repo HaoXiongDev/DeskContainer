@@ -74,7 +74,6 @@ public static unsafe partial class Win32
     [LibraryImport("user32.dll")] public static partial void PostQuitMessage(int code);
     [LibraryImport("user32.dll")] public static partial int DestroyWindow(nint hwnd);
     [LibraryImport("user32.dll")] public static partial int DestroyIcon(nint icon);
-    [LibraryImport("user32.dll")] public static partial int ShowWindow(nint hwnd, int command);
     [LibraryImport("user32.dll")] public static partial int SetWindowPos(nint hwnd, nint after, int x, int y, int width, int height, uint flags);
     [LibraryImport("user32.dll")] public static partial int UpdateWindow(nint hwnd);
     [LibraryImport("gdi32.dll", EntryPoint = "CreateCompatibleDC")] public static partial nint CreateCompatibleDc(nint dc);
@@ -86,7 +85,6 @@ public static unsafe partial class Win32
     [LibraryImport("user32.dll")] public static partial int ClientToScreen(nint hwnd, ref Point point);
     [LibraryImport("user32.dll")] public static partial int ScreenToClient(nint hwnd, ref Point point);
     [LibraryImport("user32.dll")] public static partial nint GetWindow(nint hwnd, uint command);
-    [LibraryImport("user32.dll")] public static partial nint GetAncestor(nint hwnd, uint flags);
     [LibraryImport("user32.dll")] public static partial int SetForegroundWindow(nint hwnd);
     [LibraryImport("user32.dll")] public static partial int IsWindow(nint hwnd);
     [LibraryImport("user32.dll")] public static partial int IsWindowVisible(nint hwnd);

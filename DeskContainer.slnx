@@ -11,6 +11,9 @@
     <Project Path="src/DeskContainer.Core/DeskContainer.Core.csproj">
       <Platform Project="*" />
     </Project>
+    <Project Path="src/DeskContainer.Guardian/DeskContainer.Guardian.csproj">
+      <Platform Project="*" />
+    </Project>
     <Project Path="src/DeskContainer.Settings/DeskContainer.Settings.csproj">
       <Platform Project="*" />
     </Project>

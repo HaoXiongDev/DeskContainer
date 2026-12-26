@@ -21,6 +21,9 @@ try {
     dotnet publish src/DeskContainer.App/DeskContainer.App.csproj @publishOptions -o $OutputDirectory
     if ($LASTEXITCODE -ne 0) { throw 'DeskContainer 发布失败。' }
 
+    dotnet publish src/DeskContainer.Guardian/DeskContainer.Guardian.csproj @publishOptions -o $OutputDirectory
+    if ($LASTEXITCODE -ne 0) { throw 'DeskContainer.Guardian 发布失败。' }
+
     $settingsDirectory = Join-Path $OutputDirectory 'Settings'
     $stagingDirectory = Join-Path $OutputDirectory ("Settings.publish-" + [guid]::NewGuid())
     $backupDirectory = Join-Path $stagingDirectory 'previous'
@@ -47,7 +50,8 @@ try {
         $settingsPublished = $true
         # dotnet publish overwrites matching files and leaves obsolete files in place.
         foreach ($legacyName in @('av_libglesv2.dll', 'libHarfBuzzSharp.dll', 'libHarfBuzzSharp.pdb',
-                'libSkiaSharp.dll', 'libSkiaSharp.pdb')) {
+                'libSkiaSharp.dll', 'libSkiaSharp.pdb', 'DeskContainer.Guardian.exe',
+                'DeskContainer.Guardian.pdb', 'DeskContainer.Guardian.runtimeconfig.json')) {
             $legacyFile = Join-Path $OutputDirectory $legacyName
             if (Test-Path -LiteralPath $legacyFile -PathType Leaf) {
                 Remove-Item -LiteralPath $legacyFile -ErrorAction Stop

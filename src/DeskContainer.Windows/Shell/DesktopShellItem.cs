@@ -262,11 +262,16 @@ public static unsafe partial class DesktopShellItem
     private static void InvokeIdList(nint pidl, nint owner, bool properties)
     {
         const int errorCancelled = 1223;
+        const uint seeMaskIdList = 0x4;
+        const uint seeMaskInvokeIdList = 0xC;
+        const uint seeMaskFlagNoUi = 0x400;
         fixed (char* verb = properties ? "properties" : null)
         {
             var info = new ExecuteInfo
             {
-                Size = (uint)sizeof(ExecuteInfo), Mask = (properties ? 0xCu : 0x4u) | 0x400,
+                Size = (uint)sizeof(ExecuteInfo),
+                // Let the Shell offer its native repair or removal dialog for broken shortcuts.
+                Mask = properties ? seeMaskInvokeIdList | seeMaskFlagNoUi : seeMaskIdList,
                 Owner = owner, Verb = verb, IdList = pidl, Show = 1,
             };
             if (ShellExecuteEx(ref info) == 0)
