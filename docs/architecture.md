@@ -26,6 +26,14 @@ Core 和 Windows 独立编译。App 在 [LayoutCoordinates](../src/DeskContainer
 
 ## 主要运行路径
 
+### 可选组件
+
+[IDesktopComponent](../src/DeskContainer.Core/Components/IDesktopComponent.cs) 在 Core 中定义托盘名称和启动入口。组件实现在 App 的 [Components](../src/DeskContainer.App/Components) 目录中，在 ApplicationHost 的 `_components` 数组中显式注册，兼容 Native AOT。每个 [ComponentSlot](../src/DeskContainer.App/Components/ComponentSlot.cs) 持有一次启动返回的实例。启动失败可重试，托盘关闭组件或主程序退出时在 UI 线程释放实例。
+
+[灵动岛演示](../src/DeskContainer.App/Components/Island) 使用独立的 DesktopSurfaceWindow，复用 Composition 和全局鼠标监听线程。IslandInteraction 根据悬停、移出、计时活动和最大化状态决定细线、胶囊或面板形态。前台变化和 500 毫秒兜底检查用于定位和全屏避让。隐藏时停止合成动画，恢复时按单调时钟重新计算剩余时间。
+
+Core 的 ShelfStore 管理主动暂存、剪贴板多选、去重和历史容量。Windows 层的 ShellDragWatch 观察 SysDragImage 显示事件，灵动岛在拖动开始时提示，进入 OLE 目标后由 FileDropTarget 校验文件路径。拖出只允许复制。DesktopShellClipboard 按序列号读取 CF_HDROP 或 CF_UNICODETEXT，组件丢弃过期读取结果。
+
 ### 分组拖动、网格和持久化
 
 1. App 从 Windows 枚举显示器，取得工作区与 DPI。分组拖动和缩放时，Core 根据抓取偏移、目标 DPI、相邻分组矩形与吸附设置计算目标矩形。

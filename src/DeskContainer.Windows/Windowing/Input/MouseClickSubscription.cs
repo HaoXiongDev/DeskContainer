@@ -25,6 +25,26 @@ public sealed unsafe partial class MouseClickSubscription : IDisposable
     [ThreadStatic] private static MouseButtonState? _hookButtons;
     private static long _pressPoint;
 
+    [ThreadStatic] private static MouseClickSubscription? _current;
+    private volatile PointerZone? _zone;
+
+    // Only crossings reach the UI thread, even with a high polling rate mouse.
+    private sealed class PointerZone(nint window, uint message, Win32.Rect bounds, bool inside)
+    {
+        private bool _inside = inside;
+
+        public void Update(Win32.Point p)
+        {
+            bool hit = p.X >= bounds.Left && p.X < bounds.Right && p.Y >= bounds.Top && p.Y < bounds.Bottom;
+            if (hit == _inside) return;
+            _inside = hit;
+            Win32.PostMessage(window, message, hit ? 1u : 0u, 0);
+        }
+    }
+
+    public void WatchZone(nint window, uint message, Win32.Rect bounds, bool inside) =>
+        _zone = window == 0 ? null : new(window, message, bounds, inside);
+
     private readonly MouseButtonState _buttons = new();
     private readonly Thread _thread;
     private uint _threadId;
@@ -69,6 +89,7 @@ public sealed unsafe partial class MouseClickSubscription : IDisposable
                 return;
             }
             hook.Initialize(handle);
+            _current = this;
             _hookButtons = _buttons;
             _buttons.Start();
             _receiver = receiver;
@@ -122,6 +143,7 @@ public sealed unsafe partial class MouseClickSubscription : IDisposable
             _escapeMessage = 0;
             _foregroundMessage = 0;
             _buttons.Stop();
+            _current = null;
             _hookButtons = null;
             _message = 0;
             _receiver = 0;
@@ -143,6 +165,7 @@ public sealed unsafe partial class MouseClickSubscription : IDisposable
         {
             // Recorded on the hook thread, so the state is current even when the UI thread is busy.
             _hookButtons?.Record((uint)kind);
+            if (kind == 0x0200) _current?._zone?.Update(*(Win32.Point*)data);
         }
         if (code == 0 && _receiver != 0)
         {

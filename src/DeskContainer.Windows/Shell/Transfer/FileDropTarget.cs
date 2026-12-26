@@ -247,21 +247,28 @@ public sealed partial class FileDropTarget : IFileDropTarget, IDisposable
         try
         {
             if (medium.Type != 1 || medium.Handle == 0) return false;
-            uint count = DragQueryFile(medium.Handle, uint.MaxValue, null, 0);
-            paths = new string[checked((int)count)];
-            for (uint index = 0; index < count; index++)
-            {
-                uint length = DragQueryFile(medium.Handle, index, null, 0);
-                var buffer = new char[checked((int)length + 1)];
-                fixed (char* text = buffer)
-                {
-                    uint copied = DragQueryFile(medium.Handle, index, text, (uint)buffer.Length);
-                    paths[index] = new string(text, 0, checked((int)copied));
-                }
-            }
+            paths = ReadDropHandle(medium.Handle);
             return true;
         }
         finally { ReleaseStgMedium(ref medium); }
+    }
+
+    internal static unsafe string[] ReadDropHandle(nint handle)
+    {
+        if (handle == 0) return [];
+        uint count = DragQueryFile(handle, uint.MaxValue, null, 0);
+        var paths = new string[checked((int)count)];
+        for (uint index = 0; index < count; index++)
+        {
+            uint length = DragQueryFile(handle, index, null, 0);
+            var buffer = new char[checked((int)length + 1)];
+            fixed (char* text = buffer)
+            {
+                uint copied = DragQueryFile(handle, index, text, (uint)buffer.Length);
+                paths[index] = new string(text, 0, checked((int)copied));
+            }
+        }
+        return paths;
     }
 
     private int Fail(Exception exception, ref uint effect)

@@ -31,13 +31,13 @@ internal sealed partial class DesktopDropSource(Func<bool> cancelled, uint butto
     internal static bool ShouldUseCleanArrowCursor(uint effect, bool showingLayered) =>
         effect != 0 && showingLayered;
 
-    public static unsafe uint Drag(nint data, Func<bool> cancelled, bool rightButton = false)
+    public static unsafe uint Drag(nint data, Func<bool> cancelled, bool rightButton = false, uint allowed = 7)
     {
         void* pointer = ComInterfaceMarshaller<IDesktopDropSource>.ConvertToUnmanaged(
             new DesktopDropSource(cancelled, rightButton ? 2u : 1u, data));
         try
         {
-            int hr = DoDragDrop(data, (nint)pointer, 7, out uint effect);
+            int hr = DoDragDrop(data, (nint)pointer, allowed, out uint effect);
             if (hr < 0) throw new DesktopShellException("DoDragDrop", hr);
             return hr == 0x40100 ? effect : 0;
         }

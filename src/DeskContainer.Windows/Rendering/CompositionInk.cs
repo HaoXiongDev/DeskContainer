@@ -186,6 +186,12 @@ public sealed class CompositionInk
     public void Line(Vector2 from, Vector2 to, float thickness, uint argb) =>
         _drawing.DrawLine(from, to, ColorOf(argb), thickness);
 
+    public void DashedBorder(Win32.Rect bounds, float radius, float thickness, uint argb)
+    {
+        using var style = new CanvasStrokeStyle { DashStyle = CanvasDashStyle.Dash };
+        _drawing.DrawRoundedRectangle(RectOf(bounds), radius, radius, ColorOf(argb), thickness, style);
+    }
+
     public void Stroke(Win32.Rect bounds, float radius, float thickness, uint argb) =>
         _drawing.DrawRoundedRectangle(RectOf(bounds), radius, radius, ColorOf(argb), thickness);
 

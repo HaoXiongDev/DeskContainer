@@ -240,6 +240,8 @@ public sealed unsafe partial class DesktopShellSession
         return path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && File.Exists(path);
     }
 
+    internal static nint FileData(string path, nint owner) => GetItemObject(path, owner, DataObjectId);
+
     private static nint GetItemObject(string path, nint owner, Guid iid)
     {
         int hr = DesktopShellItem.ParseDisplayName(path, 0, out nint pidl, 0, out _);

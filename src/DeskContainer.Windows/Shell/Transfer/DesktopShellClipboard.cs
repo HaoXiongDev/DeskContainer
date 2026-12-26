@@ -57,9 +57,9 @@ public sealed unsafe partial class DesktopShellClipboard : IDisposable
         finally { if (memory != 0) GlobalFree(memory); }
     }
 
-    public static void SetText(nint owner, string text)
+    private static nint AllocateText(string text)
     {
-        const uint movableZeroInitialized = 0x42, unicodeText = 13;
+        const uint movableZeroInitialized = 0x42;
         nint memory = GlobalAlloc(movableZeroInitialized, checked((nuint)(text.Length + 1) * sizeof(char)));
         if (memory == 0) throw new OutOfMemoryException();
         try
@@ -69,6 +69,21 @@ public sealed unsafe partial class DesktopShellClipboard : IDisposable
             try { text.AsSpan().CopyTo(new Span<char>((void*)address, text.Length)); }
             finally { GlobalUnlock(memory); }
 
+            return memory;
+        }
+        catch
+        {
+            GlobalFree(memory);
+            throw;
+        }
+    }
+
+    public static void SetText(nint owner, string text)
+    {
+        const uint unicodeText = 13;
+        nint memory = AllocateText(text);
+        try
+        {
             if (OpenClipboard(owner) == 0) throw new System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError());
             try
             {

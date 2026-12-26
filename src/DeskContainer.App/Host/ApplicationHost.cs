@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using DeskContainer.App.Components;
 using DeskContainer.Core;
 using DeskContainer.Windows;
 
@@ -17,6 +18,8 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
     private const uint GroupPressTimer = 7;
     private const int GroupPressGraceMs = 120;
     private readonly NativeWindow _window;
+    private readonly ComponentSlot[] _components;
+    private event Action? ForegroundChanged;
     private NativeWindow? _menuWindow;
     private Process? _settingsProcess;
     private int? _transparencyPreview;
@@ -62,6 +65,8 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
 
     public ApplicationHost(LayoutStore? store = null, AppSettings? settings = null, bool startedAtSignIn = false)
     {
+        _components = [new(new IslandComponent(() => _mouseClicks,
+            handler => ForegroundChanged += handler, handler => ForegroundChanged -= handler))];
         _startedAtSignIn = startedAtSignIn;
         _settings = settings ?? new AppSettings();
         _appearance = _settings.ResolveAppearance();
@@ -118,6 +123,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                 if (!_closing) RedrawDesktop();
                 return 0;
             case DesktopForegroundMessage:
+                if (!_closing) ForegroundChanged?.Invoke();
                 if (!_closing && !_resetShell && !_menuOpen)
                 {
                     if (lp != _desktopFocus && lp != _desktopRoot && lp != Win32.GetShellWindow() &&
@@ -728,6 +734,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                 Win32.AppendMenu(menu, 1, 0, Busy ? "正在处理桌面操作…" : _status);
                 Win32.AppendMenu(menu, 0x800, 0, null);
                 Item("创建分组", CreateGroup, editable);
+                foreach (var component in _components) Item(component.MenuLabel, component.Toggle);
                 if (!_takeoverActive) Item("重新连接桌面", ReconnectDesktop, !Busy && !ReadOnly);
                 if (_takeoverActive && _takeoverRead is not null)
                     Item("检查未找到的布局图标…", () => RunOperation(async () => await ReviewMissing(await ReadTakeover(), force: true)), editable);
@@ -990,6 +997,11 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
 
     public void Dispose()
     {
+        foreach (var component in _components)
+        {
+            try { component.Dispose(); }
+            catch (Exception error) { AppLog.Write("WARN", "关闭组件失败。", error); }
+        }
         _closing = true;
         _settingsProcess?.Dispose();
         _mouseClicks?.Dispose();

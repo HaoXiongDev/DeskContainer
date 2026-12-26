@@ -11,6 +11,7 @@ public sealed partial class DesktopSurfaceWindow : IDisposable
     private readonly DesktopChildSiteBridge _bridge;
     private readonly SurfaceInputWindow? _input;
     private int _siteWidth, _siteHeight;
+    internal ICompositionSupportsSystemBackdrop BackdropTarget => _island;
     public ContainerVisual Surface { get; }
     public System.Numerics.Vector2 ContentSize => _island.ActualSize;
     public nint Handle => _window.Handle;
@@ -85,6 +86,27 @@ public sealed partial class DesktopSurfaceWindow : IDisposable
         var controller = DesktopRendering.Context.Controller;
         controller.Commit();
         await controller.EnsurePreviousCommitCompletedAsync();
+    }
+
+    [System.Runtime.InteropServices.LibraryImport("user32.dll", EntryPoint = "SetWindowLongW")]
+    private static partial int SetWindowLong(nint window, int index, int value);
+
+    [System.Runtime.InteropServices.LibraryImport("user32.dll", SetLastError = true)]
+    private static partial int SetLayeredWindowAttributes(nint window, uint key, byte alpha, uint flags);
+
+    public void SetPassThrough(bool passive)
+    {
+        const int extended = -20, transparent = 0x20;
+        int style = Win32.GetWindowLong(Handle, extended);
+        if (passive == ((style & transparent) != 0)) return;
+        if (passive && _input != null) Win32.ShowWindow(_input.Handle, 0);
+        // WS_EX_TRANSPARENT alone only affects paint order across ordinary HWNDs.
+        const int layered = 0x80000;
+        int target = passive ? style | transparent : style & ~transparent;
+        if (SetWindowLong(Handle, extended, target | layered) == 0 ||
+            ((style & layered) == 0 && SetLayeredWindowAttributes(Handle, 0, 255, 2) == 0))
+            throw new InvalidOperationException("无法切换浮窗的鼠标穿透状态。");
+        if (!passive) _input?.Resize();
     }
 
     public bool PlaceAbove(nint below) => _window.PlaceAbove(below);

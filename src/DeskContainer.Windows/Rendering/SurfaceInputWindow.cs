@@ -24,6 +24,18 @@ public sealed partial class SurfaceInputWindow : IDisposable
         Resize();
     }
 
+    // A child cannot receive drops outside its parent's rounded window region.
+    public static NativeWindow CreateDropStrip(nint owner, Action<Exception> reportFailure)
+    {
+        const uint popup = 0x80000000, layered = 0x80000, toolWindow = 0x80, noActivate = 0x08000000;
+        var strip = new NativeWindow("", popup, layered | toolWindow | noActivate,
+            new(0, 0, 1, 1), owner, (message, _, _) => message == 0x21 ? 3 : null, reportFailure);
+        if (SetLayeredWindowAttributes(strip.Handle, 0, 1, 2) != 0) return strip;
+        var error = new Win32Exception(Marshal.GetLastPInvokeError());
+        strip.Dispose();
+        throw error;
+    }
+
     public void Dispose() => _input.Dispose();
 
     public void Resize()
