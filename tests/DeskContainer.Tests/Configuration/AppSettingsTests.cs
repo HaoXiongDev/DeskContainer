@@ -43,6 +43,52 @@ public sealed class AppSettingsTests
     }
 
     [Theory]
+    [InlineData(null, IslandMaterial.Acrylic)]
+    [InlineData("Acrylic", IslandMaterial.Acrylic)]
+    [InlineData("Mica", IslandMaterial.Mica)]
+    [InlineData("Unknown", IslandMaterial.Acrylic)]
+    public void LegacyIslandMaterialNeverEnablesClipboardMonitoring(string? value, IslandMaterial expected)
+    {
+        using var workspace = new TestWorkspace();
+        string path = Path.Combine(workspace.Root, "island.material");
+        if (value is not null) File.WriteAllText(path, value);
+        var settings = IslandSettings.FromLegacyFile(path);
+        Assert.False(settings.Enabled);
+        Assert.Equal(expected, settings.Material);
+    }
+
+    [Fact]
+    public void IslandPreferencesSurviveOtherEditsAndFailedWrites()
+    {
+        using var workspace = new TestWorkspace();
+        string path = Path.Combine(workspace.Root, AppSettingsStore.FileName);
+        File.WriteAllText(path, """{ "launchAtSignIn": true, "groupSnap": { "gapDip": 9 } }""");
+        var island = new IslandSettings { Enabled = true, Material = IslandMaterial.Mica };
+        AppSettingsStore.Update(path, current => new AppSettings(current) { Island = island });
+        AppSettingsStore.Update(path, current => new AppSettings(current) { SettingsLanguage = "en-US" });
+        AppSettingsStore.Update(path, current => current.WithGroupTitle(Guid.NewGuid(), "Work"));
+
+        using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            var error = Record.Exception(() => AppSettingsStore.Update(path,
+                current => new AppSettings(current) { Island = new() }));
+            Assert.True(error is IOException or UnauthorizedAccessException);
+        }
+        var loaded = AppSettingsStore.LoadOrCreate(workspace.Root, out var notice);
+        Assert.Null(notice);
+        Assert.Equal(island, loaded.ResolveIsland());
+        Assert.True(loaded.LaunchAtSignIn);
+        Assert.Equal(9, loaded.GroupSnap.GapDip);
+        Assert.Equal("en-US", loaded.SettingsLanguage);
+        Assert.Equal("Work", Assert.Single(loaded.Groups).Value.Title);
+        AppSettingsStore.Update(path, current => new AppSettings(current)
+        {
+            Island = current.ResolveIsland() with { Enabled = false },
+        });
+        Assert.Equal(island with { Enabled = false }, AppSettingsStore.LoadOrCreate(workspace.Root, out _).ResolveIsland());
+    }
+
+    [Theory]
     [InlineData(0, 255)]
     [InlineData(4, 255)]
     [InlineData(60, 114)]
@@ -87,6 +133,7 @@ public sealed class AppSettingsTests
         var settings = AppSettingsStore.LoadOrCreate(workspace.Root, out string? notice);
         Assert.Null(notice);
         Assert.False(settings.EnableCollapse);
+        Assert.False(settings.ResolveIsland().Enabled);
         Assert.Equal(12, settings.GroupSnap.GapDip);
 
         AppSettingsStore.Update(path, current => current);

@@ -41,7 +41,7 @@ internal sealed partial class IslandWindow
         int top = Shell.Top;
         Win32.Rect Local(int x, int w) => new(Inset + Px(x), top, Px(w), Px(CompactHeight));
         ink.Fill(new(Inset + Px(12), top + Px(13), Px(3), Px(14)), Accent, Px(1.5));
-        string title = _incoming ? (_over ? "松开以暂存" : "拖放文件到这里") :
+        string title = Incoming ? (_over ? "松开以暂存" : "拖放文件到这里") :
             _feedback ?? (_seconds == 0 ? "专注已完成" : $"暂存区 · {_shelf.Items.Count} 项");
         Label(ink, title, Local(24, 146), 12, TextColor, 600);
         ink.Fill(new(Inset + Px(176), top + Px(14), 1, Px(12)), _light ? 0x26000000u : 0x26FFFFFFu);
@@ -78,12 +78,6 @@ internal sealed partial class IslandWindow
         else if (count > VisibleRows)
             Label(ink, $"{_offset + 1}–{_offset + RowCount}", Box(134, 20, 68, 28), 11, Secondary);
 
-        if (CanChooseMaterial)
-        {
-            if (_hover == Button.Material) ink.Fill(MaterialBounds, Highlight, Px(4));
-            Icon(ink, "\uE81E", Box(207, 20, 22, 28), Secondary, 14);
-            Label(ink, _mica ? "云母" : "亚克力", Box(230, 20, 53, 28), 12, Secondary, 500, true);
-        }
         if (_hover == Button.Clear) ink.Fill(ClearBounds, Highlight, Px(4));
         Label(ink, "清空", ClearBounds, 12, count == 0 ? (_light ? 0x66000000u : 0x66FFFFFFu) : Secondary, 500, true);
         if (_hover == Button.Collapse) ink.Fill(CollapseBounds, Highlight, Px(4));
@@ -111,11 +105,19 @@ internal sealed partial class IslandWindow
         var tile = Box(26, y + 7, 32, 32);
         ink.Fill(tile, Highlight, Px(4));
         Icon(ink, kind switch { "文件夹" => "\uE8B7", "文本" => "\uE8D2", "路径失效" => "\uE7BA", _ => "\uE7C3" }, tile, tint);
-        Label(ink, Title(item), Box(68, y + 4, item.Current ? 198 : 260, 20), 13, TextColor, 600);
-        if (item.Current) Label(ink, "当前复制", Box(268, y + 4, 60, 20), 11, Accent, 500, true);
+        int textWidth = item.Current || item.IsFile ? 198 : 260;
+        Label(ink, Title(item), Box(68, y + 4, textWidth, 20), 13, TextColor, 600);
+        // Center a single label, or the pair when the current clipboard item is a file.
+        if (item.Current) Label(ink, "当前复制", RowLabelBounds(index, item.IsFile ? -11 : 0), 11, Accent, 500, true);
         string detail = item.IsFile ? ParentLabel(item.Value) : $"{item.Value.Length} 字符";
-        Label(ink, $"{(item.Manual ? "暂存" : "历史")} · {kind} · {detail}", Box(68, y + 24, 260, 18), 11,
+        Label(ink, $"{(item.Manual ? "暂存" : "历史")} · {kind} · {detail}", Box(68, y + 24, textWidth, 18), 11,
             kind == "路径失效" ? tint : Secondary);
+        if (item.IsFile)
+        {
+            var link = CopyPathBounds(index);
+            if (_hoverRow == index && _hover == Button.CopyPath) ink.Fill(link, Highlight, Px(4));
+            Label(ink, "复制路径", link, 11, Accent, 500, true);
+        }
         if (_hoverRow == index && _hover == Button.Remove) ink.Fill(RemoveBounds(index), Highlight, Px(4));
         Icon(ink, "\uE711", RemoveBounds(index), Secondary, 12);
     }

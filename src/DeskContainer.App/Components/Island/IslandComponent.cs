@@ -6,7 +6,7 @@ namespace DeskContainer.App.Components;
 internal sealed class IslandComponent(Func<MouseClickSubscription?> input, Action<Action> subscribe,
     Action<Action> unsubscribe) : IDesktopComponent
 {
-    public string Name => "灵动岛（演示）";
+    public string Name => "灵动岛";
     public IDisposable Start() => new IslandWindow(input(), subscribe, unsubscribe);
 }
 
@@ -25,16 +25,16 @@ internal sealed partial class IslandWindow : IDisposable
     private int _width, _height, _x, _y;
     private Button _pressed, _hover;
     private int _seconds = IslandTimer.Duration;
-    private IslandForm Form => _incoming ? IslandForm.Pill : _interaction.Form;
-    private enum Button { None, Pill, HideShelf, Play, Reset, Clear, Collapse, Material, Item, Remove }
+    private IslandForm Form => Incoming ? IslandForm.Pill : _interaction.Form;
+    private enum Button { None, Pill, HideShelf, Play, Reset, Clear, Collapse, Item, CopyPath, Remove }
 
     public IslandWindow(MouseClickSubscription? input, Action<Action> subscribe, Action<Action> unsubscribe)
     {
         _input = input;
         _unsubscribe = unsubscribe;
         _monitor = DesktopCoordinates.GetMonitors().First(m => m.Primary);
-        const uint toolWindow = 0x80, noActivate = 0x08000000;
-        _window = new DesktopSurfaceWindow("DeskContainer Island", toolWindow | noActivate,
+        const uint topmost = 0x8, toolWindow = 0x80, noActivate = 0x08000000;
+        _window = new DesktopSurfaceWindow("DeskContainer Island", topmost | toolWindow | noActivate,
             new(_monitor.WorkArea.Left, _monitor.WorkArea.Top, 1, 1), 0, Procedure, AppLog.WindowProcedureFailed);
         try
         {
@@ -62,7 +62,7 @@ internal sealed partial class IslandWindow : IDisposable
         _checking = true;
         try
         {
-            if (DesktopCoordinates.ForegroundScene() is not { } scene) return;
+            if (DesktopCoordinates.ForegroundScene(Incoming) is not { } scene) return;
             if (scene.Hidden)
             {
                 if (_hidden) return;
@@ -88,19 +88,17 @@ internal sealed partial class IslandWindow : IDisposable
             bool changed = seconds != _seconds;
             _seconds = seconds;
             _interaction.Activity = _timer.HasActivity;
-            if (place || scene.Maximized != _interaction.Maximized)
-            {
-                _interaction.Maximized = scene.Maximized;
-                _interaction.Close();
-                CancelInput();
-            }
+            _interaction.UpdateMaximized(scene.Maximized);
             if (place)
             {
+                _interaction.Close();
+                CancelInput();
                 _hidden = false;
                 Place();
             }
             else
             {
+                NativeWindow.EnsureVisibleTopmost(_window.Handle);
                 if (expired) _interaction.Complete(Environment.TickCount64);
                 if (before != Form) Transition();
                 else if (changed && Form != IslandForm.Sliver) Draw();

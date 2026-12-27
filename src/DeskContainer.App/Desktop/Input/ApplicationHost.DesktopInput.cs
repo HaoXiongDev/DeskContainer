@@ -1,3 +1,4 @@
+using DeskContainer.App.Components;
 using DeskContainer.Core;
 using DeskContainer.Windows;
 
@@ -372,6 +373,8 @@ internal sealed partial class ApplicationHost
         void SetData(nint data)
         {
             _desktopDragData = data;
+            // Our own OLE source knows the drag lifetime even if Shell cannot create a preview.
+            if (_island.Instance is IslandWindow island) island.NotifyDesktopDrag(data != 0);
             if (data == 0) return;
             try { InitializeDesktopDragImage(data, names, anchor, icon, fromDesktop); }
             catch (Exception error) when (error is System.Runtime.InteropServices.COMException or

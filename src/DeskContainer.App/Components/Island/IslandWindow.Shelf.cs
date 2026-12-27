@@ -5,16 +5,16 @@ namespace DeskContainer.App.Components;
 
 internal sealed partial class IslandWindow
 {
-    private const uint DragStarted = 0x8042, DragTimer = 3, FeedbackTimer = 4;
+    private const uint DragStarted = 0x8042, DragEnded = 0x8043, DragTimer = 3, FeedbackTimer = 4;
     private const int VisibleRows = 2;
     private readonly ShelfStore _shelf = new();
     private readonly DesktopShellClipboard _clipboard = new();
     private FileDropTarget? _target, _edgeTarget;
     private NativeWindow? _edgeStrip;
     private ShellDragWatch? _dragWatch;
-    private nint _dragImage;
-    private long? _imageMissingSince;
-    private bool _incoming, _over, _outgoing, _dropExpanded;
+    private int _dragButton;
+    private bool Incoming => _dragButton != 0;
+    private bool _over, _outgoing, _dropExpanded;
     private Win32.Rect DropBounds => new((_width - Px(340)) / 2, FloatingTop, Px(340), Px(84));
 
     // Base proximity on the final drop bounds, independent of the animated shape.
@@ -30,13 +30,14 @@ internal sealed partial class IslandWindow
 
     private void UpdateIncoming()
     {
-        if (!_incoming || Win32.GetCursorPos(out var point) == 0) return;
+        if (!Incoming || Win32.GetCursorPos(out var point) == 0) return;
         bool expand = Contains(ApproachZone, point.X - _x, point.Y - _y);
         if (expand == _dropExpanded) return;
         _dropExpanded = expand;
         Transition(keepDropRegion: !expand);
     }
     private string? _feedback;
+    private uint? _pathCopySequence;
     private int _fileRevision, _panelBottom;
     private int _offset, _wheel, _hoverRow = -1, _downX, _downY, _version;
     private ShelfItem? _downItem;
@@ -45,10 +46,11 @@ internal sealed partial class IslandWindow
     private int Footer => 88 + Math.Max(1, RowCount) * 52;
     private int PanelBottom => Footer + 64;
     private Win32.Rect Row(int index) => Box(14, 62 + index * 52, 356, 46);
+    private Win32.Rect RowLabelBounds(int index, int offset = 0) => Box(268, 74 + index * 52 + offset, 60, 22);
+    private Win32.Rect CopyPathBounds(int index) => RowLabelBounds(index, _shelf.Items[_offset + index].Current ? 11 : 0);
     private Win32.Rect RemoveBounds(int index) => Box(334, 71 + index * 52, 28, 28);
     private Win32.Rect ClearBounds => Box(292, 20, 46, 28);
     private Win32.Rect CollapseBounds => Box(342, 20, 28, 28);
-    private Win32.Rect MaterialBounds => Box(204, 20, 84, 28);
 
     private void InitializeShelf()
     {
@@ -71,13 +73,14 @@ internal sealed partial class IslandWindow
 
     private void PositionDropStrip()
     {
-        if (!_incoming || _edgeStrip == null) return;
+        if (!Incoming || _edgeStrip == null) return;
         var bounds = DropBounds;
         Win32.SetWindowPos(_edgeStrip.Handle, -1, _x + bounds.Left, _y, bounds.Width, bounds.Top, 0x50);
     }
 
     private void DisposeShelf()
     {
+        if (Incoming) EndIncoming();
         DesktopShellClipboard.RemoveClipboardFormatListener(_window.Handle);
         _dragWatch?.Dispose();
         _edgeTarget?.Dispose();
@@ -91,6 +94,8 @@ internal sealed partial class IslandWindow
     {
         uint sequence = DesktopShellClipboard.GetClipboardSequenceNumber();
         int version = ++_version;
+        // Keep the file in place instead of adding our own path as a second, plain-text row.
+        if (sequence == _pathCopySequence) return;
         try
         {
             // Let the source finish OleSetClipboard/OleFlushClipboard before requesting delayed formats.
@@ -145,42 +150,53 @@ internal sealed partial class IslandWindow
         DrawPanel();
     }
 
-    private void BeginIncoming(nint image)
+    public void NotifyDesktopDrag(bool started) =>
+        Win32.PostMessage(_window.Handle, started ? DragStarted : DragEnded, 0, 0);
+
+    private bool ButtonHeld(int button) => _input?.IsButtonHeld(button) ?? Win32.GetAsyncKeyState(button) < 0;
+
+    private void BeginIncoming()
     {
-        if (_hidden || _outgoing || Win32.GetAsyncKeyState(1) >= 0) return;
-        // Shell may recreate SysDragImage when the pointer crosses application boundaries.
-        _dragImage = image;
-        _imageMissingSince = null;
-        if (_incoming) return;
-        _incoming = true;
+        // SysDragImage is a start signal only. Shell hides or replaces it over non-drop targets.
+        if (Incoming || _outgoing || Win32.GetAsyncKeyState(0x1B) < 0) return;
+        if (ButtonHeld(DesktopMouse.LeftButton)) _dragButton = DesktopMouse.LeftButton;
+        else if (ButtonHeld(DesktopMouse.RightButton)) _dragButton = DesktopMouse.RightButton;
+        else return;
+        if (_hidden)
+        {
+            RefreshScene();
+            if (_hidden)
+            {
+                _dragButton = 0;
+                return;
+            }
+        }
         PositionDropStrip();
         _dropExpanded = Win32.GetCursorPos(out var point) != 0 &&
             Contains(ApproachZone, point.X - _x, point.Y - _y);
         Win32.KillTimer(_window.Handle, InteractionTimer);
         _feedback = null;
         _interaction.Close();
+        _input?.WatchDragEscape(_window.Handle, DragEnded);
         Win32.SetTimer(_window.Handle, DragTimer, 40, 0);
         Transition();
     }
 
-    private bool IncomingEnded()
+    private void FinishIncoming()
     {
-        if (Win32.GetAsyncKeyState(1) >= 0) return true;
-        if (_over || _dragImage == 0 || Win32.IsWindowVisible(_dragImage) != 0)
-        {
-            _imageMissingSince = null;
-            return false;
-        }
-        long now = Environment.TickCount64;
-        return now - (_imageMissingSince ??= now) >= 180;
+        if (!Incoming) return;
+        EndIncoming();
+        RefreshScene();
+        Transition();
     }
 
     private void EndIncoming()
     {
+        _input?.WatchDragEscape(0, 0);
         Win32.KillTimer(_window.Handle, DragTimer);
         if (_edgeStrip != null) Win32.ShowWindow(_edgeStrip.Handle, 0);
-        _incoming = _over = _dropExpanded = false;
-        _dragImage = 0;
+        _over = _dropExpanded = false;
+        _dragButton = 0;
     }
 
     private void Stage(string[] paths)
@@ -190,6 +206,7 @@ internal sealed partial class IslandWindow
         _shelf.Stage(paths);
         _interaction.UpdateFiles(_shelf.Items.Any(item => item.IsFile), receivedFiles: true);
         _offset = 0;
+        RefreshScene();
         if (_hidden) return;
         _feedback = $"已暂存 {paths.Length} 项";
         _interaction.Complete(Environment.TickCount64);
@@ -237,8 +254,27 @@ internal sealed partial class IslandWindow
                 if (item.IsFile) _fileKinds.Remove(item.Value);
                 RefreshShelf();
             }
+            else if (button == Button.CopyPath) CopyPath(item.Value);
             else Transfer(item, false);
         }
+    }
+
+    private void CopyPath(string path)
+    {
+        try
+        {
+            DesktopShellClipboard.SetText(_window.Handle, path);
+            _pathCopySequence = DesktopShellClipboard.GetClipboardSequenceNumber();
+            _shelf.ClipboardChanged([], null);
+            _feedback = "路径已复制";
+        }
+        catch (Exception error)
+        {
+            AppLog.WindowProcedureFailed(error);
+            _feedback = "复制失败";
+        }
+        DrawPanel();
+        Win32.SetTimer(_window.Handle, FeedbackTimer, 1100, 0);
     }
 
     private void Transfer(ShelfItem item, bool drag)

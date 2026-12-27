@@ -70,6 +70,21 @@ public sealed class NativeWindow : IDisposable
 
     public bool PlaceAbove(nint below) => PlaceAbove(Handle, below);
 
+    // Repair a lost topmost flag without reordering other topmost windows on every check.
+    public static bool EnsureVisibleTopmost(nint window)
+    {
+        const int extendedStyle = -20, wsExTopmost = 0x0008;
+        const uint noSize = 0x0001, noMove = 0x0002, noZOrder = 0x0004, noActivate = 0x0010, show = 0x0040;
+        bool topmost = (Win32.GetWindowLong(window, extendedStyle) & wsExTopmost) != 0;
+        bool visible = Win32.IsWindowVisible(window) != 0;
+        if (topmost && visible) return true;
+
+        uint flags = noMove | noSize | noActivate;
+        if (topmost) flags |= noZOrder;
+        if (!visible) flags |= show;
+        return Win32.SetWindowPos(window, -1, 0, 0, 0, 0, flags) != 0;
+    }
+
     internal static bool PlaceAbove(nint window, nint below)
     {
         if (Win32.IsWindow(below) == 0) return false;

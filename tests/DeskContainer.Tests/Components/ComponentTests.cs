@@ -7,6 +7,31 @@ namespace DeskContainer.Tests.Components;
 public sealed class ComponentTests
 {
     [Fact]
+    public void MaximizingOnlyChangesTheRestingFormAndKeepsActiveInteraction()
+    {
+        var state = new IslandInteraction { Activity = true };
+        state.Close();
+        Assert.Equal(IslandForm.Pill, state.Form);
+        state.UpdateMaximized(true);
+        Assert.Equal(IslandForm.Sliver, state.Form);
+        state.Update(0, true, true, false);
+        state.Update(220, true, true, false);
+        Assert.Equal(IslandForm.Pill, state.Form);
+        state.Open();
+        state.UpdateMaximized(false);
+        Assert.Equal(IslandForm.Panel, state.Form);
+        state.Update(300, false, false, false);
+        state.Update(750, false, false, false);
+        Assert.Equal(IslandForm.Pill, state.Form);
+        state.UpdateFiles(true, true);
+        state.UpdateMaximized(true);
+        Assert.Equal(IslandForm.Pill, state.Form);
+        state.HideShelf();
+        state.UpdateMaximized(false);
+        Assert.Equal(IslandForm.Sliver, state.Form);
+    }
+
+    [Fact]
     public void FilesKeepPillVisibleAcrossMaximizeAndPanelLeave()
     {
         var state = new IslandInteraction { Maximized = true };
@@ -53,18 +78,22 @@ public sealed class ComponentTests
         Assert.Equal(IslandForm.Sliver, state.Form);
     }
     [Fact]
-    public void ToggleRestartsAndDisposesEachInstanceOnce()
+    public void ApplyingSettingsRetriesStartupAndKeepsTheRunningInstanceUntilDisabled()
     {
         var component = new Probe();
         var slot = new ComponentSlot(component);
-        Assert.Equal("开启测试", slot.MenuLabel);
-        Assert.Throws<InvalidOperationException>(slot.Toggle);
-        Assert.Equal("开启测试", slot.MenuLabel);
-        slot.Toggle();
-        Assert.Equal("关闭测试", slot.MenuLabel);
-        slot.Toggle();
+        Assert.Null(slot.SetEnabled(false));
+        Assert.Throws<InvalidOperationException>(() => slot.SetEnabled(true));
+        var running = slot.SetEnabled(true);
+        Assert.NotNull(running);
+        Assert.Same(running, slot.Instance);
+        Assert.Same(running, slot.SetEnabled(true));
+        Assert.Equal(0, component.Stops);
+        Assert.Null(slot.SetEnabled(false));
+        Assert.Null(slot.Instance);
+        Assert.Null(slot.SetEnabled(false));
         Assert.Equal(1, component.Stops);
-        slot.Toggle();
+        Assert.NotSame(running, slot.SetEnabled(true));
         slot.Dispose();
         slot.Dispose();
         Assert.Equal(2, component.Stops);

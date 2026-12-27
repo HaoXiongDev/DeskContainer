@@ -7,7 +7,19 @@
   <data name="AppearanceNav.Content" xml:space="preserve"><value>Appearance</value></data>
   <data name="LayoutNav.Content" xml:space="preserve"><value>Layout and snapping</value></data>
   <data name="GroupsNav.Content" xml:space="preserve"><value>Manage groups</value></data>
+  <data name="IslandNav.Content" xml:space="preserve"><value>Dynamic Island</value></data>
   <data name="GeneralNav.Content" xml:space="preserve"><value>General</value></data>
+  <data name="IslandHeading.Text" xml:space="preserve"><value>Dynamic Island</value></data>
+  <data name="Island.Text" xml:space="preserve"><value>Enable Dynamic Island</value></data>
+  <data name="IslandDescription.Text" xml:space="preserve"><value>Hover at the top center of the screen to stage files, view clipboard history or start a focus timer.</value></data>
+  <data name="IslandMaterial.Text" xml:space="preserve"><value>Background material</value></data>
+  <data name="IslandMaterialDescription" xml:space="preserve"><value>Choose the background effect for the expanded island.</value></data>
+  <data name="IslandMaterialUnavailable" xml:space="preserve"><value>This device uses a solid light or dark background because system materials are unavailable.</value></data>
+  <data name="IslandAcrylic.Content" xml:space="preserve"><value>Acrylic</value></data>
+  <data name="IslandMica.Content" xml:space="preserve"><value>Mica</value></data>
+  <data name="IslandPrivacy.Text" xml:space="preserve"><value>While enabled, Dynamic Island keeps the last 30 copied texts or file paths in memory. This may include sensitive information. Turning it off clears the shelf and history and stops the timer.</value></data>
+  <data name="IslandKeywords" xml:space="preserve"><value>files shelf clipboard history focus timer switch</value></data>
+  <data name="IslandMaterialKeywords" xml:space="preserve"><value>dynamic island mica acrylic style</value></data>
   <data name="AppearanceHeading.Text" xml:space="preserve"><value>Appearance</value></data>
   <data name="Preview.Text" xml:space="preserve"><value>Group preview</value></data>
   <data name="Workspace.Text" xml:space="preserve"><value>Workspace</value></data>
@@ -127,7 +139,7 @@
   <data name="NoGroups" xml:space="preserve"><value>No desktop groups yet.</value></data>
   <data name="GroupsFailed" xml:space="preserve"><value>Couldn’t load groups</value></data>
   <data name="ConfirmReset" xml:space="preserve"><value>Restore default settings?</value></data>
-  <data name="ResetDetails" xml:space="preserve"><value>Appearance, layout and general settings, including language, will return to their defaults. Desktop groups and their names will be kept.</value></data>
+  <data name="ResetDetails" xml:space="preserve"><value>Appearance, layout, Dynamic Island and general settings, including language, will return to their defaults. Dynamic Island will turn off and clear its shelf and history. Desktop groups and their names will be kept.</value></data>
   <data name="Cancel" xml:space="preserve"><value>Cancel</value></data>
   <data name="ItemCount" xml:space="preserve"><value>{0} items</value></data>
   <data name="RenameLabel" xml:space="preserve"><value>Rename {0}</value></data>

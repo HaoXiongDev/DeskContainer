@@ -19,6 +19,14 @@ internal sealed class IslandInteraction
     private IslandForm Rest => (HasFiles ? !_shelfHidden : Activity && !Maximized)
         ? IslandForm.Pill : IslandForm.Sliver;
 
+    public void UpdateMaximized(bool maximized)
+    {
+        if (Maximized == maximized) return;
+        bool atRest = Form == Rest && !Pending;
+        Maximized = maximized;
+        if (atRest) Close();
+    }
+
     public void UpdateFiles(bool hasFiles, bool receivedFiles)
     {
         var previous = Rest;

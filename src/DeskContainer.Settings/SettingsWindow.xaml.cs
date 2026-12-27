@@ -57,6 +57,9 @@ public sealed partial class SettingsWindow : Window
         RunSuppressed(InitializeComponent);
         Title = Strings.Get("WindowTitle");
         RefreshDiagnostics();
+        IslandMaterialSelector.IsEnabled = SurfaceBackdrop.Available;
+        IslandMaterialDescription.Text = Strings.Get(IslandMaterialSelector.IsEnabled
+            ? "IslandMaterialDescription" : "IslandMaterialUnavailable");
         BackgroundTransparency.Maximum = GroupAppearanceSettings.MaximumBackgroundTransparency;
         ConfigPathText.Text = _configPath;
         ToolTipService.SetToolTip(ConfigPathText, _configPath);
@@ -74,11 +77,13 @@ public sealed partial class SettingsWindow : Window
             new(Strings.Get("Collapse/Text"), Strings.Get("CollapseKeywords"), 1, CollapseDetailsExpander, CollapseDetailsExpander),
             new(Strings.Get("Size/Text"), Strings.Get("SizeKeywords"), 1, RowSize, GroupWidth),
             new(Strings.Get("Rename/Text"), Strings.Get("RenameKeywords"), 2, GroupsCard),
-            new(Strings.Get("DisplayLanguage/Text"), Strings.Get("LanguageKeywords"), 3, RowLanguage, LanguageSelector),
-            new(Strings.Get("Startup/Text"), Strings.Get("StartupKeywords"), 3, RowAutoStart, LaunchAtSignIn),
-            new(Strings.Get("Diagnostics/Text"), Strings.Get("DiagnosticsKeywords"), 3, RowDiagnostics, CrashEnabled),
-            new(Strings.Get("Config/Text"), Strings.Get("ConfigKeywords"), 3, RowConfig),
-            new(Strings.Get("Reset/Text"), Strings.Get("ResetKeywords"), 3, RowReset),
+            new(Strings.Get("Island/Text"), Strings.Get("IslandKeywords"), 3, RowIsland, IslandEnabled),
+            new(Strings.Get("IslandMaterial/Text"), Strings.Get("IslandMaterialKeywords"), 3, RowIslandMaterial, IslandMaterialSelector),
+            new(Strings.Get("DisplayLanguage/Text"), Strings.Get("LanguageKeywords"), 4, RowLanguage, LanguageSelector),
+            new(Strings.Get("Startup/Text"), Strings.Get("StartupKeywords"), 4, RowAutoStart, LaunchAtSignIn),
+            new(Strings.Get("Diagnostics/Text"), Strings.Get("DiagnosticsKeywords"), 4, RowDiagnostics, CrashEnabled),
+            new(Strings.Get("Config/Text"), Strings.Get("ConfigKeywords"), 4, RowConfig),
+            new(Strings.Get("Reset/Text"), Strings.Get("ResetKeywords"), 4, RowReset),
         ];
 
         BackgroundTransparency.PointerCaptureLost += (_, _) => FlushPendingTransparency();
@@ -149,14 +154,15 @@ public sealed partial class SettingsWindow : Window
         AppearancePage.Visibility = page == 0 ? Visibility.Visible : Visibility.Collapsed;
         LayoutPage.Visibility = page == 1 ? Visibility.Visible : Visibility.Collapsed;
         GroupsPage.Visibility = page == 2 ? Visibility.Visible : Visibility.Collapsed;
-        GeneralPage.Visibility = page == 3 ? Visibility.Visible : Visibility.Collapsed;
+        IslandPage.Visibility = page == 3 ? Visibility.Visible : Visibility.Collapsed;
+        GeneralPage.Visibility = page == 4 ? Visibility.Visible : Visibility.Collapsed;
         ContentScroll.ChangeView(null, 0, null, disableAnimation: true);
 
         if (page == 2)
         {
             LoadGroups(_currentSettings);
         }
-        else if (page == 3)
+        else if (page == 4)
         {
             RefreshStartupRegistration();
         }
@@ -217,6 +223,9 @@ public sealed partial class SettingsWindow : Window
         {
             LanguageSelector.SelectedIndex = SettingsLanguages.IndexOf(settings.SettingsLanguage);
             LaunchAtSignIn.IsOn = settings.LaunchAtSignIn;
+            var island = settings.ResolveIsland();
+            IslandEnabled.IsOn = island.Enabled;
+            IslandMaterialSelector.SelectedIndex = (int)island.Material;
             SnapEnabled.IsOn = settings.GroupSnap.Enabled;
             ScreenEdgeEnabled.IsOn = settings.GroupSnap.ScreenEdgeEnabled;
             ScreenGapMode.SelectedIndex = settings.GroupSnap.KeepScreenGap ? 0 : 1;
@@ -253,7 +262,25 @@ public sealed partial class SettingsWindow : Window
         ApplyTheme();
     }
 
-    internal void ShowGeneral() => Navigation.SelectedItem = Navigation.MenuItems[3];
+    internal void ShowGeneral() => Navigation.SelectedItem = Navigation.MenuItems[4];
+
+    private void OnIslandToggled(object sender, RoutedEventArgs args)
+    {
+        if (IsSuppressed) return;
+        bool enabled = IslandEnabled.IsOn;
+        if (!TryPersist(current => new AppSettings(current) { Island = current.ResolveIsland() with { Enabled = enabled } }))
+            RunSuppressed(() => IslandEnabled.IsOn = _currentSettings.ResolveIsland().Enabled);
+    }
+
+    private void OnIslandMaterialChanged(object sender, SelectionChangedEventArgs args)
+    {
+        int index = IslandMaterialSelector.SelectedIndex;
+        if (IsSuppressed || index < 0) return;
+        var material = (IslandMaterial)index;
+        if (material != _currentSettings.ResolveIsland().Material &&
+            !TryPersist(current => new AppSettings(current) { Island = current.ResolveIsland() with { Material = material } }))
+            RunSuppressed(() => IslandMaterialSelector.SelectedIndex = (int)_currentSettings.ResolveIsland().Material);
+    }
 
     private void OnLanguageChanged(object sender, SelectionChangedEventArgs args)
     {
@@ -263,17 +290,7 @@ public sealed partial class SettingsWindow : Window
             return;
         }
 
-        if (!TryPersist(current => new AppSettings
-        {
-            SettingsLanguage = SettingsLanguages.At(index),
-            LaunchAtSignIn = current.LaunchAtSignIn,
-            EnableCollapse = current.EnableCollapse,
-            CollapseAnimationSpeed = current.CollapseAnimationSpeed,
-            Appearance = current.Appearance,
-            GroupSnap = current.GroupSnap,
-            NewGroup = current.NewGroup,
-            Groups = current.Groups,
-        }))
+        if (!TryPersist(current => new AppSettings(current) { SettingsLanguage = SettingsLanguages.At(index) }))
         {
             RunSuppressed(() => LanguageSelector.SelectedIndex = SettingsLanguages.IndexOf(_currentSettings.SettingsLanguage));
             return;
@@ -634,17 +651,7 @@ public sealed partial class SettingsWindow : Window
     }
 
     private static AppSettings WithCollapse(AppSettings current, bool enabled, CollapseAnimationSpeed speed) =>
-        new()
-        {
-            LaunchAtSignIn = current.LaunchAtSignIn,
-            EnableCollapse = enabled,
-            CollapseAnimationSpeed = speed,
-            Appearance = current.Appearance,
-            GroupSnap = current.GroupSnap,
-            NewGroup = current.NewGroup,
-            SettingsLanguage = current.SettingsLanguage,
-            Groups = current.Groups,
-        };
+        new(current) { EnableCollapse = enabled, CollapseAnimationSpeed = speed };
 
     private void OnNewGroupSizeChanged(object? sender, NumberBoxValueChangedEventArgs args)
     {
@@ -888,7 +895,7 @@ public sealed partial class SettingsWindow : Window
             FlushPendingSnap();
             bool resetLanguage = _currentSettings.SettingsLanguage is not null;
             if (TryPersist(
-                    current => new AppSettings { Groups = new Dictionary<Guid, GroupPreferences>(current.Groups) },
+                    current => new AppSettings { Island = new(), Groups = new Dictionary<Guid, GroupPreferences>(current.Groups) },
                     (current, updated) => current.LaunchAtSignIn != updated.LaunchAtSignIn
                         ? SignInStartup.Apply(_startupExecutable, updated.LaunchAtSignIn)
                         : null))
@@ -1051,6 +1058,7 @@ public sealed partial class SettingsWindow : Window
         try
         {
             _currentSettings = AppSettingsStore.Update(_configPath, updater, externalChange);
+            if (StatusBanner.IsOpen && StatusBanner.Title == Strings.Get("SaveFailed")) HideStatus();
             PostPreview(0);
             return true;
         }
@@ -1122,17 +1130,7 @@ public sealed partial class SettingsWindow : Window
         Color.FromArgb(alpha, (byte)(color & 255), (byte)(color >> 8 & 255), (byte)(color >> 16 & 255));
 
     private static AppSettings WithLaunchAtSignIn(AppSettings current, bool launchAtSignIn) =>
-        new()
-        {
-            EnableCollapse = current.EnableCollapse,
-            CollapseAnimationSpeed = current.CollapseAnimationSpeed,
-            LaunchAtSignIn = launchAtSignIn,
-            Appearance = current.ResolveAppearance(),
-            GroupSnap = current.GroupSnap,
-            NewGroup = current.NewGroup,
-            SettingsLanguage = current.SettingsLanguage,
-            Groups = current.Groups,
-        };
+        new(current) { LaunchAtSignIn = launchAtSignIn, Appearance = current.ResolveAppearance() };
 
     private static AppSettings WithAppearance(
         AppSettings current,
@@ -1142,11 +1140,8 @@ public sealed partial class SettingsWindow : Window
         int? transparency = null)
     {
         var previous = current.ResolveAppearance();
-        return new AppSettings
+        return new AppSettings(current)
         {
-            EnableCollapse = current.EnableCollapse,
-            CollapseAnimationSpeed = current.CollapseAnimationSpeed,
-            LaunchAtSignIn = current.LaunchAtSignIn,
             Appearance = new GroupAppearanceSettings
             {
                 Theme = theme ?? previous.Theme,
@@ -1154,10 +1149,6 @@ public sealed partial class SettingsWindow : Window
                 CornerStyle = cornerStyle ?? previous.CornerStyle,
                 BackgroundTransparency = transparency ?? previous.BackgroundTransparency,
             },
-            GroupSnap = current.GroupSnap,
-            NewGroup = current.NewGroup,
-            SettingsLanguage = current.SettingsLanguage,
-            Groups = current.Groups,
         };
     }
 
@@ -1172,11 +1163,8 @@ public sealed partial class SettingsWindow : Window
         bool? keepScreenGap = null)
     {
         var previous = current.GroupSnap;
-        return new AppSettings
+        return new AppSettings(current)
         {
-            EnableCollapse = current.EnableCollapse,
-            CollapseAnimationSpeed = current.CollapseAnimationSpeed,
-            LaunchAtSignIn = current.LaunchAtSignIn,
             Appearance = current.ResolveAppearance(),
             GroupSnap = new GroupSnapSettings
             {
@@ -1188,30 +1176,21 @@ public sealed partial class SettingsWindow : Window
                 SnapDistanceDip = snapDistance ?? previous.SnapDistanceDip,
                 ReleaseDistanceDip = releaseDistance ?? previous.ReleaseDistanceDip,
             },
-            NewGroup = current.NewGroup,
-            SettingsLanguage = current.SettingsLanguage,
-            Groups = current.Groups,
         };
     }
 
     private static AppSettings WithNewGroup(AppSettings current, int? width = null, int? height = null)
     {
         var previous = current.NewGroup;
-        return new AppSettings
+        return new AppSettings(current)
         {
-            EnableCollapse = current.EnableCollapse,
-            CollapseAnimationSpeed = current.CollapseAnimationSpeed,
-            LaunchAtSignIn = current.LaunchAtSignIn,
             Appearance = current.ResolveAppearance(),
-            GroupSnap = current.GroupSnap,
             NewGroup = new NewGroupSettings
             {
                 WidthDip = width ?? previous.WidthDip,
                 HeightDip = height ?? previous.HeightDip,
                 CornerStyle = previous.CornerStyle,
             },
-            SettingsLanguage = current.SettingsLanguage,
-            Groups = current.Groups,
         };
     }
 

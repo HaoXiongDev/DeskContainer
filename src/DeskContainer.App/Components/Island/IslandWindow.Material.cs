@@ -1,49 +1,33 @@
+using DeskContainer.Core;
 using DeskContainer.Windows;
 
 namespace DeskContainer.App.Components;
 
 internal sealed partial class IslandWindow
 {
-    private static readonly string MaterialFile = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DeskContainer", "island.material");
-    private bool CanChooseMaterial { get; set; } = SurfaceBackdrop.Available;
-    private bool _mica = ReadMaterial();
+    private bool _materialAvailable = SurfaceBackdrop.Available;
+    private IslandMaterial _material;
     private SurfaceBackdrop? _backdrop;
 
-    private static bool ReadMaterial()
+    public void SetMaterial(IslandMaterial material)
     {
-        try { return File.Exists(MaterialFile) && File.ReadAllText(MaterialFile) == "Mica"; }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
-    }
-
-    private void SwitchMaterial()
-    {
+        if (_material == material) return;
         HideMaterial();
         _backdrop?.Dispose();
         _backdrop = null;
-        _mica = !_mica;
+        _material = material;
+        _materialAvailable = SurfaceBackdrop.Available;
         ShowMaterial();
-        DrawPanel();
-        if (!CanChooseMaterial) return;
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(MaterialFile)!);
-            File.WriteAllText(MaterialFile, _mica ? "Mica" : "Acrylic");
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            AppLog.Write("WARN", "无法保存灵动岛材质。", error);
-        }
     }
 
     // ContentIsland backdrops cover the entire host. Only attach once the window
     // region matches the animated geometry, keeping the rest of the desktop clear.
     private void ShowMaterial()
     {
-        if (!CanChooseMaterial || _hidden || Form == IslandForm.Sliver || _batch != null) return;
+        if (!_materialAvailable || _hidden || Form == IslandForm.Sliver || _batch != null) return;
         try
         {
-            _backdrop ??= new(_window, _mica);
+            _backdrop ??= new(_window, _material == IslandMaterial.Mica);
             _backdrop.Show(_light);
             _background.StopAnimation(nameof(_background.Color));
             using var reveal = _window.Surface.Compositor.CreateColorKeyFrameAnimation();
@@ -55,7 +39,7 @@ internal sealed partial class IslandWindow
         {
             _backdrop?.Dispose();
             _backdrop = null;
-            CanChooseMaterial = false;
+            _materialAvailable = false;
             _background.Color = Background;
             AppLog.Write("WARN", "系统背景不可用，灵动岛使用默认背景。", error);
         }

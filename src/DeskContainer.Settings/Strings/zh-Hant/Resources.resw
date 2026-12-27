@@ -7,7 +7,19 @@
   <data name="AppearanceNav.Content" xml:space="preserve"><value>外觀</value></data>
   <data name="LayoutNav.Content" xml:space="preserve"><value>版面配置與吸附</value></data>
   <data name="GroupsNav.Content" xml:space="preserve"><value>管理群組</value></data>
+  <data name="IslandNav.Content" xml:space="preserve"><value>動態島</value></data>
   <data name="GeneralNav.Content" xml:space="preserve"><value>一般</value></data>
+  <data name="IslandHeading.Text" xml:space="preserve"><value>動態島</value></data>
+  <data name="Island.Text" xml:space="preserve"><value>啟用動態島</value></data>
+  <data name="IslandDescription.Text" xml:space="preserve"><value>將滑鼠移到螢幕頂端中央，即可暫存檔案、檢視剪貼簿歷程記錄或啟動專注計時。</value></data>
+  <data name="IslandMaterial.Text" xml:space="preserve"><value>背景材質</value></data>
+  <data name="IslandMaterialDescription" xml:space="preserve"><value>選擇動態島展開時的背景效果。</value></data>
+  <data name="IslandMaterialUnavailable" xml:space="preserve"><value>目前的系統不支援背景材質，將使用預設的淺色或深色背景。</value></data>
+  <data name="IslandAcrylic.Content" xml:space="preserve"><value>壓克力</value></data>
+  <data name="IslandMica.Content" xml:space="preserve"><value>雲母</value></data>
+  <data name="IslandPrivacy.Text" xml:space="preserve"><value>動態島僅在記憶體中保留最近 30 筆複製的文字或檔案路徑，可能包含敏感資訊。&#xA;關閉動態島會清空暫存區和歷程記錄，並停止計時。</value></data>
+  <data name="IslandKeywords" xml:space="preserve"><value>檔案 暫存 剪貼簿 歷程 專注 計時 開關 靈動島 動態島</value></data>
+  <data name="IslandMaterialKeywords" xml:space="preserve"><value>動態島 靈動島 雲母 壓克力 樣式 mica acrylic</value></data>
   <data name="AppearanceHeading.Text" xml:space="preserve"><value>外觀</value></data>
   <data name="Preview.Text" xml:space="preserve"><value>群組預覽</value></data>
   <data name="Workspace.Text" xml:space="preserve"><value>工作區</value></data>
@@ -127,7 +139,7 @@
   <data name="NoGroups" xml:space="preserve"><value>目前沒有桌面群組。</value></data>
   <data name="GroupsFailed" xml:space="preserve"><value>無法讀取群組</value></data>
   <data name="ConfirmReset" xml:space="preserve"><value>要還原預設設定嗎？</value></data>
-  <data name="ResetDetails" xml:space="preserve"><value>外觀、版面配置和一般選項（包括語言）將還原為預設值。桌面群組及其名稱會保留。</value></data>
+  <data name="ResetDetails" xml:space="preserve"><value>外觀、版面配置、動態島和一般選項（包括語言）將還原為預設值。動態島會關閉並清空暫存區和歷程記錄。桌面群組及其名稱會保留。</value></data>
   <data name="Cancel" xml:space="preserve"><value>取消</value></data>
   <data name="ItemCount" xml:space="preserve"><value>{0} 個項目</value></data>
   <data name="RenameLabel" xml:space="preserve"><value>重新命名 {0}</value></data>

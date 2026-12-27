@@ -100,9 +100,11 @@ internal sealed partial class IslandWindow
 
     private void Transition(bool keepDropRegion = false)
     {
+        if (_hidden || _disposed) return;
+        NativeWindow.EnsureVisibleTopmost(_window.Handle);
         HideMaterial();
         // Keep the larger region during contraction so the outgoing shape is not clipped.
-        if (!_incoming) Win32.SetWindowRgn(_window.Handle, 0, 1);
+        if (!Incoming) Win32.SetWindowRgn(_window.Handle, 0, 1);
         else if (!keepDropRegion) SetRegion();
         _hover = Button.None;
         _hoverRow = -1;

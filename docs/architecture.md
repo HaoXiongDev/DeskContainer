@@ -31,9 +31,11 @@ Core 和 Windows 独立编译。App 在 [LayoutCoordinates](../src/DeskContainer
 
 ### 可选组件
 
-[IDesktopComponent](../src/DeskContainer.Core/Components/IDesktopComponent.cs) 在 Core 中定义托盘名称和启动入口。组件实现在 App 的 [Components](../src/DeskContainer.App/Components) 目录中，在 ApplicationHost 的 `_components` 数组中显式注册，兼容 Native AOT。每个 [ComponentSlot](../src/DeskContainer.App/Components/ComponentSlot.cs) 持有一次启动返回的实例。启动失败可重试，托盘关闭组件或主程序退出时在 UI 线程释放实例。
+[IDesktopComponent](../src/DeskContainer.Core/Components/IDesktopComponent.cs) 在 Core 中定义组件名称和启动入口。组件实现在 App 的 [Components](../src/DeskContainer.App/Components) 目录中。ApplicationHost 在启动和配置刷新时通过 [ComponentSlot](../src/DeskContainer.App/Components/ComponentSlot.cs) 启停组件。重复启用会复用已有实例，启动失败可重试，关闭组件或主程序退出时在 UI 线程释放实例。
 
-[灵动岛演示](../src/DeskContainer.App/Components/Island) 使用独立的 DesktopSurfaceWindow，复用 Composition 和全局鼠标监听线程。IslandInteraction 根据悬停、移出、计时活动和最大化状态决定细线、胶囊或面板形态。前台变化和 500 毫秒兜底检查用于定位和全屏避让。隐藏时停止合成动画，恢复时按单调时钟重新计算剩余时间。
+[灵动岛](../src/DeskContainer.App/Components/Island) 的开关与背景材质由设置窗口写入配置的 `island` 节。旧配置缺少该节时默认关闭，并从本机的 `island.material` 读取原有材质。切换材质只替换背景控制器，保留暂存区和计时进度。
+
+灵动岛使用独立的 DesktopSurfaceWindow，复用 Composition 和全局鼠标监听线程。IslandInteraction 根据悬停、移出、计时活动和最大化状态决定细线、胶囊或面板形态。前台变化和 500 毫秒兜底检查用于定位和全屏避让。隐藏时停止合成动画，恢复时按单调时钟重新计算剩余时间。
 
 Core 的 ShelfStore 管理主动暂存、剪贴板多选、去重和历史容量。Windows 层的 ShellDragWatch 观察 SysDragImage 显示事件，灵动岛在拖动开始时提示，进入 OLE 目标后由 FileDropTarget 校验文件路径。拖出只允许复制。DesktopShellClipboard 按序列号读取 CF_HDROP 或 CF_UNICODETEXT，组件丢弃过期读取结果。
 

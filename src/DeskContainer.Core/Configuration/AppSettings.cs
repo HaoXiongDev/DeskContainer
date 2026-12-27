@@ -5,9 +5,26 @@ namespace DeskContainer.Core;
 
 public sealed class AppSettings
 {
+    public AppSettings() { }
+
+    public AppSettings(AppSettings source)
+    {
+        SettingsLanguage = source.SettingsLanguage;
+        LaunchAtSignIn = source.LaunchAtSignIn;
+        Island = source.ResolveIsland();
+        EnableCollapse = source.EnableCollapse;
+        CollapseAnimationSpeed = source.CollapseAnimationSpeed;
+        GroupSnap = source.GroupSnap;
+        NewGroup = source.NewGroup;
+        Appearance = source.Appearance;
+        Groups = source.Groups;
+    }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? SettingsLanguage { get; init; }
     public bool LaunchAtSignIn { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IslandSettings? Island { get; init; }
     public bool EnableCollapse { get; init; } = true;
     public CollapseAnimationSpeed CollapseAnimationSpeed { get; init; } = CollapseAnimationSpeed.Moderate;
     public GroupSnapSettings GroupSnap { get; init; } = new();
@@ -18,17 +35,33 @@ public sealed class AppSettings
     public GroupAppearanceSettings ResolveAppearance() =>
         Appearance ?? new() { CornerStyle = NewGroup.CornerStyle };
 
-    public AppSettings WithGroupTitle(Guid groupId, string title) => new()
+    public IslandSettings ResolveIsland() => Island ?? IslandSettings.FromLegacyFile(Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DeskContainer", "island.material"));
+
+    public AppSettings WithGroupTitle(Guid groupId, string title) => new(this)
     {
-        SettingsLanguage = SettingsLanguage,
-        LaunchAtSignIn = LaunchAtSignIn,
-        EnableCollapse = EnableCollapse,
-        CollapseAnimationSpeed = CollapseAnimationSpeed,
         Appearance = ResolveAppearance(),
-        GroupSnap = GroupSnap,
-        NewGroup = NewGroup,
         Groups = new Dictionary<Guid, GroupPreferences>(Groups) { [groupId] = new(title) },
     };
+}
+
+public enum IslandMaterial { Acrylic, Mica }
+
+public sealed record IslandSettings
+{
+    public bool Enabled { get; init; }
+    public IslandMaterial Material { get; init; }
+
+    public static IslandSettings FromLegacyFile(string path)
+    {
+        try
+        {
+            if (File.Exists(path) && File.ReadAllText(path) == "Mica")
+                return new() { Material = IslandMaterial.Mica };
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        return new();
+    }
 }
 
 public enum CollapseAnimationSpeed { Fast, Moderate }
@@ -208,6 +241,8 @@ public static class AppSettingsStore
 
     private static void Validate(AppSettings settings)
     {
+        if (settings.Island is { } island && !Enum.IsDefined(island.Material))
+            throw new InvalidDataException("灵动岛背景材质应为 Acrylic 或 Mica。");
         if (!Enum.IsDefined(settings.CollapseAnimationSpeed))
             throw new InvalidDataException("折叠动画速度应为 Fast 或 Moderate。");
         var snap = settings.GroupSnap;

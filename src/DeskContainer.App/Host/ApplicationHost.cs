@@ -18,7 +18,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
     private const uint GroupPressTimer = 7;
     private const int GroupPressGraceMs = 120;
     private readonly NativeWindow _window;
-    private readonly ComponentSlot[] _components;
+    private readonly ComponentSlot _island;
     private event Action? ForegroundChanged;
     private NativeWindow? _menuWindow;
     private Process? _settingsProcess;
@@ -65,8 +65,8 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
 
     public ApplicationHost(LayoutStore? store = null, AppSettings? settings = null, bool startedAtSignIn = false)
     {
-        _components = [new(new IslandComponent(() => _mouseClicks,
-            handler => ForegroundChanged += handler, handler => ForegroundChanged -= handler))];
+        _island = new(new IslandComponent(() => _mouseClicks,
+            handler => ForegroundChanged += handler, handler => ForegroundChanged -= handler));
         _startedAtSignIn = startedAtSignIn;
         _settings = settings ?? new AppSettings();
         _appearance = _settings.ResolveAppearance();
@@ -91,6 +91,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         catch (Win32Exception exception) { AppLog.Write("WARN", "无法注册分组外点击通知。", exception); }
         SetTray(0);
         Win32.AddClipboardFormatListener(Handle);
+        ApplyIslandSettings(_settings.ResolveIsland());
         if (settingsNotice is not null) SetStatus(settingsNotice, notify: true);
         Win32.SetTimer(Handle, 1, 1000, 0);
         ReconnectDesktop();
@@ -466,6 +467,19 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         }
     }
 
+    private void ApplyIslandSettings(IslandSettings settings)
+    {
+        try
+        {
+            if (_island.SetEnabled(settings.Enabled) is IslandWindow window)
+                window.SetMaterial(settings.Material);
+        }
+        catch (Exception error)
+        {
+            SetStatus("无法应用灵动岛设置，请在设置中重新开关灵动岛。", notify: true, exception: error);
+        }
+    }
+
     private void RefreshSettings()
     {
         if (_settingsProcess is { HasExited: true })
@@ -487,6 +501,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                 SetStatus(notice, notify: true);
                 return;
             }
+            ApplyIslandSettings(settings.ResolveIsland());
             try { if (!ReadOnly) ApplyGroupPreferences(settings); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
@@ -734,7 +749,6 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                 Win32.AppendMenu(menu, 1, 0, Busy ? "正在处理桌面操作…" : _status);
                 Win32.AppendMenu(menu, 0x800, 0, null);
                 Item("创建分组", CreateGroup, editable);
-                foreach (var component in _components) Item(component.MenuLabel, component.Toggle);
                 if (!_takeoverActive) Item("重新连接桌面", ReconnectDesktop, !Busy && !ReadOnly);
                 if (_takeoverActive && _takeoverRead is not null)
                     Item("检查未找到的布局图标…", () => RunOperation(async () => await ReviewMissing(await ReadTakeover(), force: true)), editable);
@@ -997,11 +1011,8 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
 
     public void Dispose()
     {
-        foreach (var component in _components)
-        {
-            try { component.Dispose(); }
-            catch (Exception error) { AppLog.Write("WARN", "关闭组件失败。", error); }
-        }
+        try { _island.Dispose(); }
+        catch (Exception error) { AppLog.Write("WARN", "关闭灵动岛失败。", error); }
         _closing = true;
         _settingsProcess?.Dispose();
         _mouseClicks?.Dispose();

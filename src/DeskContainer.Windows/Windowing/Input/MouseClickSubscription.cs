@@ -14,11 +14,14 @@ public sealed unsafe partial class MouseClickSubscription : IDisposable
     private const uint PointerWatchMessage = 0x8001;
     private const uint PointerAckMessage = 0x8002;
     private const uint EscapeWatchMessage = 0x8003;
+    private const uint DragEscapeWatchMessage = 0x8004;
 
     [ThreadStatic] private static nint _receiver;
     [ThreadStatic] private static uint _message;
     [ThreadStatic] private static uint _foregroundMessage;
     [ThreadStatic] private static uint _escapeMessage;
+    [ThreadStatic] private static nint _dragWindow;
+    [ThreadStatic] private static uint _dragEscapeMessage;
     [ThreadStatic] private static nint _pointerWindow;
     [ThreadStatic] private static uint _pointerLeaveMessage;
     [ThreadStatic] private static bool _pointerLeavePending;
@@ -112,18 +115,22 @@ public sealed unsafe partial class MouseClickSubscription : IDisposable
                         if (_pointerWindow == msg.LParam) _pointerLeavePending = false;
                         break;
                     case EscapeWatchMessage:
-                        uint escapeMessage = unchecked((uint)msg.WParam);
-                        if (escapeMessage == _escapeMessage) break;
-                        escapeHook?.Dispose();
-                        escapeHook = null;
-                        _escapeMessage = 0;
-                        if (escapeMessage == 0) break;
+                    case DragEscapeWatchMessage:
+                        // Temporary groups and an active file drag can need Escape at the same time.
+                        if (msg.Id == EscapeWatchMessage) _escapeMessage = (uint)msg.WParam;
+                        else (_dragWindow, _dragEscapeMessage) = (msg.LParam, (uint)msg.WParam);
+                        if (_escapeMessage == 0 && _dragWindow == 0)
+                        {
+                            escapeHook?.Dispose();
+                            escapeHook = null;
+                            break;
+                        }
+                        if (escapeHook != null) break;
                         nint keyHook = SetWindowsHookEx(LowLevelKeyboardHook, &OnEscape, Win32.GetModuleHandle(null), 0);
                         if (keyHook != 0)
                         {
                             escapeHook = new HookHandle();
                             escapeHook.Initialize(keyHook);
-                            _escapeMessage = escapeMessage;
                         }
                         break;
                     default:
@@ -141,6 +148,8 @@ public sealed unsafe partial class MouseClickSubscription : IDisposable
             _pointerLeaveMessage = 0;
             _pointerLeavePending = false;
             _escapeMessage = 0;
+            _dragWindow = 0;
+            _dragEscapeMessage = 0;
             _foregroundMessage = 0;
             _buttons.Stop();
             _current = null;
@@ -236,11 +245,20 @@ public sealed unsafe partial class MouseClickSubscription : IDisposable
             Win32.PostThreadMessage(_threadId, EscapeWatchMessage, message, 0);
     }
 
+    public void WatchDragEscape(nint window, uint message)
+    {
+        if (Volatile.Read(ref _disposed) == 0 && _threadId != 0)
+            Win32.PostThreadMessage(_threadId, DragEscapeWatchMessage, message, window);
+    }
+
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
     private static nint OnEscape(int code, nuint kind, nint data)
     {
-        if (code == 0 && kind is 0x0100 or 0x0104 && _escapeMessage != 0 && *(uint*)data == 0x1B)
-            Win32.PostMessage(_receiver, _escapeMessage, 0, 0);
+        if (code == 0 && kind is 0x0100 or 0x0104 && *(uint*)data == 0x1B)
+        {
+            if (_dragWindow != 0) Win32.PostMessage(_dragWindow, _dragEscapeMessage, 0, 0);
+            if (_escapeMessage != 0) Win32.PostMessage(_receiver, _escapeMessage, 0, 0);
+        }
         return CallNextHookEx(0, code, kind, data);
     }
 

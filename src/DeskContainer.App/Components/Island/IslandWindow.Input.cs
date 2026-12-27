@@ -4,9 +4,9 @@ namespace DeskContainer.App.Components;
 
 internal sealed partial class IslandWindow
 {
-    private bool ShowHideArrow => !_incoming && Form == IslandForm.Pill && _interaction.HasFiles;
+    private bool ShowHideArrow => !Incoming && Form == IslandForm.Pill && _interaction.HasFiles;
     private Win32.Rect ArrowBounds => new(Shell.Right - Px(40), Shell.Top, Px(40), Shell.Height);
-    private Win32.Rect Zone => _incoming ? ApproachZone : Form switch
+    private Win32.Rect Zone => Incoming ? ApproachZone : Form switch
     {
         IslandForm.Sliver => new((_width - Px(192)) / 2, 0, Px(192), 3),
         // Keep the hide button out of the dwell zone, but inside the leave margin.
@@ -28,14 +28,14 @@ internal sealed partial class IslandWindow
 
     private void Observe(bool? crossing = null)
     {
-        if (_incoming || _outgoing || _hidden || Win32.GetCursorPos(out var p) == 0) return;
+        if (Incoming || _outgoing || _hidden || Win32.GetCursorPos(out var p) == 0) return;
         int x = p.X - _x, y = p.Y - _y;
         // A low-level mouse hook can run before GetCursorPos reflects that event.
         bool hit = crossing ?? Contains(Zone, x, y);
         int pad = Px(12);
         var r = Shell;
         bool near = x >= r.Left - pad && x < r.Right + pad && y >= 0 && y < r.Bottom + pad;
-        bool held = _pressed != Button.None || Win32.GetAsyncKeyState(1) < 0 || Win32.GetAsyncKeyState(2) < 0;
+        bool held = _pressed != Button.None || ButtonHeld(DesktopMouse.LeftButton) || ButtonHeld(DesktopMouse.RightButton);
         var before = Form;
         bool dwelling = _interaction.Dwelling;
         _interaction.Update(Environment.TickCount64, hit, near || _pressed != Button.None, held);
@@ -63,9 +63,12 @@ internal sealed partial class IslandWindow
             return ShowHideArrow && Contains(ArrowBounds, x, y) ? Button.HideShelf : Button.Pill;
         int row = RowAt(lp);
         if (row >= 0)
-            return Contains(RemoveBounds(row), x, y) ? Button.Remove : Button.Item;
+        {
+            if (Contains(RemoveBounds(row), x, y)) return Button.Remove;
+            if (_shelf.Items[_offset + row].IsFile && Contains(CopyPathBounds(row), x, y)) return Button.CopyPath;
+            return Button.Item;
+        }
         if (Contains(CollapseBounds, x, y)) return Button.Collapse;
-        if (CanChooseMaterial && Contains(MaterialBounds, x, y)) return Button.Material;
         if (_shelf.Items.Count != 0 && Contains(ClearBounds, x, y)) return Button.Clear;
         if (Contains(PlayBounds, x, y)) return Button.Play;
         if (Contains(ResetBounds, x, y)) return Button.Reset;
@@ -81,7 +84,10 @@ internal sealed partial class IslandWindow
                 _ = RecordClipboardAsync();
                 return 0;
             case DragStarted:
-                BeginIncoming(lp);
+                BeginIncoming();
+                return 0;
+            case DragEnded:
+                FinishIncoming();
                 return 0;
             case 0x20A when Form == IslandForm.Panel:
                 Scroll((short)(wp >> 16));
@@ -96,12 +102,11 @@ internal sealed partial class IslandWindow
                 return 0;
             case 0x113:
                 if (wp == SceneTimer) RefreshScene();
-                if (wp == DragTimer && _incoming && IncomingEnded())
+                if (wp == DragTimer && Incoming)
                 {
-                    EndIncoming();
-                    Transition();
+                    if (!ButtonHeld(_dragButton) || Win32.GetAsyncKeyState(0x1B) < 0) FinishIncoming();
+                    else UpdateIncoming();
                 }
-                else if (wp == DragTimer) UpdateIncoming();
                 if (wp == FeedbackTimer)
                 {
                     Win32.KillTimer(_window.Handle, FeedbackTimer);
@@ -112,9 +117,7 @@ internal sealed partial class IslandWindow
                 if (wp == InteractionTimer) Observe();
                 return 0;
             case ZoneChanged:
-                if (_incoming) UpdateIncoming();
-                else if (wp != 0 && Form == IslandForm.Sliver && Win32.GetAsyncKeyState(1) < 0)
-                    BeginIncoming(0);
+                if (Incoming) UpdateIncoming();
                 else Observe(wp != 0);
                 return 0;
             case 0x200:
@@ -160,8 +163,7 @@ internal sealed partial class IslandWindow
                     _downItem = null;
                     return 0;
                 }
-                if (button is Button.Clear or Button.Item or Button.Remove) Activate(button, lp);
-                else if (button == Button.Material) SwitchMaterial();
+                if (button is Button.Clear or Button.Item or Button.CopyPath or Button.Remove) Activate(button, lp);
                 else if (button == Button.Collapse)
                 {
                     _interaction.Collapse();
