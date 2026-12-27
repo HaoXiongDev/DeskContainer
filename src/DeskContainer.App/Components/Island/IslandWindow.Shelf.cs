@@ -37,17 +37,15 @@ internal sealed partial class IslandWindow
         Transition(keepDropRegion: !expand);
     }
     private string? _feedback;
-    private uint? _pathCopySequence;
     private int _fileRevision, _panelBottom;
-    private int _offset, _wheel, _hoverRow = -1, _downX, _downY, _version;
+    private int _offset, _wheel, _hoverRow = -1, _downX, _downY;
     private ShelfItem? _downItem;
     private readonly Dictionary<string, string> _fileKinds = new(StringComparer.OrdinalIgnoreCase);
     private int RowCount => Math.Min(VisibleRows, _shelf.Items.Count);
     private int Footer => 88 + Math.Max(1, RowCount) * 52;
     private int PanelBottom => Footer + 64;
     private Win32.Rect Row(int index) => Box(14, 62 + index * 52, 356, 46);
-    private Win32.Rect RowLabelBounds(int index, int offset = 0) => Box(268, 74 + index * 52 + offset, 60, 22);
-    private Win32.Rect CopyPathBounds(int index) => RowLabelBounds(index, _shelf.Items[_offset + index].Current ? 11 : 0);
+    private Win32.Rect CopyPathBounds(int index) => Box(268, 74 + index * 52, 60, 22);
     private Win32.Rect RemoveBounds(int index) => Box(334, 71 + index * 52, 28, 28);
     private Win32.Rect ClearBounds => Box(292, 20, 46, 28);
     private Win32.Rect CollapseBounds => Box(342, 20, 28, 28);
@@ -58,8 +56,6 @@ internal sealed partial class IslandWindow
         _target = CreateTarget(_window.Handle);
         _edgeStrip = SurfaceInputWindow.CreateDropStrip(_window.Handle, AppLog.WindowProcedureFailed);
         _edgeTarget = CreateTarget(_edgeStrip.Handle);
-        if (DesktopShellClipboard.AddClipboardFormatListener(_window.Handle) == 0)
-            throw new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastPInvokeError());
     }
 
     private FileDropTarget CreateTarget(nint handle) =>
@@ -81,7 +77,6 @@ internal sealed partial class IslandWindow
     private void DisposeShelf()
     {
         if (Incoming) EndIncoming();
-        DesktopShellClipboard.RemoveClipboardFormatListener(_window.Handle);
         _dragWatch?.Dispose();
         _edgeTarget?.Dispose();
         _edgeStrip?.Dispose();
@@ -90,36 +85,12 @@ internal sealed partial class IslandWindow
         _shelf.Clear();
     }
 
-    private async Task RecordClipboardAsync()
-    {
-        uint sequence = DesktopShellClipboard.GetClipboardSequenceNumber();
-        int version = ++_version;
-        // Keep the file in place instead of adding our own path as a second, plain-text row.
-        if (sequence == _pathCopySequence) return;
-        try
-        {
-            // Let the source finish OleSetClipboard/OleFlushClipboard before requesting delayed formats.
-            await Task.Delay(45);
-            if (_disposed || version != _version) return;
-            var snapshot = await Task.Run(() => DesktopShellClipboard.ReadShelf(sequence));
-            if (_disposed || version != _version || sequence != DesktopShellClipboard.GetClipboardSequenceNumber()) return;
-            _shelf.ClipboardChanged(snapshot.Paths, snapshot.Text);
-            RefreshShelf(true, snapshot.Paths.Length != 0);
-            if (!_hidden && Form == IslandForm.Sliver && !_interaction.Dwelling && _shelf.Items.Any(i => i.Current))
-            {
-                Glow(true);
-                Win32.SetTimer(_window.Handle, FeedbackTimer, 190, 0);
-            }
-        }
-        catch (Exception error) { AppLog.WindowProcedureFailed(error); }
-    }
-
-    private void RefreshShelf(bool first = false, bool receivedFiles = false)
+    private void RefreshShelf()
     {
         var before = Form;
-        _interaction.UpdateFiles(_shelf.Items.Any(item => item.IsFile), receivedFiles);
+        _interaction.UpdateFiles(_shelf.Items.Count != 0, receivedFiles: false);
         if (_shelf.Items.Count == 0) _fileKinds.Clear();
-        _offset = first ? 0 : Math.Clamp(_offset, 0, _shelf.Items.Count - RowCount);
+        _offset = Math.Clamp(_offset, 0, _shelf.Items.Count - RowCount);
         _hoverRow = -1;
         if (_hidden) return;
         if (before != Form || (Form == IslandForm.Panel && _panelBottom != PanelBottom))
@@ -140,7 +111,7 @@ internal sealed partial class IslandWindow
 
     private async Task UpdateFileKindsAsync(int revision)
     {
-        var paths = _shelf.Items.Skip(_offset).Take(VisibleRows).Where(i => i.IsFile).Select(i => i.Value).ToArray();
+        var paths = _shelf.Items.Skip(_offset).Take(VisibleRows).Select(i => i.Value).ToArray();
         if (paths.Length == 0) return;
         var kinds = await Task.Run(() => paths.Select(path =>
             Directory.Exists(path) ? "文件夹" : File.Exists(path) ? "文件" : "路径失效").ToArray());
@@ -204,7 +175,7 @@ internal sealed partial class IslandWindow
         if (_disposed) return;
         EndIncoming();
         _shelf.Stage(paths);
-        _interaction.UpdateFiles(_shelf.Items.Any(item => item.IsFile), receivedFiles: true);
+        _interaction.UpdateFiles(_shelf.Items.Count != 0, receivedFiles: true);
         _offset = 0;
         RefreshScene();
         if (_hidden) return;
@@ -242,16 +213,15 @@ internal sealed partial class IslandWindow
     {
         if (button == Button.Clear)
         {
-            _version++;
             _shelf.Clear();
-            RefreshShelf(true);
+            RefreshShelf();
         }
         else if (_downItem is { } item && ReferenceEquals(item, ItemAt(lp)))
         {
             if (button == Button.Remove)
             {
                 _shelf.Remove(item);
-                if (item.IsFile) _fileKinds.Remove(item.Value);
+                _fileKinds.Remove(item.Value);
                 RefreshShelf();
             }
             else if (button == Button.CopyPath) CopyPath(item.Value);
@@ -264,8 +234,6 @@ internal sealed partial class IslandWindow
         try
         {
             DesktopShellClipboard.SetText(_window.Handle, path);
-            _pathCopySequence = DesktopShellClipboard.GetClipboardSequenceNumber();
-            _shelf.ClipboardChanged([], null);
             _feedback = "路径已复制";
         }
         catch (Exception error)
@@ -281,7 +249,7 @@ internal sealed partial class IslandWindow
     {
         try
         {
-            if (item.IsFile && !Path.Exists(item.Value))
+            if (!Path.Exists(item.Value))
             {
                 _fileKinds[item.Value] = "路径失效";
                 DrawPanel();
@@ -289,15 +257,17 @@ internal sealed partial class IslandWindow
             }
             if (!drag)
             {
-                if (item.IsFile) _clipboard.CopyFile(_window.Handle, item.Value);
-                else DesktopShellClipboard.SetText(_window.Handle, item.Value);
+                _clipboard.CopyFile(_window.Handle, item.Value);
+                _feedback = "已复制";
+                DrawPanel();
+                Win32.SetTimer(_window.Handle, FeedbackTimer, 1100, 0);
                 return;
             }
 
             _outgoing = true;
             _interaction.Close();
             Transition();
-            DesktopShellClipboard.DragShelfItem(_window.Handle, item.Value, item.IsFile, () => _disposed || _hidden);
+            DesktopShellClipboard.DragShelfFile(_window.Handle, item.Value, () => _disposed || _hidden);
         }
         catch (Exception error)
         {

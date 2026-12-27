@@ -90,7 +90,7 @@ internal sealed partial class IslandWindow
                                : (_hoverRow == i ? 0x13FFFFFFu : 0x0AFFFFFFu);
             ink.Fill(row, fill, Px(4));
             ink.Stroke(row, Px(4), 1, _light ? 0x0E000000u : 0x0EFFFFFFu);
-            if (count == 0) Label(ink, "暂存区为空 · 拖入文件或复制文本即可添加", row, 12, Secondary, 400, true);
+            if (count == 0) Label(ink, "拖入文件或文件夹即可暂存", row, 12, Secondary, 400, true);
             else DrawItem(ink, i, _shelf.Items[_offset + i]);
         }
         DrawTimer(ink);
@@ -99,25 +99,18 @@ internal sealed partial class IslandWindow
     private void DrawItem(CompositionInk ink, int index, ShelfItem item)
     {
         int y = 62 + index * 52;
-        string kind = item.IsFile ? _fileKinds.GetValueOrDefault(item.Value, "文件") : "文本";
+        string kind = _fileKinds.GetValueOrDefault(item.Value, "文件");
         uint tint = kind == "路径失效" ? (_light ? 0xFFB72817u : 0xFFFF9988u) : Accent;
         if (_hoverRow == index) ink.Fill(Box(16, y + 15, 3, 16), Accent, Px(1.5));
         var tile = Box(26, y + 7, 32, 32);
         ink.Fill(tile, Highlight, Px(4));
-        Icon(ink, kind switch { "文件夹" => "\uE8B7", "文本" => "\uE8D2", "路径失效" => "\uE7BA", _ => "\uE7C3" }, tile, tint);
-        int textWidth = item.Current || item.IsFile ? 198 : 260;
-        Label(ink, Title(item), Box(68, y + 4, textWidth, 20), 13, TextColor, 600);
-        // Center a single label, or the pair when the current clipboard item is a file.
-        if (item.Current) Label(ink, "当前复制", RowLabelBounds(index, item.IsFile ? -11 : 0), 11, Accent, 500, true);
-        string detail = item.IsFile ? ParentLabel(item.Value) : $"{item.Value.Length} 字符";
-        Label(ink, $"{(item.Manual ? "暂存" : "历史")} · {kind} · {detail}", Box(68, y + 24, textWidth, 18), 11,
+        Icon(ink, kind switch { "文件夹" => "\uE8B7", "路径失效" => "\uE7BA", _ => "\uE7C3" }, tile, tint);
+        Label(ink, Title(item), Box(68, y + 4, 198, 20), 13, TextColor, 600);
+        Label(ink, $"暂存 · {kind} · {ParentLabel(item.Value)}", Box(68, y + 24, 198, 18), 11,
             kind == "路径失效" ? tint : Secondary);
-        if (item.IsFile)
-        {
-            var link = CopyPathBounds(index);
-            if (_hoverRow == index && _hover == Button.CopyPath) ink.Fill(link, Highlight, Px(4));
-            Label(ink, "复制路径", link, 11, Accent, 500, true);
-        }
+        var link = CopyPathBounds(index);
+        if (_hoverRow == index && _hover == Button.CopyPath) ink.Fill(link, Highlight, Px(4));
+        Label(ink, "复制路径", link, 11, Accent, 500, true);
         if (_hoverRow == index && _hover == Button.Remove) ink.Fill(RemoveBounds(index), Highlight, Px(4));
         Icon(ink, "\uE711", RemoveBounds(index), Secondary, 12);
     }
@@ -149,13 +142,8 @@ internal sealed partial class IslandWindow
 
     private static string Title(ShelfItem item)
     {
-        if (item.IsFile)
-        {
-            string name = Path.GetFileName(Path.TrimEndingDirectorySeparator(item.Value));
-            return name.Length == 0 ? item.Value : name;
-        }
-        string preview = item.Value[..Math.Min(160, item.Value.Length)].ReplaceLineEndings(" ").Replace('\t', ' ').Trim();
-        return preview.Length == 0 ? "空白文本" : preview;
+        string name = Path.GetFileName(Path.TrimEndingDirectorySeparator(item.Value));
+        return name.Length == 0 ? item.Value : name;
     }
 
     private static string ParentLabel(string path)

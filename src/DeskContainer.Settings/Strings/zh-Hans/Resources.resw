@@ -11,14 +11,14 @@
   <data name="GeneralNav.Content" xml:space="preserve"><value>常规</value></data>
   <data name="IslandHeading.Text" xml:space="preserve"><value>灵动岛</value></data>
   <data name="Island.Text" xml:space="preserve"><value>启用灵动岛</value></data>
-  <data name="IslandDescription.Text" xml:space="preserve"><value>将鼠标移到屏幕顶部中央，即可暂存文件、查看剪贴板历史或启动专注计时。</value></data>
+  <data name="IslandDescription.Text" xml:space="preserve"><value>将文件或文件夹拖到屏幕顶部中央即可暂存。悬停可查看暂存区或启动专注计时。</value></data>
   <data name="IslandMaterial.Text" xml:space="preserve"><value>背景材质</value></data>
   <data name="IslandMaterialDescription" xml:space="preserve"><value>选择灵动岛展开时的背景效果。</value></data>
   <data name="IslandMaterialUnavailable" xml:space="preserve"><value>当前系统不支持背景材质，将使用默认明暗背景。</value></data>
   <data name="IslandAcrylic.Content" xml:space="preserve"><value>亚克力</value></data>
   <data name="IslandMica.Content" xml:space="preserve"><value>云母</value></data>
-  <data name="IslandPrivacy.Text" xml:space="preserve"><value>灵动岛仅在内存中保留最近 30 条复制的文本或文件路径，可能包含敏感信息。&#xA;关闭灵动岛会清空暂存区和历史记录，并停止计时。</value></data>
-  <data name="IslandKeywords" xml:space="preserve"><value>文件 暂存 剪贴板 历史 专注 计时 开关 灵动岛</value></data>
+  <data name="IslandPrivacy.Text" xml:space="preserve"><value>灵动岛只在内存中保存手动拖入的文件和文件夹路径，不读取剪贴板。&#xA;关闭灵动岛会清空暂存区并停止计时。</value></data>
+  <data name="IslandKeywords" xml:space="preserve"><value>文件 文件夹 拖放 暂存 复制路径 专注 计时 开关 灵动岛</value></data>
   <data name="IslandMaterialKeywords" xml:space="preserve"><value>灵动岛 云母 亚克力 样式 mica acrylic</value></data>
   <data name="AppearanceHeading.Text" xml:space="preserve"><value>外观</value></data>
   <data name="Preview.Text" xml:space="preserve"><value>分组预览</value></data>
@@ -139,7 +139,7 @@
   <data name="NoGroups" xml:space="preserve"><value>暂无桌面分组。</value></data>
   <data name="GroupsFailed" xml:space="preserve"><value>无法读取分组</value></data>
   <data name="ConfirmReset" xml:space="preserve"><value>恢复默认设置？</value></data>
-  <data name="ResetDetails" xml:space="preserve"><value>外观、布局、灵动岛和常规选项（包括语言）将恢复默认值。灵动岛会关闭并清空暂存区和历史记录。桌面分组及名称会保留。</value></data>
+  <data name="ResetDetails" xml:space="preserve"><value>外观、布局、灵动岛和常规选项（包括语言）将恢复默认值。灵动岛会关闭并清空暂存区。桌面分组及名称会保留。</value></data>
   <data name="Cancel" xml:space="preserve"><value>取消</value></data>
   <data name="ItemCount" xml:space="preserve"><value>{0} 项</value></data>
   <data name="RenameLabel" xml:space="preserve"><value>重命名 {0}</value></data>

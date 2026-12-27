@@ -37,7 +37,7 @@ Core 和 Windows 独立编译。App 在 [LayoutCoordinates](../src/DeskContainer
 
 灵动岛使用独立的 DesktopSurfaceWindow，复用 Composition 和全局鼠标监听线程。IslandInteraction 根据悬停、移出、计时活动和最大化状态决定细线、胶囊或面板形态。前台变化和 500 毫秒兜底检查用于定位和全屏避让。隐藏时停止合成动画，恢复时按单调时钟重新计算剩余时间。
 
-Core 的 ShelfStore 管理主动暂存、剪贴板多选、去重和历史容量。Windows 层的 ShellDragWatch 观察 SysDragImage 显示事件，灵动岛在拖动开始时提示，进入 OLE 目标后由 FileDropTarget 校验文件路径。拖出只允许复制。DesktopShellClipboard 按序列号读取 CF_HDROP 或 CF_UNICODETEXT，组件丢弃过期读取结果。
+Core 的 ShelfStore 只保存手动拖入的文件和文件夹路径，按投放顺序去重。Windows 层的 ShellDragWatch 观察 SysDragImage 显示事件，灵动岛在拖动开始时提示，进入 OLE 目标后由 FileDropTarget 校验文件路径。拖出只允许复制。灵动岛不注册剪贴板监听器，也不读取剪贴板内容。只有用户主动点击条目或「复制路径」时，才向剪贴板写入文件或路径文本。
 
 ### 分组拖动、网格和持久化
 

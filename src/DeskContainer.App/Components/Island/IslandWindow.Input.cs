@@ -65,7 +65,7 @@ internal sealed partial class IslandWindow
         if (row >= 0)
         {
             if (Contains(RemoveBounds(row), x, y)) return Button.Remove;
-            if (_shelf.Items[_offset + row].IsFile && Contains(CopyPathBounds(row), x, y)) return Button.CopyPath;
+            if (Contains(CopyPathBounds(row), x, y)) return Button.CopyPath;
             return Button.Item;
         }
         if (Contains(CollapseBounds, x, y)) return Button.Collapse;
@@ -80,9 +80,6 @@ internal sealed partial class IslandWindow
         if (_disposed || _window is null) return null;
         switch (message)
         {
-            case 0x31D: // WM_CLIPBOARDUPDATE
-                _ = RecordClipboardAsync();
-                return 0;
             case DragStarted:
                 BeginIncoming();
                 return 0;
