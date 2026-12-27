@@ -751,7 +751,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                 Item("创建分组", CreateGroup, editable);
                 if (!_takeoverActive) Item("重新连接桌面", ReconnectDesktop, !Busy && !ReadOnly);
                 if (_takeoverActive && _takeoverRead is not null)
-                    Item("检查未找到的布局图标…", () => RunOperation(async () => await ReviewMissing(await ReadTakeover(), force: true)), editable);
+                    Item("检查未找到的布局图标…", () => RunOperation(ReviewMissing), editable);
                 Item("设置…", OpenSettings);
                 Item("恢复布局", () => RunOperation(RestoreLayout, allowReadOnly: true), !Busy && _groups.Count > 0);
                 Win32.AppendMenu(menu, 0x800, 0, null);

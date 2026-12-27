@@ -8,6 +8,33 @@ namespace DeskContainer.Tests;
 public sealed class DesktopTakeoverLayoutTests
 {
     [Fact]
+    public void MissingGroupIconsNotifyOnceAfterTwoCompleteReads()
+    {
+        var notices = new MissingIconNotices();
+        var kept = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "kept.lnk" };
+        Assert.Equal((false, 0), notices.Observe(["KEPT.lnk"], kept));
+        Assert.Equal((true, 0), notices.Observe(["app.lnk", "temporary.lnk"], kept));
+        Assert.Equal((true, 1), notices.Observe(["APP.lnk", "other.lnk"], kept));
+        Assert.Equal((false, 1), notices.Observe(["app.lnk", "other.lnk"], kept));
+        Assert.Equal((false, 0), notices.Observe(["app.lnk", "other.lnk"], kept));
+        Assert.Equal((false, 0), notices.Observe([], kept));
+        Assert.Equal((true, 0), notices.Observe(["app.lnk"], kept));
+        Assert.Equal((false, 1), notices.Observe(["app.lnk"], kept));
+    }
+
+    [Fact]
+    public void ReconnectingDiscardsUnconfirmedLossesWithoutRepeatingNotices()
+    {
+        var notices = new MissingIconNotices();
+        var kept = new HashSet<string>();
+        notices.Observe(["old.lnk"], kept);
+        Assert.Equal((true, 1), notices.Observe(["old.lnk", "new.lnk"], kept));
+        notices.Reset();
+        Assert.Equal((true, 0), notices.Observe(["old.lnk", "new.lnk"], kept));
+        Assert.Equal((false, 1), notices.Observe(["old.lnk", "new.lnk"], kept));
+    }
+
+    [Fact]
     public void ClipLeavesOverlappingUngroupedAndUnidentifiedIconsVisible()
     {
         DesktopIconArea[] icons =

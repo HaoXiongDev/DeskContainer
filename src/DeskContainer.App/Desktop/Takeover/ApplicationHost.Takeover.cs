@@ -23,7 +23,7 @@ internal sealed partial class ApplicationHost
     private long _ignoreGenericRefreshUntil;
     private int _shellRetryDelay;
     private int _takeoverGeneration;
-    private HashSet<string> _previousMissing = new(StringComparer.OrdinalIgnoreCase);
+    private readonly MissingIconNotices _missingNotices = new();
     private HashSet<string>? _dismissedMissing;
     private string DismissedMissingPath => Path.Combine(_store.DataDirectory, "desktop-missing.txt");
 
@@ -144,7 +144,7 @@ internal sealed partial class ApplicationHost
         CancelDesktopGesture(cancelMarquee: true);
         _takeoverGeneration++;
         _nextTakeoverRead = 0;
-        _previousMissing.Clear();
+        _missingNotices.Reset();
         foreach (var group in _groups) group.CancelManipulation();
     }
 
@@ -333,9 +333,8 @@ internal sealed partial class ApplicationHost
             _dragWarmedUp = true;
             Win32.SetTimer(Handle, DragWarmUpTimer, 250, 0);
         }
-        bool needsMissingConfirmation = !_startedAtSignIn && Missing(read).Keys.Any(name => !_previousMissing.Contains(name));
-        _nextTakeoverRead = Environment.TickCount64 + (needsMissingConfirmation ? 3000 : 30_000);
-        await ReviewMissing(read, force: false);
+        _nextTakeoverRead = Environment.TickCount64 + 30_000;
+        if (!_startedAtSignIn) NotifyMissing(read);
     }
 
     private async Task<TakeoverRead> ReadRefreshedDesktop(bool allowRetry, IReadOnlySet<string>? changedItems = null)
@@ -413,31 +412,40 @@ internal sealed partial class ApplicationHost
         return result;
     }
 
-    private async Task ReviewMissing(TakeoverRead read, bool force)
+    private HashSet<string> DismissedMissing => _dismissedMissing ??= File.Exists(DismissedMissingPath)
+        ? File.ReadAllLines(DismissedMissingPath).ToHashSet(StringComparer.OrdinalIgnoreCase)
+        : new(StringComparer.OrdinalIgnoreCase);
+
+    private void NotifyMissing(TakeoverRead read)
     {
-        if (!_takeoverActive || !read.Complete || (_startedAtSignIn && !force)) return;
         var missing = Missing(read);
-        _dismissedMissing ??= File.Exists(DismissedMissingPath)
-            ? File.ReadAllLines(DismissedMissingPath).ToHashSet(StringComparer.OrdinalIgnoreCase)
-            : new(StringComparer.OrdinalIgnoreCase);
-        if (_dismissedMissing.RemoveWhere(name => !missing.ContainsKey(name)) > 0) SaveDismissedMissing();
-        var confirmed = missing.Where(pair => (force || _previousMissing.Contains(pair.Key)) &&
-            (force || !_dismissedMissing.Contains(pair.Key))).ToArray();
-        _previousMissing = missing.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        if (confirmed.Length == 0)
+        if (DismissedMissing.RemoveWhere(name => !missing.ContainsKey(name)) > 0) SaveDismissedMissing();
+        var (recheck, count) = _missingNotices.Observe(missing.Keys, DismissedMissing);
+        if (recheck) _nextTakeoverRead = Environment.TickCount64 + 3000;
+        // Refresh runs inside RunOperation. Waiting for a dialog here blocks every desktop gesture.
+        if (count > 0)
+            SetTray(1, $"未找到 {count} 个分组图标，已保留布局记录。可在托盘菜单中检查。", noticeFlags: 1);
+    }
+
+    private async Task ReviewMissing()
+    {
+        int generation = _takeoverGeneration;
+        var read = await ReadTakeover();
+        if (!_takeoverActive || _closing || generation != _takeoverGeneration || !read.Complete) return;
+        var confirmed = Missing(read);
+        if (confirmed.Count == 0)
         {
-            if (force) SetStatus("当前布局没有未找到的图标。", notify: true);
+            SetStatus("当前布局没有未找到的图标。", notify: true);
             return;
         }
-        int generation = _takeoverGeneration;
         string list = string.Join("\n", confirmed.Select(pair => $"{Path.GetFileName(pair.Key)} · {pair.Value}"));
         bool removeConfirmed = TaskDialogs.Confirm("DeskContainer · 未找到的图标",
-            $"有 {confirmed.Length} 个布局项目在当前桌面未找到。",
+            $"有 {confirmed.Count} 个布局项目在当前桌面未找到。",
             "保留的项目重新出现时，会回到原分组或位置。", list, "保留记录", "从布局移除");
         if (!_takeoverActive || _closing || generation != _takeoverGeneration) return;
         if (!removeConfirmed)
         {
-            _dismissedMissing.UnionWith(confirmed.Select(pair => pair.Key));
+            DismissedMissing.UnionWith(confirmed.Keys);
             SaveDismissedMissing();
             return;
         }
@@ -445,7 +453,7 @@ internal sealed partial class ApplicationHost
         var latest = await ReadTakeover();
         if (!_takeoverActive || generation != _takeoverGeneration || !latest.Complete || !SameView(read.View, latest.View)) return;
         var stillMissing = Missing(latest);
-        var remove = confirmed.Select(pair => pair.Key).Where(stillMissing.ContainsKey).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var remove = confirmed.Keys.Where(stillMissing.ContainsKey).ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (remove.Count == 0) return;
         var next = LayoutStore.Copy(_layout);
         foreach (var group in next.Groups) group.Members.RemoveAll(remove.Contains);
@@ -460,7 +468,7 @@ internal sealed partial class ApplicationHost
         string temporary = DismissedMissingPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            File.WriteAllLines(temporary, _dismissedMissing!);
+            File.WriteAllLines(temporary, DismissedMissing);
             File.Move(temporary, DismissedMissingPath, overwrite: true);
         }
         finally { File.Delete(temporary); }
