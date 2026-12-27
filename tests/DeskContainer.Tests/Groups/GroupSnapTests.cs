@@ -216,6 +216,65 @@ public sealed class GroupSnapTests
     }
 
     [Fact]
+    public void BottomResizeSnapsToGapBeforeReleaseAndLightsOnlyFacingEdges()
+    {
+        var snap = new GroupSnap([new(100, 100, 200, 180), new(120, 540, 200, 160)], [Primary], new());
+
+        Assert.Equal(523, Resize(523).Bottom);
+        var snapped = Resize(524);
+        Assert.Equal(new LayoutRect(100, 286, 200, 248), snapped);
+        var glow = snap.GetGlow(snapped);
+        Assert.Null(glow.Horizontal);
+        Assert.Equal(new SnapGlow(1, new EdgeGlow(GlowSide.Bottom, 120, 300, 100, Snapped: true)), glow.Vertical);
+        Assert.Equal(534, Resize(550).Bottom);
+        var released = Resize(551);
+        Assert.Equal(551, released.Bottom);
+        Assert.Equal(default, snap.GetGlow(released));
+        Assert.Equal(545, Resize(545).Bottom);
+        Assert.Equal(534, Resize(544).Bottom);
+
+        LayoutRect Resize(int bottom) => snap.ApplyResize(new(100, 286, 200, bottom - 286), null, GlowSide.Bottom, 140, 100);
+    }
+
+    [Fact]
+    public void TopLeftResizeKeepsOppositeCornerAndBothNeighborGaps()
+    {
+        var snap = new GroupSnap([new(100, 300, 180, 180), new(300, 100, 180, 180)], [Primary],
+            new() { GapDip = 12, ScreenEdgeEnabled = false });
+
+        var resized = snap.ApplyResize(new(298, 285, 202, 215), GlowSide.Left, GlowSide.Top, 140, 100);
+
+        Assert.Equal(new LayoutRect(292, 292, 208, 208), resized);
+        var glow = snap.GetGlow(resized);
+        Assert.Equal(new SnapGlow(0, new EdgeGlow(GlowSide.Left, 300, 480, 100, Snapped: true)), glow.Horizontal);
+        Assert.Equal(new SnapGlow(1, new EdgeGlow(GlowSide.Top, 300, 480, 100, Snapped: true)), glow.Vertical);
+    }
+
+    [Fact]
+    public void RightResizeScalesGapAndSnapDistanceEvenWithGlowDisabled()
+    {
+        var secondary = new LayoutMonitor("secondary", new(1000, 0, 1000, 800), 144, false);
+        var snap = new GroupSnap([new(1500, 150, 200, 180)], [Primary, secondary], new() { GlowEnabled = false });
+
+        var resized = snap.ApplyResize(new(1200, 100, 276, 160), GlowSide.Right, null, 140, 100);
+
+        Assert.Equal(new LayoutRect(1200, 100, 291, 160), resized);
+        Assert.Equal(default, snap.GetGlow(resized));
+    }
+
+    [Fact]
+    public void ResizeGapRequiresOverlappingSidesAndRoomForMinimumSize()
+    {
+        var snap = new GroupSnap([new(300, 200, 200, 180)], [Primary], new());
+        var diagonal = new LayoutRect(100, 380, 190, 120);
+        var tooSmall = new LayoutRect(160, 200, 140, 120);
+
+        Assert.Equal(diagonal, snap.ApplyResize(diagonal, GlowSide.Right, null, 140, 100));
+        Assert.Equal(tooSmall, snap.ApplyResize(tooSmall, GlowSide.Right, null, 140, 100));
+        Assert.Equal(default, snap.GetGlow(tooSmall));
+    }
+
+    [Fact]
     public void ResizingLeftEdgeAlignsStackedGroupsAndHoldsUntilReleaseDistance()
     {
         var snap = new GroupSnap([new(100, 100, 200, 180)], [Primary], new());

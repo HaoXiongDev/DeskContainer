@@ -57,22 +57,26 @@ public sealed class GroupSnap(IReadOnlyList<LayoutRect> neighbors, IReadOnlyList
             int deviation = Math.Abs(separation - gap);
             if (start >= end) return;
             bool acrossHorizontalGap = side is GlowSide.Left or GlowSide.Right;
-            bool resizeAligned = (acrossHorizontalGap ? _resizeY : _resizeX)?.NeighborIndex == index;
-            if (_resizing && !resizeAligned) return;
+            var resized = acrossHorizontalGap ? _resizeX : _resizeY;
+            var aligned = acrossHorizontalGap ? _resizeY : _resizeX;
+            bool resizeAligned = aligned is { Edge.Adjacent: false } alignment && alignment.NeighborIndex == index;
 
             // Dragging follows the pointer until release, so compare the proposed snap position
             // with the lock even when the visible edge still overlaps its neighbor slightly.
-            bool locked = !_resizing && side switch
+            bool locked = _resizing
+                ? resized is { Edge.Adjacent: true } facing && facing.NeighborIndex == index && facing.Side == side
+                : side switch
             {
                 GlowSide.Left => _snappedX?.Position == neighbors[index].Right + gap,
                 GlowSide.Right => _snappedX?.Position == neighbors[index].Left - gap - bounds.Width,
                 GlowSide.Top => _snappedY?.Position == neighbors[index].Bottom + gap,
                 _ => _snappedY?.Position == neighbors[index].Top - gap - bounds.Height,
             };
+            if (_resizing && !locked && !resizeAligned) return;
             int range = locked || resizeAligned ? release : distance;
             if (deviation > range) return;
             ref int nearest = ref (acrossHorizontalGap ? ref bestHorizontal : ref bestVertical);
-            int priority = locked || resizeAligned ? -1 : deviation;
+            int priority = locked ? -2 : resizeAligned ? -1 : deviation;
             if (priority >= nearest) return;
             nearest = priority;
             int intensity = resizeAligned ? 100 : 100 - 16 * deviation / Math.Max(1, range);
@@ -166,30 +170,41 @@ public sealed class GroupSnap(IReadOnlyList<LayoutRect> neighbors, IReadOnlyList
         int otherEnd = horizontal ? bounds.Bottom : bounds.Right;
 
         ResizeAlignment? best = null;
-        int bestOffset = int.MaxValue;
-        int first = settings.ScreenEdgeEnabled ? WorkAreaIndex : 0;
-        for (int index = first; index < neighbors.Count; index++)
+        int bestPriority = int.MaxValue;
+        if (settings.ScreenEdgeEnabled)
         {
-            bool screen = index == WorkAreaIndex;
-            var neighbor = screen ? workArea : neighbors[index];
+            int inset = settings.KeepScreenGap ? gap : 0;
+            Consider(WorkAreaIndex, workArea, PositionOf(workArea, side) + (leading ? inset : -inset), adjacent: true);
+        }
+        for (int index = 0; index < neighbors.Count; index++)
+        {
+            var neighbor = neighbors[index];
             if (!workArea.Contains(neighbor.Center))
                 continue;
-            int alignment = PositionOf(neighbor, side);
-            if (screen && settings.KeepScreenGap) alignment += leading ? gap : -gap;
-            bool retained = locked is { } previous && previous.NeighborIndex == index && previous.Side == side;
-            int tolerance = retained ? release : distance;
-            int offset = Math.Abs(alignment - position);
-            if (alignment < minimum || alignment > maximum || offset > tolerance) continue;
-            var edge = new Candidate(alignment, horizontal ? neighbor.Top : neighbor.Left,
-                horizontal ? neighbor.Bottom : neighbor.Right, Adjacent: screen, ScreenSide: screen ? side : null);
-            if (!edge.IsNear(otherStart, otherEnd, gap, tolerance)) continue;
-            var candidate = new ResizeAlignment(index, side, edge, tolerance);
-            if (retained) return candidate;
-            if (offset >= bestOffset) continue;
-            best = candidate;
-            bestOffset = offset;
+            int facing = leading
+                ? (horizontal ? neighbor.Right : neighbor.Bottom) + gap
+                : (horizontal ? neighbor.Left : neighbor.Top) - gap;
+            Consider(index, neighbor, facing, adjacent: true);
+            Consider(index, neighbor, PositionOf(neighbor, side), adjacent: false);
         }
         return best;
+
+        void Consider(int index, LayoutRect neighbor, int alignment, bool adjacent)
+        {
+            bool retained = locked is { } previous && previous.NeighborIndex == index &&
+                previous.Side == side && previous.Edge.Adjacent == adjacent;
+            int tolerance = retained ? release : distance;
+            int offset = Math.Abs(alignment - position);
+            if (alignment < minimum || alignment > maximum || offset > tolerance) return;
+            // Keep the current lock, then prefer a facing gap over incidental same-side alignment.
+            int priority = retained ? -1 : adjacent ? offset : distance + 1 + offset;
+            if (priority >= bestPriority) return;
+            var edge = new Candidate(alignment, horizontal ? neighbor.Top : neighbor.Left,
+                horizontal ? neighbor.Bottom : neighbor.Right, adjacent, index == WorkAreaIndex ? side : null);
+            if (!edge.IsNear(otherStart, otherEnd, gap, tolerance)) return;
+            best = new ResizeAlignment(index, side, edge, tolerance);
+            bestPriority = priority;
+        }
     }
 
     private static int PositionOf(LayoutRect bounds, GlowSide side) => side switch

@@ -385,10 +385,10 @@ internal sealed partial class GroupWindow : IDisposable
             return;
         }
         var bounds = _beforeDrag;
-        if (_groupSnap is null && (Math.Abs(dx) >= Scale(4) || Math.Abs(dy) >= Scale(4)))
-            _groupSnap = _actions.CreateGroupSnap(this);
         if (MovingWindow)
         {
+            if (_groupSnap is null && (Math.Abs(dx) >= Scale(4) || Math.Abs(dy) >= Scale(4)))
+                _groupSnap = _actions.CreateGroupSnap(this);
             double scale = (double)_dpi / _startDpi;
             bounds = GroupPlacement.DragBounds(bounds.ToLayout(), _pointerOrigin.ToLayout(), pointer.ToLayout(), scale).ToWin32();
             var footprint = LayoutFootprint(bounds);
@@ -414,8 +414,6 @@ internal sealed partial class GroupWindow : IDisposable
         else
         {
             var minimum = MinimumSize;
-            int minimumHeight = minimum.Y;
-            int minimumWidth = minimum.X;
             GlowSide? horizontal = _dragHit switch
             {
                 10 or 13 or 16 => GlowSide.Left,
@@ -430,8 +428,15 @@ internal sealed partial class GroupWindow : IDisposable
             };
             bounds = GroupPlacement.ResizeBounds(bounds.ToLayout(), new(dx, dy), minimum.ToLayout(),
                 horizontal, vertical).ToWin32();
+            if (_groupSnap is null && !bounds.Equals(_beforeDrag))
+                _groupSnap = _actions.CreateGroupSnap(this);
             if (_groupSnap is not null)
-                bounds = _groupSnap.ApplyResize(bounds.ToLayout(), horizontal, vertical, minimumWidth, minimumHeight).ToWin32();
+            {
+                // An upward-expanded group is rendered above its stored anchor.
+                var footprint = LayoutFootprint(bounds);
+                var resized = _groupSnap.ApplyResize(footprint.ToLayout(), horizontal, vertical, minimum.X, minimum.Y);
+                bounds = new(resized.Left, resized.Top + (bounds.Top - footprint.Top), resized.Width, resized.Height);
+            }
         }
         var actualBounds = ExpandedBounds;
         if (!actualBounds.Equals(bounds))
