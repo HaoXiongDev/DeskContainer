@@ -4,22 +4,26 @@
   <resheader name="version"><value>2.0</value></resheader>
   <data name="WindowTitle" xml:space="preserve"><value>DeskContainer Settings</value></data>
   <data name="Search.PlaceholderText" xml:space="preserve"><value>Search settings</value></data>
+  <data name="Navigation.OpenPaneLength" xml:space="preserve"><value>256</value></data>
   <data name="AppearanceNav.Content" xml:space="preserve"><value>Appearance</value></data>
   <data name="LayoutNav.Content" xml:space="preserve"><value>Layout and snapping</value></data>
   <data name="GroupsNav.Content" xml:space="preserve"><value>Manage groups</value></data>
-  <data name="IslandNav.Content" xml:space="preserve"><value>Dynamic Island</value></data>
+  <data name="IslandNav.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Desktop Capsule (Preview)</value></data>
+  <data name="IslandNav.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Desktop Capsule (Preview)</value></data>
   <data name="GeneralNav.Content" xml:space="preserve"><value>General</value></data>
-  <data name="IslandHeading.Text" xml:space="preserve"><value>Dynamic Island</value></data>
-  <data name="Island.Text" xml:space="preserve"><value>Enable Dynamic Island</value></data>
+  <data name="IslandHeading.Text" xml:space="preserve"><value>Desktop Capsule</value></data>
+  <data name="PreviewBadge.Content" xml:space="preserve"><value>Preview</value></data>
+  <data name="IslandPreviewNotice.Message" xml:space="preserve"><value>Desktop Capsule is in preview. Features and controls may change in future releases.</value></data>
+  <data name="Island.Text" xml:space="preserve"><value>Enable Desktop Capsule</value></data>
   <data name="IslandDescription.Text" xml:space="preserve"><value>Drag files or folders to the top center of the screen to stage them. Hover there to view the shelf or start a focus timer.</value></data>
   <data name="IslandMaterial.Text" xml:space="preserve"><value>Background material</value></data>
-  <data name="IslandMaterialDescription" xml:space="preserve"><value>Choose the background effect for the expanded island.</value></data>
+  <data name="IslandMaterialDescription" xml:space="preserve"><value>Choose the background effect for Desktop Capsule when it expands.</value></data>
   <data name="IslandMaterialUnavailable" xml:space="preserve"><value>This device uses a solid light or dark background because system materials are unavailable.</value></data>
   <data name="IslandAcrylic.Content" xml:space="preserve"><value>Acrylic</value></data>
   <data name="IslandMica.Content" xml:space="preserve"><value>Mica</value></data>
-  <data name="IslandPrivacy.Text" xml:space="preserve"><value>Dynamic Island keeps only the paths of files and folders you drop on it in memory. It never reads the clipboard. Turning it off clears the shelf and stops the timer.</value></data>
-  <data name="IslandKeywords" xml:space="preserve"><value>files folders drag drop shelf copy path focus timer switch</value></data>
-  <data name="IslandMaterialKeywords" xml:space="preserve"><value>dynamic island mica acrylic style</value></data>
+  <data name="IslandPrivacy.Text" xml:space="preserve"><value>Desktop Capsule keeps only the paths of files and folders you drop on it in memory. It never reads the clipboard. Turning it off clears the shelf and stops the timer.</value></data>
+  <data name="IslandKeywords" xml:space="preserve"><value>files folders drag drop shelf copy path focus timer switch preview dynamic island</value></data>
+  <data name="IslandMaterialKeywords" xml:space="preserve"><value>desktop capsule dynamic island mica acrylic style</value></data>
   <data name="AppearanceHeading.Text" xml:space="preserve"><value>Appearance</value></data>
   <data name="Preview.Text" xml:space="preserve"><value>Group preview</value></data>
   <data name="Workspace.Text" xml:space="preserve"><value>Workspace</value></data>
@@ -31,7 +35,7 @@
   <data name="OpacityDescription.Text" xml:space="preserve"><value>Adjust the transparency of desktop groups</value></data>
   <data name="OpacityControl.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Background transparency</value></data>
   <data name="Theme.Text" xml:space="preserve"><value>Theme</value></data>
-  <data name="ThemeDescription.Text" xml:space="preserve"><value>Applies to groups, Dynamic Island, and the settings window</value></data>
+  <data name="ThemeDescription.Text" xml:space="preserve"><value>Applies to groups, Desktop Capsule, and the settings window</value></data>
   <data name="ThemeControl.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Theme</value></data>
   <data name="SystemOption.Content" xml:space="preserve"><value>Use system setting</value></data>
   <data name="Light.Content" xml:space="preserve"><value>Light</value></data>
@@ -139,7 +143,7 @@
   <data name="NoGroups" xml:space="preserve"><value>No desktop groups yet.</value></data>
   <data name="GroupsFailed" xml:space="preserve"><value>Couldn’t load groups</value></data>
   <data name="ConfirmReset" xml:space="preserve"><value>Restore default settings?</value></data>
-  <data name="ResetDetails" xml:space="preserve"><value>Appearance, layout, Dynamic Island and general settings, including language, will return to their defaults. Dynamic Island will turn off and clear its shelf. Desktop groups and their names will be kept.</value></data>
+  <data name="ResetDetails" xml:space="preserve"><value>Appearance, layout, Desktop Capsule and general settings, including language, will return to their defaults. Desktop Capsule will turn off and clear its shelf. Desktop groups and their names will be kept.</value></data>
   <data name="Cancel" xml:space="preserve"><value>Cancel</value></data>
   <data name="ItemCount" xml:space="preserve"><value>{0} items</value></data>
   <data name="RenameLabel" xml:space="preserve"><value>Rename {0}</value></data>

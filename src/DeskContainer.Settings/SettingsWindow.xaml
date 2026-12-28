@@ -46,6 +46,13 @@
             <SolidColorBrush x:Key="PreviewWallpaperGlow3" Color="Transparent" />
           </ResourceDictionary>
         </ResourceDictionary.ThemeDictionaries>
+        <DataTemplate x:Key="PreviewBadgeTemplate">
+          <Grid>
+            <Border Background="{ThemeResource AccentFillColorDefaultBrush}" Opacity="0.12" CornerRadius="10" />
+            <TextBlock Text="{Binding}" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold"
+                       Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Margin="7,2" />
+          </Grid>
+        </DataTemplate>
         <Style x:Key="SettingCard" TargetType="Border">
           <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
           <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
@@ -55,7 +62,7 @@
         </Style>
       </ResourceDictionary>
     </Grid.Resources>
-    <NavigationView x:Name="Navigation" IsBackButtonVisible="Collapsed" IsSettingsVisible="False" OpenPaneLength="220" CompactModeThresholdWidth="700" ExpandedModeThresholdWidth="840" SelectionChanged="OnNavigationChanged">
+    <NavigationView x:Name="Navigation" x:Uid="Navigation" IsBackButtonVisible="Collapsed" IsSettingsVisible="False" CompactModeThresholdWidth="700" ExpandedModeThresholdWidth="840" SelectionChanged="OnNavigationChanged">
       <NavigationView.AutoSuggestBox>
         <AutoSuggestBox x:Name="SearchInput" x:Uid="Search" QueryIcon="Find" TextChanged="OnSearchTextChanged" QuerySubmitted="OnSearchSubmitted" />
       </NavigationView.AutoSuggestBox>
@@ -79,6 +86,10 @@
           <NavigationViewItem.Icon>
             <PathIcon Width="16" Height="16" Data="M4,4 H12 A4,4 0 0 1 12,12 H4 A4,4 0 0 1 4,4 Z M4,5 A3,3 0 0 0 4,11 H12 A3,3 0 0 0 12,5 Z M4,6.5 A1.5,1.5 0 1 1 4,9.5 A1.5,1.5 0 1 1 4,6.5 Z" />
           </NavigationViewItem.Icon>
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" HorizontalAlignment="Left">
+            <TextBlock x:Uid="IslandHeading" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+            <ContentPresenter Grid.Column="1" x:Uid="PreviewBadge" ContentTemplate="{StaticResource PreviewBadgeTemplate}" VerticalAlignment="Center" />
+          </Grid>
         </NavigationViewItem>
         <NavigationViewItem x:Uid="GeneralNav" Tag="4">
           <NavigationViewItem.Icon>
@@ -322,7 +333,11 @@
               <StackPanel x:Name="GroupEditors" Spacing="6" />
             </StackPanel>
             <StackPanel x:Name="IslandPage" Spacing="8" Visibility="Collapsed">
-              <TextBlock x:Uid="IslandHeading" Style="{StaticResource TitleTextBlockStyle}" Margin="0,0,0,14" />
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" HorizontalAlignment="Left" Margin="0,0,0,14">
+                <TextBlock x:Uid="IslandHeading" Style="{StaticResource TitleTextBlockStyle}" TextWrapping="Wrap" />
+                <ContentPresenter Grid.Column="1" x:Uid="PreviewBadge" ContentTemplate="{StaticResource PreviewBadgeTemplate}" VerticalAlignment="Center" />
+              </Grid>
+              <InfoBar x:Uid="IslandPreviewNotice" IsOpen="True" IsClosable="False" Severity="Informational" />
               <Border x:Name="RowIsland" Style="{StaticResource SettingCard}">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
                   <StackPanel VerticalAlignment="Center" Spacing="3">

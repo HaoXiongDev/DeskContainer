@@ -76,10 +76,10 @@ internal sealed partial class IslandWindow
         nint region = Form == IslandForm.Sliver
             ? Win32.CreateRectRgn(r.Left, r.Top, r.Right, r.Bottom)
             : Win32.CreateRoundRectRgn(r.Left, r.Top, r.Right + 1, r.Bottom + 1, Px(16), Px(16));
-        if (region == 0) throw new InvalidOperationException("无法创建灵动岛区域。");
+        if (region == 0) throw new InvalidOperationException("无法创建桌面胶囊区域。");
         if (Win32.SetWindowRgn(_window.Handle, region, 1) != 0) return;
         Win32.DeleteObject(region);
-        throw new InvalidOperationException("无法更新灵动岛区域。");
+        throw new InvalidOperationException("无法更新桌面胶囊区域。");
     }
 
     private void Glow(bool active) => AnimateColors(active, active ? IslandInteraction.Dwell : 120);

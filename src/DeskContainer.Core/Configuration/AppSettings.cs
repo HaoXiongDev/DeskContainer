@@ -242,7 +242,7 @@ public static class AppSettingsStore
     private static void Validate(AppSettings settings)
     {
         if (settings.Island is { } island && !Enum.IsDefined(island.Material))
-            throw new InvalidDataException("灵动岛背景材质应为 Acrylic 或 Mica。");
+            throw new InvalidDataException("桌面胶囊背景材质应为 Acrylic 或 Mica。");
         if (!Enum.IsDefined(settings.CollapseAnimationSpeed))
             throw new InvalidDataException("折叠动画速度应为 Fast 或 Moderate。");
         var snap = settings.GroupSnap;

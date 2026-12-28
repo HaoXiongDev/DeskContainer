@@ -4,22 +4,26 @@
   <resheader name="version"><value>2.0</value></resheader>
   <data name="WindowTitle" xml:space="preserve"><value>DeskContainer 設定</value></data>
   <data name="Search.PlaceholderText" xml:space="preserve"><value>搜尋設定</value></data>
+  <data name="Navigation.OpenPaneLength" xml:space="preserve"><value>220</value></data>
   <data name="AppearanceNav.Content" xml:space="preserve"><value>外觀</value></data>
   <data name="LayoutNav.Content" xml:space="preserve"><value>版面配置與吸附</value></data>
   <data name="GroupsNav.Content" xml:space="preserve"><value>管理群組</value></data>
-  <data name="IslandNav.Content" xml:space="preserve"><value>動態島</value></data>
+  <data name="IslandNav.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>桌面膠囊（預覽）</value></data>
+  <data name="IslandNav.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>桌面膠囊（預覽）</value></data>
   <data name="GeneralNav.Content" xml:space="preserve"><value>一般</value></data>
-  <data name="IslandHeading.Text" xml:space="preserve"><value>動態島</value></data>
-  <data name="Island.Text" xml:space="preserve"><value>啟用動態島</value></data>
+  <data name="IslandHeading.Text" xml:space="preserve"><value>桌面膠囊</value></data>
+  <data name="PreviewBadge.Content" xml:space="preserve"><value>預覽</value></data>
+  <data name="IslandPreviewNotice.Message" xml:space="preserve"><value>桌面膠囊目前處於預覽階段，功能和操作方式可能會在後續版本中調整。</value></data>
+  <data name="Island.Text" xml:space="preserve"><value>啟用桌面膠囊</value></data>
   <data name="IslandDescription.Text" xml:space="preserve"><value>將檔案或資料夾拖到螢幕頂端中央即可暫存。將滑鼠停留在此處可查看暫存區或啟動專注計時。</value></data>
   <data name="IslandMaterial.Text" xml:space="preserve"><value>背景材質</value></data>
-  <data name="IslandMaterialDescription" xml:space="preserve"><value>選擇動態島展開時的背景效果。</value></data>
+  <data name="IslandMaterialDescription" xml:space="preserve"><value>選擇桌面膠囊展開時的背景效果。</value></data>
   <data name="IslandMaterialUnavailable" xml:space="preserve"><value>目前的系統不支援背景材質，將使用預設的淺色或深色背景。</value></data>
   <data name="IslandAcrylic.Content" xml:space="preserve"><value>壓克力</value></data>
   <data name="IslandMica.Content" xml:space="preserve"><value>雲母</value></data>
-  <data name="IslandPrivacy.Text" xml:space="preserve"><value>動態島只在記憶體中保留手動拖入的檔案和資料夾路徑，不會讀取剪貼簿。&#xA;關閉動態島會清空暫存區並停止計時。</value></data>
-  <data name="IslandKeywords" xml:space="preserve"><value>檔案 資料夾 拖放 暫存 複製路徑 專注 計時 開關 靈動島 動態島</value></data>
-  <data name="IslandMaterialKeywords" xml:space="preserve"><value>動態島 靈動島 雲母 壓克力 樣式 mica acrylic</value></data>
+  <data name="IslandPrivacy.Text" xml:space="preserve"><value>桌面膠囊只在記憶體中保留手動拖入的檔案和資料夾路徑，不會讀取剪貼簿。&#xA;關閉桌面膠囊會清空暫存區並停止計時。</value></data>
+  <data name="IslandKeywords" xml:space="preserve"><value>檔案 資料夾 拖放 暫存 複製路徑 專注 計時 開關 預覽 靈動島 動態島</value></data>
+  <data name="IslandMaterialKeywords" xml:space="preserve"><value>桌面膠囊 動態島 靈動島 雲母 壓克力 樣式 mica acrylic</value></data>
   <data name="AppearanceHeading.Text" xml:space="preserve"><value>外觀</value></data>
   <data name="Preview.Text" xml:space="preserve"><value>群組預覽</value></data>
   <data name="Workspace.Text" xml:space="preserve"><value>工作區</value></data>
@@ -31,7 +35,7 @@
   <data name="OpacityDescription.Text" xml:space="preserve"><value>調整桌面群組的透明度</value></data>
   <data name="OpacityControl.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>背景透明度</value></data>
   <data name="Theme.Text" xml:space="preserve"><value>佈景主題</value></data>
-  <data name="ThemeDescription.Text" xml:space="preserve"><value>套用至群組、動態島及設定視窗</value></data>
+  <data name="ThemeDescription.Text" xml:space="preserve"><value>套用至群組、桌面膠囊及設定視窗</value></data>
   <data name="ThemeControl.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>佈景主題</value></data>
   <data name="SystemOption.Content" xml:space="preserve"><value>跟隨系統</value></data>
   <data name="Light.Content" xml:space="preserve"><value>淺色</value></data>
@@ -139,7 +143,7 @@
   <data name="NoGroups" xml:space="preserve"><value>目前沒有桌面群組。</value></data>
   <data name="GroupsFailed" xml:space="preserve"><value>無法讀取群組</value></data>
   <data name="ConfirmReset" xml:space="preserve"><value>要還原預設設定嗎？</value></data>
-  <data name="ResetDetails" xml:space="preserve"><value>外觀、版面配置、動態島和一般選項（包括語言）將還原為預設值。動態島會關閉並清空暫存區。桌面群組及其名稱會保留。</value></data>
+  <data name="ResetDetails" xml:space="preserve"><value>外觀、版面配置、桌面膠囊和一般選項（包括語言）將還原為預設值。桌面膠囊會關閉並清空暫存區。桌面群組及其名稱會保留。</value></data>
   <data name="Cancel" xml:space="preserve"><value>取消</value></data>
   <data name="ItemCount" xml:space="preserve"><value>{0} 個項目</value></data>
   <data name="RenameLabel" xml:space="preserve"><value>重新命名 {0}</value></data>

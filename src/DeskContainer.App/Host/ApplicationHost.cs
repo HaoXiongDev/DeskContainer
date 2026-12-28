@@ -479,7 +479,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         }
         catch (Exception error)
         {
-            SetStatus("无法应用灵动岛设置，请在设置中重新开关灵动岛。", notify: true, exception: error);
+            SetStatus("无法应用桌面胶囊设置，请尝试关闭后重新启用。", notify: true, exception: error);
         }
     }
 
@@ -1016,7 +1016,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
     public void Dispose()
     {
         try { _island.Dispose(); }
-        catch (Exception error) { AppLog.Write("WARN", "关闭灵动岛失败。", error); }
+        catch (Exception error) { AppLog.Write("WARN", "关闭桌面胶囊失败。", error); }
         _closing = true;
         _settingsProcess?.Dispose();
         _mouseClicks?.Dispose();

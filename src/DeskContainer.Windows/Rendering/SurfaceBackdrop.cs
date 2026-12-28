@@ -30,7 +30,7 @@ public sealed class SurfaceBackdrop : IDisposable
         _configuration.Theme = light ? SystemBackdropTheme.Light : SystemBackdropTheme.Dark;
         if (Attached) return;
         if (!_controller.AddSystemBackdropTarget(_target))
-            throw new InvalidOperationException("无法启用灵动岛背景材质。");
+            throw new InvalidOperationException("无法启用桌面胶囊背景材质。");
         Attached = true;
     }
 

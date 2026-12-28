@@ -6,7 +6,7 @@ namespace DeskContainer.App.Components;
 internal sealed class IslandComponent(Func<MouseClickSubscription?> input, Func<bool> light,
     Action<Action> subscribe, Action<Action> unsubscribe) : IDesktopComponent
 {
-    public string Name => "灵动岛";
+    public string Name => "桌面胶囊";
     public IDisposable Start() => new IslandWindow(input(), light(), subscribe, unsubscribe);
 }
 
@@ -35,7 +35,7 @@ internal sealed partial class IslandWindow : IDisposable
         _unsubscribe = unsubscribe;
         _monitor = DesktopCoordinates.GetMonitors().First(m => m.Primary);
         const uint topmost = 0x8, toolWindow = 0x80, noActivate = 0x08000000;
-        _window = new DesktopSurfaceWindow("DeskContainer Island", topmost | toolWindow | noActivate,
+        _window = new DesktopSurfaceWindow("DeskContainer · 桌面胶囊", topmost | toolWindow | noActivate,
             new(_monitor.WorkArea.Left, _monitor.WorkArea.Top, 1, 1), 0, Procedure, AppLog.WindowProcedureFailed);
         try
         {
@@ -44,7 +44,7 @@ internal sealed partial class IslandWindow : IDisposable
             RefreshScene();
             subscribe(RefreshScene);
             if (Win32.SetTimer(_window.Handle, SceneTimer, 500, 0) == 0)
-                throw new InvalidOperationException("无法启动灵动岛场景检测。");
+                throw new InvalidOperationException("无法启动桌面胶囊场景检测。");
         }
         catch
         {
@@ -130,7 +130,7 @@ internal sealed partial class IslandWindow : IDisposable
         void Position()
         {
             if (Win32.SetWindowPos(_window.Handle, -1, _x, _y, _width, _height, 0x50) == 0)
-                throw new InvalidOperationException("无法定位灵动岛。");
+                throw new InvalidOperationException("无法定位桌面胶囊。");
         }
     }
 

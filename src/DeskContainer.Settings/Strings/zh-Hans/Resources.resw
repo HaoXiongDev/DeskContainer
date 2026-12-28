@@ -4,22 +4,26 @@
   <resheader name="version"><value>2.0</value></resheader>
   <data name="WindowTitle" xml:space="preserve"><value>DeskContainer 设置</value></data>
   <data name="Search.PlaceholderText" xml:space="preserve"><value>搜索设置</value></data>
+  <data name="Navigation.OpenPaneLength" xml:space="preserve"><value>220</value></data>
   <data name="AppearanceNav.Content" xml:space="preserve"><value>外观</value></data>
   <data name="LayoutNav.Content" xml:space="preserve"><value>布局与吸附</value></data>
   <data name="GroupsNav.Content" xml:space="preserve"><value>分组管理</value></data>
-  <data name="IslandNav.Content" xml:space="preserve"><value>灵动岛</value></data>
+  <data name="IslandNav.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>桌面胶囊（预览）</value></data>
+  <data name="IslandNav.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>桌面胶囊（预览）</value></data>
   <data name="GeneralNav.Content" xml:space="preserve"><value>常规</value></data>
-  <data name="IslandHeading.Text" xml:space="preserve"><value>灵动岛</value></data>
-  <data name="Island.Text" xml:space="preserve"><value>启用灵动岛</value></data>
+  <data name="IslandHeading.Text" xml:space="preserve"><value>桌面胶囊</value></data>
+  <data name="PreviewBadge.Content" xml:space="preserve"><value>预览</value></data>
+  <data name="IslandPreviewNotice.Message" xml:space="preserve"><value>桌面胶囊目前处于预览阶段，功能和操作方式可能会在后续版本中调整。</value></data>
+  <data name="Island.Text" xml:space="preserve"><value>启用桌面胶囊</value></data>
   <data name="IslandDescription.Text" xml:space="preserve"><value>将文件或文件夹拖到屏幕顶部中央即可暂存。悬停可查看暂存区或启动专注计时。</value></data>
   <data name="IslandMaterial.Text" xml:space="preserve"><value>背景材质</value></data>
-  <data name="IslandMaterialDescription" xml:space="preserve"><value>选择灵动岛展开时的背景效果。</value></data>
+  <data name="IslandMaterialDescription" xml:space="preserve"><value>选择桌面胶囊展开时的背景效果。</value></data>
   <data name="IslandMaterialUnavailable" xml:space="preserve"><value>当前系统不支持背景材质，将使用默认明暗背景。</value></data>
   <data name="IslandAcrylic.Content" xml:space="preserve"><value>亚克力</value></data>
   <data name="IslandMica.Content" xml:space="preserve"><value>云母</value></data>
-  <data name="IslandPrivacy.Text" xml:space="preserve"><value>灵动岛只在内存中保存手动拖入的文件和文件夹路径，不读取剪贴板。&#xA;关闭灵动岛会清空暂存区并停止计时。</value></data>
-  <data name="IslandKeywords" xml:space="preserve"><value>文件 文件夹 拖放 暂存 复制路径 专注 计时 开关 灵动岛</value></data>
-  <data name="IslandMaterialKeywords" xml:space="preserve"><value>灵动岛 云母 亚克力 样式 mica acrylic</value></data>
+  <data name="IslandPrivacy.Text" xml:space="preserve"><value>桌面胶囊只在内存中保存手动拖入的文件和文件夹路径，不读取剪贴板。&#xA;关闭桌面胶囊会清空暂存区并停止计时。</value></data>
+  <data name="IslandKeywords" xml:space="preserve"><value>文件 文件夹 拖放 暂存 复制路径 专注 计时 开关 预览 灵动岛</value></data>
+  <data name="IslandMaterialKeywords" xml:space="preserve"><value>桌面胶囊 灵动岛 云母 亚克力 样式 mica acrylic</value></data>
   <data name="AppearanceHeading.Text" xml:space="preserve"><value>外观</value></data>
   <data name="Preview.Text" xml:space="preserve"><value>分组预览</value></data>
   <data name="Workspace.Text" xml:space="preserve"><value>工作区</value></data>
@@ -31,7 +35,7 @@
   <data name="OpacityDescription.Text" xml:space="preserve"><value>调整桌面分组的透明度</value></data>
   <data name="OpacityControl.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>背景透明度</value></data>
   <data name="Theme.Text" xml:space="preserve"><value>主题</value></data>
-  <data name="ThemeDescription.Text" xml:space="preserve"><value>应用于分组、灵动岛和设置窗口</value></data>
+  <data name="ThemeDescription.Text" xml:space="preserve"><value>应用于分组、桌面胶囊和设置窗口</value></data>
   <data name="ThemeControl.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>主题</value></data>
   <data name="SystemOption.Content" xml:space="preserve"><value>跟随系统</value></data>
   <data name="Light.Content" xml:space="preserve"><value>浅色</value></data>
@@ -139,7 +143,7 @@
   <data name="NoGroups" xml:space="preserve"><value>暂无桌面分组。</value></data>
   <data name="GroupsFailed" xml:space="preserve"><value>无法读取分组</value></data>
   <data name="ConfirmReset" xml:space="preserve"><value>恢复默认设置？</value></data>
-  <data name="ResetDetails" xml:space="preserve"><value>外观、布局、灵动岛和常规选项（包括语言）将恢复默认值。灵动岛会关闭并清空暂存区。桌面分组及名称会保留。</value></data>
+  <data name="ResetDetails" xml:space="preserve"><value>外观、布局、桌面胶囊和常规选项（包括语言）将恢复默认值。桌面胶囊会关闭并清空暂存区。桌面分组及名称会保留。</value></data>
   <data name="Cancel" xml:space="preserve"><value>取消</value></data>
   <data name="ItemCount" xml:space="preserve"><value>{0} 项</value></data>
   <data name="RenameLabel" xml:space="preserve"><value>重命名 {0}</value></data>

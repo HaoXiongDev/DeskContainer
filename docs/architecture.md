@@ -33,11 +33,11 @@ Core 和 Windows 独立编译。App 在 [LayoutCoordinates](../src/DeskContainer
 
 [IDesktopComponent](../src/DeskContainer.Core/Components/IDesktopComponent.cs) 在 Core 中定义组件名称和启动入口。组件实现在 App 的 [Components](../src/DeskContainer.App/Components) 目录中。ApplicationHost 在启动和配置刷新时通过 [ComponentSlot](../src/DeskContainer.App/Components/ComponentSlot.cs) 启停组件。重复启用会复用已有实例，启动失败可重试，关闭组件或主程序退出时在 UI 线程释放实例。
 
-[灵动岛](../src/DeskContainer.App/Components/Island) 的开关与背景材质由设置窗口写入配置的 `island` 节。旧配置缺少该节时默认关闭，并从本机的 `island.material` 读取原有材质。切换材质只替换背景控制器，保留暂存区和计时进度。
+[桌面胶囊](../src/DeskContainer.App/Components/Island) 的开关与背景材质由设置窗口写入配置的 `island` 节。旧配置缺少该节时默认关闭，并从本机的 `island.material` 读取原有材质。切换材质只替换背景控制器，保留暂存区和计时进度。
 
-灵动岛使用独立的 DesktopSurfaceWindow，复用 Composition 和全局鼠标监听线程。IslandInteraction 根据悬停、移出、计时活动和最大化状态决定细线、胶囊或面板形态。前台变化和 500 毫秒兜底检查用于定位和全屏避让。隐藏时停止合成动画，恢复时按单调时钟重新计算剩余时间。
+桌面胶囊使用独立的 DesktopSurfaceWindow，复用 Composition 和全局鼠标监听线程。IslandInteraction 根据悬停、移出、计时活动和最大化状态决定细线、胶囊或面板形态。前台变化和 500 毫秒兜底检查用于定位和全屏避让。隐藏时停止合成动画，恢复时按单调时钟重新计算剩余时间。
 
-Core 的 ShelfStore 只保存手动拖入的文件和文件夹路径，按投放顺序去重。Windows 层的 ShellDragWatch 观察 SysDragImage 显示事件，灵动岛在拖动开始时提示，进入 OLE 目标后由 FileDropTarget 校验文件路径。拖出只允许复制。灵动岛不注册剪贴板监听器，也不读取剪贴板内容。只有用户主动点击条目或「复制路径」时，才向剪贴板写入文件或路径文本。
+Core 的 ShelfStore 只保存手动拖入的文件和文件夹路径，按投放顺序去重。Windows 层的 ShellDragWatch 观察 SysDragImage 显示事件，桌面胶囊在拖动开始时提示，进入 OLE 目标后由 FileDropTarget 校验文件路径。拖出只允许复制。桌面胶囊不注册剪贴板监听器，也不读取剪贴板内容。只有用户主动点击条目或「复制路径」时，才向剪贴板写入文件或路径文本。
 
 ### 分组拖动、网格和持久化
 

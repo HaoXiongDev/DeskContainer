@@ -44,7 +44,7 @@ internal sealed partial class IslandWindow
             _backdrop = null;
             _materialAvailable = false;
             _background.Color = Background;
-            AppLog.Write("WARN", "系统背景不可用，灵动岛使用默认背景。", error);
+            AppLog.Write("WARN", "系统背景不可用，桌面胶囊使用默认背景。", error);
         }
     }
 
