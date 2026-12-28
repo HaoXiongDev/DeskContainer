@@ -28,11 +28,14 @@ internal sealed partial class IslandWindow
         try
         {
             _backdrop ??= new(_window, _material == IslandMaterial.Mica);
+            bool attached = _backdrop.Attached;
             _backdrop.Show(_light);
+            if (attached) return;
             _background.StopAnimation(nameof(_background.Color));
             using var reveal = _window.Surface.Compositor.CreateColorKeyFrameAnimation();
             reveal.Duration = TimeSpan.FromMilliseconds(140);
-            reveal.InsertKeyFrame(1, CompositionInk.ColorOf(0));
+            // Fade only alpha. Interpolating toward transparent black briefly darkens the fill.
+            reveal.InsertKeyFrame(1, CompositionInk.ColorOf(DefaultFill & 0x00FFFFFFu));
             _background.StartAnimation(nameof(_background.Color), reveal);
         }
         catch (Exception error)
@@ -48,8 +51,13 @@ internal sealed partial class IslandWindow
     private void HideMaterial()
     {
         if (_backdrop?.Attached != true) return;
+        RestoreFill();
+        _backdrop.Hide();
+    }
+
+    private void RestoreFill()
+    {
         _background.StopAnimation(nameof(_background.Color));
         _background.Color = CompositionInk.ColorOf(DefaultFill);
-        _backdrop.Hide();
     }
 }

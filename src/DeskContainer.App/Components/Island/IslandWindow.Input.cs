@@ -92,6 +92,9 @@ internal sealed partial class IslandWindow
             case 0x21: return 3; // MA_NOACTIVATE
             case 0x84 when Form == IslandForm.Sliver: return -1;
             case 0x10: return 0;
+            case 0x1A when DesktopAppearance.IsImmersiveColorSetChange(lp):
+                // The host updates the theme without resetting the current interaction.
+                return 0;
             case 0x7E:
             case 0x2E0:
             case 0x1A:

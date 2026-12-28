@@ -31,7 +31,7 @@
   <data name="OpacityDescription.Text" xml:space="preserve"><value>調整桌面群組的透明度</value></data>
   <data name="OpacityControl.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>背景透明度</value></data>
   <data name="Theme.Text" xml:space="preserve"><value>佈景主題</value></data>
-  <data name="ThemeDescription.Text" xml:space="preserve"><value>設定群組與設定視窗的外觀</value></data>
+  <data name="ThemeDescription.Text" xml:space="preserve"><value>套用至群組、動態島及設定視窗</value></data>
   <data name="ThemeControl.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>佈景主題</value></data>
   <data name="SystemOption.Content" xml:space="preserve"><value>跟隨系統</value></data>
   <data name="Light.Content" xml:space="preserve"><value>淺色</value></data>

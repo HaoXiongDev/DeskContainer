@@ -31,7 +31,7 @@
   <data name="OpacityDescription.Text" xml:space="preserve"><value>调整桌面分组的透明度</value></data>
   <data name="OpacityControl.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>背景透明度</value></data>
   <data name="Theme.Text" xml:space="preserve"><value>主题</value></data>
-  <data name="ThemeDescription.Text" xml:space="preserve"><value>设置分组和设置窗口的外观</value></data>
+  <data name="ThemeDescription.Text" xml:space="preserve"><value>应用于分组、灵动岛和设置窗口</value></data>
   <data name="ThemeControl.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>主题</value></data>
   <data name="SystemOption.Content" xml:space="preserve"><value>跟随系统</value></data>
   <data name="Light.Content" xml:space="preserve"><value>浅色</value></data>

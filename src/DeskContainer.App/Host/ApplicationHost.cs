@@ -65,7 +65,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
 
     public ApplicationHost(LayoutStore? store = null, AppSettings? settings = null, bool startedAtSignIn = false)
     {
-        _island = new(new IslandComponent(() => _mouseClicks,
+        _island = new(new IslandComponent(() => _mouseClicks, () => _light,
             handler => ForegroundChanged += handler, handler => ForegroundChanged -= handler));
         _startedAtSignIn = startedAtSignIn;
         _settings = settings ?? new AppSettings();
@@ -472,7 +472,10 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         try
         {
             if (_island.SetEnabled(settings.Enabled) is IslandWindow window)
+            {
+                window.SetTheme(_light);
                 window.SetMaterial(settings.Material);
+            }
         }
         catch (Exception error)
         {
@@ -501,7 +504,6 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
                 SetStatus(notice, notify: true);
                 return;
             }
-            ApplyIslandSettings(settings.ResolveIsland());
             try { if (!ReadOnly) ApplyGroupPreferences(settings); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
@@ -516,6 +518,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
             _appearance = settings.ResolveAppearance();
             _settingsWriteTime = writeTime;
             _light = _appearance.IsLight(DesktopAppearance.IsSystemLight);
+            ApplyIslandSettings(settings.ResolveIsland());
             if (collapseChanged)
             {
                 _overlayCandidate = null;
@@ -539,6 +542,7 @@ internal sealed partial class ApplicationHost : IDisposable, IGroupWindowActions
         bool light = _appearance.IsLight(DesktopAppearance.IsSystemLight);
         if (light == _light) return;
         _light = light;
+        if (_island.Instance is IslandWindow island) island.SetTheme(light);
         foreach (var group in _groups) group.SetAppearance(_appearance, light);
     }
 

@@ -31,7 +31,7 @@
   <data name="OpacityDescription.Text" xml:space="preserve"><value>Adjust the transparency of desktop groups</value></data>
   <data name="OpacityControl.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Background transparency</value></data>
   <data name="Theme.Text" xml:space="preserve"><value>Theme</value></data>
-  <data name="ThemeDescription.Text" xml:space="preserve"><value>Choose the look of groups and the settings window</value></data>
+  <data name="ThemeDescription.Text" xml:space="preserve"><value>Applies to groups, Dynamic Island, and the settings window</value></data>
   <data name="ThemeControl.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Theme</value></data>
   <data name="SystemOption.Content" xml:space="preserve"><value>Use system setting</value></data>
   <data name="Light.Content" xml:space="preserve"><value>Light</value></data>

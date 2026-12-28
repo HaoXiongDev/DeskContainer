@@ -13,6 +13,7 @@ internal sealed partial class IslandWindow
     private CompositionSpriteShape _shape = null!;
     private ShapeVisual _shell = null!;
     private CompositionScopedBatch? _batch;
+    private int _motionVersion;
     private int FloatingTop => Px(8);
     private int Inset => (_width - Px(CompactWidth)) / 2;
 
@@ -85,7 +86,7 @@ internal sealed partial class IslandWindow
 
     private void AnimateColors(bool active, int milliseconds)
     {
-        var accent = CompositionInk.ColorOf(DarkInk ? 0xFF0067C0u : 0xFF72D4FFu);
+        var accent = CompositionInk.ColorOf(Accent);
         Animate(_background, active ? accent : Background);
         Animate(_border, active ? accent : Border);
 
@@ -102,7 +103,31 @@ internal sealed partial class IslandWindow
     {
         if (_hidden || _disposed) return;
         NativeWindow.EnsureVisibleTopmost(_window.Handle);
-        HideMaterial();
+        _motionVersion++;
+        if (_backdrop?.Attached == true)
+        {
+            RestoreFill();
+            _ = StartAfterFillAsync(_motionVersion, keepDropRegion);
+        }
+        else StartMotion(keepDropRegion);
+    }
+
+    private async Task StartAfterFillAsync(int version, bool keepDropRegion)
+    {
+        // Removing the backdrop before the fill is visible exposes the desktop for a frame.
+        try { await _window.WhenRendered(); }
+        catch (Exception error) { AppLog.WindowProcedureFailed(error); }
+        if (_disposed || _hidden || version != _motionVersion) return;
+        try
+        {
+            _backdrop?.Hide();
+            StartMotion(keepDropRegion);
+        }
+        catch (Exception error) { AppLog.WindowProcedureFailed(error); }
+    }
+
+    private void StartMotion(bool keepDropRegion)
+    {
         // Keep the larger region during contraction so the outgoing shape is not clipped.
         if (!Incoming) Win32.SetWindowRgn(_window.Handle, 0, 1);
         else if (!keepDropRegion) SetRegion();
@@ -165,6 +190,7 @@ internal sealed partial class IslandWindow
 
     private void StopMotion()
     {
+        _motionVersion++;
         ReleaseBatch();
         _geometry.StopAnimation(nameof(_geometry.Size));
         _geometry.StopAnimation(nameof(_geometry.Offset));

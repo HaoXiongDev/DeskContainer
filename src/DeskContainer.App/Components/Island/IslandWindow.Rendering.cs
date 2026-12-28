@@ -5,7 +5,7 @@ namespace DeskContainer.App.Components;
 
 internal sealed partial class IslandWindow
 {
-    private bool _light = DesktopAppearance.IsSystemLight();
+    private bool _light;
     private Win32.Rect PlayBounds => Box(224, Footer + 10, 82, 32);
     private Win32.Rect ResetBounds => Box(312, Footer + 10, 58, 32);
     private Win32.Rect Box(int x, int y, int w, int h) => new(Px(x), Px(y), Px(w), Px(h));
@@ -14,6 +14,24 @@ internal sealed partial class IslandWindow
     private uint TextColor => _light ? 0xFF1A1A1Au : 0xFFFFFFFFu;
     private uint Secondary => _light ? 0x99000000u : 0xA6FFFFFFu;
     private string Countdown => $"{_seconds / 60:00}:{_seconds % 60:00}";
+
+    public void SetTheme(bool light)
+    {
+        if (_light == light) return;
+        _light = light;
+        if (_hidden) return;
+        if (Form == IslandForm.Sliver)
+        {
+            Glow(_interaction.Dwelling);
+            return;
+        }
+
+        Draw();
+        _border.StopAnimation(nameof(_border.Color));
+        _border.Color = Border;
+        if (_backdrop?.Attached == true) ShowMaterial();
+        else RestoreFill();
+    }
 
     private void Draw()
     {

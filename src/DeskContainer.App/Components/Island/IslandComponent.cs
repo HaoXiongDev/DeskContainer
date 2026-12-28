@@ -3,11 +3,11 @@ using DeskContainer.Windows;
 
 namespace DeskContainer.App.Components;
 
-internal sealed class IslandComponent(Func<MouseClickSubscription?> input, Action<Action> subscribe,
-    Action<Action> unsubscribe) : IDesktopComponent
+internal sealed class IslandComponent(Func<MouseClickSubscription?> input, Func<bool> light,
+    Action<Action> subscribe, Action<Action> unsubscribe) : IDesktopComponent
 {
     public string Name => "灵动岛";
-    public IDisposable Start() => new IslandWindow(input(), subscribe, unsubscribe);
+    public IDisposable Start() => new IslandWindow(input(), light(), subscribe, unsubscribe);
 }
 
 internal sealed partial class IslandWindow : IDisposable
@@ -28,9 +28,10 @@ internal sealed partial class IslandWindow : IDisposable
     private IslandForm Form => Incoming ? IslandForm.Pill : _interaction.Form;
     private enum Button { None, Pill, HideShelf, Play, Reset, Clear, Collapse, Item, CopyPath, Remove }
 
-    public IslandWindow(MouseClickSubscription? input, Action<Action> subscribe, Action<Action> unsubscribe)
+    public IslandWindow(MouseClickSubscription? input, bool light, Action<Action> subscribe, Action<Action> unsubscribe)
     {
         _input = input;
+        _light = light;
         _unsubscribe = unsubscribe;
         _monitor = DesktopCoordinates.GetMonitors().First(m => m.Primary);
         const uint topmost = 0x8, toolWindow = 0x80, noActivate = 0x08000000;
@@ -77,10 +78,7 @@ internal sealed partial class IslandWindow : IDisposable
             }
             bool place = force || _hidden || !scene.Bounds.Equals(_monitor.Bounds);
             if (place)
-            {
                 _monitor = DesktopCoordinates.GetMonitorAtPoint(new(scene.Bounds.Left, scene.Bounds.Top)) ?? _monitor;
-                _light = DesktopAppearance.IsSystemLight();
-            }
             var before = Form;
             bool running = _timer.Running;
             int seconds = _timer.Remaining(Environment.TickCount64);
