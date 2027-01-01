@@ -164,8 +164,9 @@ internal sealed class GroupCompositionFrame : IDisposable
             top = MathF.Round(top);
         }
 
-        if (synchronizeOrigin && !_handoffActive && _windowBounds.Width > 0 && _windowBounds.Height > 0 &&
-            canvas.Left != _windowBounds.Left && Win32.IsWindowVisible(_surface.Handle) != 0)
+        bool originChanged = canvas.Left != _windowBounds.Left || canvas.Top != _windowBounds.Top;
+        if (synchronizeOrigin && originChanged && !_handoffActive &&
+            _windowBounds.Width > 0 && _windowBounds.Height > 0 && Win32.IsWindowVisible(_surface.Handle) != 0)
         {
             BeginOriginHandoff();
         }
@@ -205,7 +206,7 @@ internal sealed class GroupCompositionFrame : IDisposable
         _border = border;
         UpdateOutline(_outline, _outlineGeometry, _outlineShape, width, height, outlineThickness);
 
-        UpdateWindow(canvas, regionLeft, regionTop, regionWidth, regionHeight);
+        UpdateWindow(canvas, regionLeft, regionTop, regionWidth, regionHeight, originChanged);
 
         int cardLeft = (int)MathF.Floor(left);
         int cardTop = (int)MathF.Floor(top);
@@ -325,9 +326,8 @@ internal sealed class GroupCompositionFrame : IDisposable
         _windowRegion = region;
     }
 
-    private void UpdateWindow(Win32.Rect canvas, float left, float top, float width, float height)
+    private void UpdateWindow(Win32.Rect canvas, float left, float top, float width, float height, bool originChanged)
     {
-        bool canvasLeftChanged = canvas.Left != _windowBounds.Left;
         if (!_windowBounds.Equals(canvas))
         {
             _surface.EnsureCompositionSize(canvas.Width, canvas.Height);
@@ -345,7 +345,7 @@ internal sealed class GroupCompositionFrame : IDisposable
         if (_handoffActive)
         {
             _pendingRegion = region;
-            if (canvasLeftChanged) ScheduleHandoffCompletion(++_handoffGeneration);
+            if (originChanged) ScheduleHandoffCompletion(++_handoffGeneration);
             return;
         }
         if (_windowRegion.Equals(region)) return;

@@ -257,7 +257,7 @@ public sealed partial class GroupTabInteractionTests
         Assert.Equal([true, false], actions.CollapseChanges);
         VerifyInterruptedTabMotion(first, source, destination);
         ExerciseRepeatedMergeHoverCycles(font);
-        VerifyBottomLeftResizeHandoff(font);
+        VerifyResizeHandoff(font);
         VerifyAdaptiveDisplayRefresh(font);
     }
 
@@ -291,7 +291,7 @@ public sealed partial class GroupTabInteractionTests
         Assert.Equal(new Win32.Rect(466, 200, 300, 200), second.Bounds);
     }
 
-    private static void VerifyBottomLeftResizeHandoff(DesktopIconFont font)
+    private static void VerifyResizeHandoff(DesktopIconFont font)
     {
         var actions = new WindowActions(font) { ClientAnimationsEnabled = false };
         var group = new DesktopGroup { Title = "分组 1", Members = ["a.txt", "b.txt"] };
@@ -318,6 +318,36 @@ public sealed partial class GroupTabInteractionTests
 
         Assert.False(window.IsManipulating);
         Assert.NotEqual(0, Win32.GetWindowRect(window.Handle, out var restored));
+        Assert.Equal(original, restored);
+        VerifyPresentedRegion(window);
+
+        // Drag the top edge in both directions while keeping the bottom edge fixed.
+        window.BeginManipulationAtScreen(new(original.Left + original.Width / 2, original.Top + 3));
+        Assert.True(window.IsManipulating);
+        Win32.KillTimer(window.Handle, 1);
+        PumpUntilRendered(window);
+        Assert.NotEqual(0, Win32.GetWindowRect(window.Handle, out var reserved));
+        Assert.Equal(original.Left, reserved.Left);
+        Assert.True(reserved.Top < original.Top);
+        Assert.Equal(original.Bottom, reserved.Bottom);
+        foreach (int offset in new[] { 40, -30, 60 })
+        {
+            var card = original;
+            card.Top += offset;
+            window.SetBounds(card);
+            Assert.Equal(card, window.Bounds);
+            Assert.NotEqual(0, Win32.GetWindowRect(window.Handle, out var canvas));
+            Assert.Equal(reserved, canvas);
+        }
+
+        window.CancelManipulation();
+        // Until composition commits the new origin, only the snapshot should be visible.
+        nint region = Win32.CreateRectRgn(0, 0, 0, 0);
+        Assert.NotEqual(nint.Zero, region);
+        try { Assert.Equal(1, GetWindowRgn(window.Handle, region)); } // NULLREGION
+        finally { Win32.DeleteObject(region); }
+        PumpUntilRendered(window);
+        Assert.NotEqual(0, Win32.GetWindowRect(window.Handle, out restored));
         Assert.Equal(original, restored);
         VerifyPresentedRegion(window);
     }

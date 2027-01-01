@@ -32,6 +32,18 @@ internal sealed partial class GroupWindow : IDisposable
     private int _dragButton;
     private bool _resizePending;
     private bool MovingWindow => _dragHit is 2 or MoveGripHit;
+    private GlowSide? HorizontalResizeEdge => _dragHit switch
+    {
+        10 or 13 or 16 => GlowSide.Left,
+        11 or 14 or 17 => GlowSide.Right,
+        _ => null,
+    };
+    private GlowSide? VerticalResizeEdge => _dragHit switch
+    {
+        12 or 13 or 14 => GlowSide.Top,
+        15 or 16 or 17 => GlowSide.Bottom,
+        _ => null,
+    };
     private long _nextResizeFrame;
     private string? _dragItem;
     private DragIcon _dragIcon;
@@ -318,17 +330,18 @@ internal sealed partial class GroupWindow : IDisposable
         _beforeDrag = ExpandedBounds;
         if (_dragHit >= 10)
         {
-            var canvas = Bounds;
-            bool expandLeft = false;
-            if (_dragHit is 10 or 13 or 16 &&
-                DesktopCoordinates.GetWorkArea(Handle, _pointerOrigin) is { } work)
+            // Reserve the moving origin once, keeping the grab offset at the work area edge.
+            var card = Bounds;
+            var canvas = card;
+            bool left = HorizontalResizeEdge == GlowSide.Left;
+            bool top = VerticalResizeEdge == GlowSide.Top;
+            if ((left || top) && DesktopCoordinates.GetWorkArea(Handle, _pointerOrigin) is { } work)
             {
-                int reservedLeft = Math.Min(canvas.Left, work.Left - (_pointerOrigin.X - canvas.Left));
-                expandLeft = reservedLeft < canvas.Left;
-                canvas.Left = reservedLeft;
+                if (left) canvas.Left = Math.Min(card.Left, work.Left - (_pointerOrigin.X - card.Left));
+                if (top) canvas.Top = Math.Min(card.Top, work.Top - (_pointerOrigin.Y - card.Top));
             }
             _resizeCanvas = canvas;
-            if (expandLeft) RenderFrame(synchronizeOrigin: true);
+            if (!canvas.Equals(card)) RenderFrame(synchronizeOrigin: true);
         }
         CaptureDrag();
         if (MovingWindow) Invalidate();
@@ -414,18 +427,8 @@ internal sealed partial class GroupWindow : IDisposable
         else
         {
             var minimum = MinimumSize;
-            GlowSide? horizontal = _dragHit switch
-            {
-                10 or 13 or 16 => GlowSide.Left,
-                11 or 14 or 17 => GlowSide.Right,
-                _ => null,
-            };
-            GlowSide? vertical = _dragHit switch
-            {
-                12 or 13 or 14 => GlowSide.Top,
-                15 or 16 or 17 => GlowSide.Bottom,
-                _ => null,
-            };
+            var horizontal = HorizontalResizeEdge;
+            var vertical = VerticalResizeEdge;
             bounds = GroupPlacement.ResizeBounds(bounds.ToLayout(), new(dx, dy), minimum.ToLayout(),
                 horizontal, vertical).ToWin32();
             if (_groupSnap is null && !bounds.Equals(_beforeDrag))
@@ -635,7 +638,7 @@ internal sealed partial class GroupWindow : IDisposable
                 if (_captured)
                 {
                     // Match the screen coordinates used by ApplyPendingResize even if
-                    // the left edge moved after the button message was queued.
+                    // the canvas origin moved after the button message was queued.
                     var releasePoint = _resizeCanvas.HasValue && Win32.GetCursorPos(out var resizePointer) != 0
                         ? resizePointer : ToScreen(MousePoint(lp));
                     UpdateManipulation(releasePoint, isFinalSample: true);
